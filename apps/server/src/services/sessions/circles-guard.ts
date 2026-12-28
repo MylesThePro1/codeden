@@ -12,7 +12,9 @@ import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import {
   circlesMessage,
+  extractPaths,
   MAX_CONSECUTIVE_NUDGES,
+  normalizeEditedPath,
   redirectMessage,
   steerMessage,
   TurnTracker,
@@ -21,10 +23,10 @@ import {
 import type { SessionRepo } from "./repo";
 
 /** A verdict as plain JSON, for the card's `data` (`NoticeItem.data` is `JsonValue`). */
-function verdictJson(v: Verdict): Record<string, string | number> {
-  return v.kind === "circle"
-    ? { kind: "circle", command: v.command, failures: v.failures }
-    : { kind: "churn", path: v.path, edits: v.edits };
+function verdictJson(v: Verdict): Record<string, unknown> {
+  if (v.kind === "circle") return { kind: "circle", command: v.command, failures: v.failures };
+  if (v.kind === "churn") return { kind: "churn", path: v.path, edits: v.edits };
+  return { kind: "drift", expected: v.expected, edited: v.edited };
 }
 
 export interface CirclesGuardDeps {
@@ -43,6 +45,10 @@ export interface CirclesGuardDeps {
   interrupt: (sessionId: string) => Promise<unknown>;
   /** A message waits for the session or is on its way to it: the redirect then waits too. */
   hasPendingMessage: (sessionId: string) => boolean;
+  /** Read-only projection of a linked GitHub issue's body, or null. */
+  issueBody?: (projectId: string, number: number) => string | null;
+  /** Read-only lookup of an automation run by id. */
+  run?: (id: string) => { scope?: { paths?: string[] } } | undefined;
   log?: (message: string) => void;
 }
 
@@ -135,10 +141,12 @@ export class CirclesGuard {
   private onTurnStarted(sessionId: string, event: AgentEventOf<"turn.started">): void {
     const session = this.tracked(sessionId);
     if (!session || session.rootThreadId !== event.threadId) return;
+    const tracker = new TurnTracker();
+    tracker.expected = this.expectedPaths(session);
     this.turns.set(sessionId, {
       threadId: event.threadId,
       turnId: event.turnId,
-      tracker: new TurnTracker(),
+      tracker,
       interrupted: false,
     });
   }
@@ -168,9 +176,12 @@ export class CirclesGuard {
         });
       }
     } else if (item.toolKind === "file_edit") {
+      const session = this.tracked(sessionId);
+      const roots = [session?.worktreePath, session?.cwd];
       let carded = false;
       for (const change of item.changes) {
-        if (state.tracker.edited(change.path)) carded = true;
+        const normalized = normalizeEditedPath(change.path, roots);
+        if (state.tracker.edited(normalized)) carded = true;
       }
       if (carded) {
         this.card(sessionId, state, "item.updated");
@@ -224,7 +235,7 @@ export class CirclesGuard {
       level: "warning",
       code: CIRCLES_NOTICE,
       message,
-      data: { verdicts: verdicts.map(verdictJson) },
+      data: { verdicts: verdicts.map(verdictJson) } as any,
     };
     try {
       // While the turn runs the card lands as an update, the way a check run's card first
@@ -242,6 +253,27 @@ export class CirclesGuard {
     }
   }
 
+  private expectedPaths(session: Session): string[] {
+    const found = new Set<string>();
+    let issueNumber: number | null = null;
+    if (session.issue?.number != null) issueNumber = session.issue.number;
+    else {
+      const m = /^issue:(\d+)$/.exec(session.workKey);
+      if (m) issueNumber = Number(m[1]);
+    }
+    if (issueNumber !== null && session.projectId && this.deps.issueBody) {
+      const body = this.deps.issueBody(session.projectId, issueNumber);
+      if (body) for (const p of extractPaths(body)) found.add(p);
+    }
+    for (const p of extractPaths(session.workKey)) found.add(p);
+    for (const p of session.scope?.paths ?? []) found.add(p);
+    if (session.automationRunId && this.deps.run) {
+      const run = this.deps.run(session.automationRunId);
+      for (const p of run?.scope?.paths ?? []) found.add(p);
+    }
+    return [...found];
+  }
+
   private async onTurnEnded(
     sessionId: string,
     event: AgentEventOf<"turn.completed">,
@@ -250,6 +282,7 @@ export class CirclesGuard {
     const state = this.turns.get(sessionId);
     if (!state || state.turnId !== event.turnId) return;
     this.turns.delete(sessionId);
+    state.tracker.drift();
     const verdicts = state.tracker.verdicts();
     if (verdicts.length > 0) this.card(sessionId, state, "item.completed", verdicts);
     else this.nudges.set(sessionId, 0);
