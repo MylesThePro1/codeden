@@ -34,20 +34,41 @@ function daily(day: string, i: number): number {
 
 function series(dayList: string[], parts: { key: string; label: string; weight: number }[]) {
   const total = dayList.map(daily);
+  const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
   return parts.map((p): UsageSeries => {
     const cost = total.map((t) => Math.round(t * p.weight * 100) / 100);
+    const dailyInputTokens = cost.map((c) => Math.round(c * 9_000));
+    const dailyOutputTokens = cost.map((c) => Math.round(c * 21_000));
+    const dailyCacheReadTokens = cost.map((c) => Math.round(c * 360_000));
+    const dailyCacheWriteTokens = cost.map((c) => Math.round(c * 20_000));
+    const dailyTokens = dailyInputTokens.map(
+      (n, i) =>
+        n +
+        (dailyOutputTokens[i] ?? 0) +
+        (dailyCacheReadTokens[i] ?? 0) +
+        (dailyCacheWriteTokens[i] ?? 0),
+    );
     return {
       key: p.key,
       label: p.label,
-      costUsd: cost.reduce((a, b) => a + b, 0),
-      estimatedCostUsd: p.key.startsWith("gpt") ? cost.reduce((a, b) => a + b, 0) : 0,
-      tokens: Math.round(cost.reduce((a, b) => a + b, 0) * 410_000),
-      turns: Math.round(cost.reduce((a, b) => a + b, 0) * 3),
+      costUsd: sum(cost),
+      estimatedCostUsd: p.key.startsWith("gpt") ? sum(cost) : 0,
+      inputTokens: sum(dailyInputTokens),
+      outputTokens: sum(dailyOutputTokens),
+      cacheReadTokens: sum(dailyCacheReadTokens),
+      cacheWriteTokens: sum(dailyCacheWriteTokens),
+      reasoningTokens: 0,
+      tokens: sum(dailyTokens),
+      turns: Math.round(sum(cost) * 3),
       unreportedTurns: 0,
       estimatedTokenTurns: 0,
-      sessions: Math.round(cost.reduce((a, b) => a + b, 0) / 2),
+      sessions: Math.round(sum(cost) / 2),
       dailyCostUsd: cost,
-      dailyTokens: cost.map((c) => Math.round(c * 410_000)),
+      dailyTokens,
+      dailyInputTokens,
+      dailyOutputTokens,
+      dailyCacheReadTokens,
+      dailyCacheWriteTokens,
     };
   });
 }

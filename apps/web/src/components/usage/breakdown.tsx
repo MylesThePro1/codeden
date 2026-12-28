@@ -36,16 +36,13 @@ export function BreakdownTable({
 }) {
   const theme = useResolvedTheme();
   const series = report.series[dimension];
-  const slots = colorSlots(series.map((s) => s.key));
   const amountOf = (s: { costUsd: number; tokens: number }) =>
     metric === "cost" ? s.costUsd : s.tokens;
   const total = series.reduce((sum, s) => sum + amountOf(s), 0);
   // Free models only: a column of $0.00 says nothing next to the tokens.
   const showCost = metric === "cost" || series.some((s) => s.costUsd > 0);
-  const rows = [...series].sort(
-    (a, b) =>
-      Number(a.key === "__other") - Number(b.key === "__other") || amountOf(b) - amountOf(a),
-  );
+  const rows = [...series].sort((a, b) => amountOf(b) - amountOf(a));
+  const slots = colorSlots(rows.map((s) => s.key));
   if (series.length === 0) {
     return (
       <p className="py-8 text-center text-xs text-muted-foreground">No usage in this range.</p>
@@ -60,6 +57,9 @@ export function BreakdownTable({
             {metric === "cost" ? "Share of spend" : "Share of tokens"}
           </TableHead>
           {showCost && <TableHead className="h-8 text-right text-2xs">Cost</TableHead>}
+          <TableHead className="h-8 text-right text-2xs">Input</TableHead>
+          <TableHead className="h-8 text-right text-2xs">Cached</TableHead>
+          <TableHead className="h-8 text-right text-2xs">Output</TableHead>
           <TableHead className="h-8 text-right text-2xs">Tokens</TableHead>
           <TableHead className="h-8 text-right text-2xs">Turns</TableHead>
           <TableHead className="h-8 text-right text-2xs">Sessions</TableHead>
@@ -126,6 +126,15 @@ export function BreakdownTable({
                   {notReported ? "Not reported" : money(s.costUsd, s.estimatedCostUsd > 0)}
                 </TableCell>
               )}
+              <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
+                {notReported ? "—" : tokens(s.inputTokens ?? 0)}
+              </TableCell>
+              <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
+                {notReported ? "—" : tokens((s.cacheReadTokens ?? 0) + (s.cacheWriteTokens ?? 0))}
+              </TableCell>
+              <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
+                {notReported ? "—" : tokens(s.outputTokens ?? 0)}
+              </TableCell>
               <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
                 {notReported ? (
                   "Not reported"
