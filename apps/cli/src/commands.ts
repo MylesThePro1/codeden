@@ -44,7 +44,12 @@ export async function runCommand(args: string[], parsed: ParsedCli): Promise<num
   const home = resolveHome(values.home);
   const launch = launchInfo(home);
   const command = positionals[0];
-  if (command === "doctor") return doctor(home, { install: values.install, launch });
+  if (command === "doctor") {
+    const sshHost =
+      values["ssh-host"] ??
+      (positionals[1] && positionals[1] !== "ssh" ? positionals[1] : positionals[2]);
+    return doctor(home, { install: values.install, launch, sshHost });
+  }
   if (command === "stop") return stop(home);
   if (command === "update") return updateCommand(home, { rollback: values.rollback, launch });
   if (command === "password") return passwordCommand(home, { generate: values.generate });

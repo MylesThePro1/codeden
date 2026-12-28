@@ -16,6 +16,7 @@ import { EventStore } from "./events/store";
 import type { ExecutionBackend } from "./execution/backend";
 import { DockerBackend } from "./execution/docker/backend";
 import { SandboxService } from "./execution/sandboxes";
+import { SshBackend } from "./execution/ssh";
 import { UpstashBackend } from "./execution/upstash";
 import { writeJsonFile } from "./json-file";
 import { createMcpHandler } from "./mcp/endpoint";
@@ -169,7 +170,7 @@ export interface StartServerOptions {
    * Execution backends for projects whose sessions run in sandboxes (`docs/remote-runners.md`
    * §5): Docker through the `docker` CLI by default; tests script one.
    */
-  executionBackends?: { docker?: ExecutionBackend; box?: ExecutionBackend };
+  executionBackends?: { docker?: ExecutionBackend; box?: ExecutionBackend; ssh?: ExecutionBackend };
   /** How long a new sandbox's runner may take to answer (default 2 minutes). */
   sandboxConnectTimeoutMs?: number;
   /** Network interfaces for the address list (tests). */
@@ -303,6 +304,7 @@ async function startOwnedServer(
     docker:
       opts.executionBackends?.docker ??
       new DockerBackend({ home: paths.home, exec, gitIdentity: () => gitIdentity(exec), log }),
+    ssh: opts.executionBackends?.ssh ?? new SshBackend({ exec, log }),
     fake: opts.enableFakeProvider === true,
     connectTimeoutMs: opts.sandboxConnectTimeoutMs,
     log,
