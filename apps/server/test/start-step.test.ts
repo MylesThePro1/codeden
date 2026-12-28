@@ -53,4 +53,12 @@ describe("a start's step", () => {
     await opening;
     expect(env.repo.get(session.id).workspace?.starting).toBeUndefined();
   });
+
+  it("never queues a project manager behind agent starts", async () => {
+    const held = await slots.acquire("r1");
+    const session = env.addSession({ status: "idle", role: "pm" });
+    await launcher.resume(session);
+    expect(slots.waitingFor("r1")).toBe(0);
+    held();
+  });
 });
