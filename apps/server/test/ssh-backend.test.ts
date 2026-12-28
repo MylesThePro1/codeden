@@ -1,6 +1,6 @@
-import { type ExecResult, type Exec } from "../src/services/exec";
-import { SshBackend, parseSshRef } from "../src/execution/ssh";
 import { describe, expect, it } from "vitest";
+import { parseSshRef, SshBackend } from "../src/execution/ssh";
+import type { Exec, ExecResult } from "../src/services/exec";
 
 function execReturning(result: Partial<ExecResult>): Exec {
   return async () => ({

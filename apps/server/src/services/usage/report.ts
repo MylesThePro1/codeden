@@ -49,6 +49,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   pi: "Pi",
   freepi: "Freepi",
   fake: "Fake",
+  capy: "Capy",
   freecode: "freecode",
   freebuff: "Freebuff",
   deepai: "DeepAI Code",
@@ -120,6 +121,7 @@ export function* buildReport(
       estimated: s.estimated,
       tokens: s.tokens,
       turns: s.turns,
+      unreportedTurns: s.unreportedTurns,
       lastAt: s.lastAt,
       pr: info?.pr ?? null,
     };
@@ -206,6 +208,7 @@ const CSV_COLUMNS = [
   "reasoning_tokens",
   "cost_usd",
   "cost_source",
+  "usage_reported",
 ] as const;
 
 function csvCell(value: string | number | null): string {
@@ -254,6 +257,7 @@ export function* toCsv(rows: PricedRow[], q: UsageQuery, names: ReportNames): Jo
         r.reasoningTokens,
         r.costUsd.toFixed(6),
         r.costSource,
+        r.unreported ? "no" : "yes",
       ]
         .map(csvCell)
         .join(","),

@@ -6,7 +6,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { useTranscriptsStore } from "@/stores/transcripts";
 import { usageKeys, useSessionUsage } from "./api";
-import { money, percent, tokens, totalTokens } from "./format";
+import { allUnreported, money, percent, tokens, totalTokens } from "./format";
 
 /** The session's ledger figures, refreshed whenever its live usage changes. */
 function useLiveSessionUsage(sessionId: string) {
@@ -23,6 +23,8 @@ function useLiveSessionUsage(sessionId: string) {
 const NOT_PRICED = "Not priced";
 const NOT_PRICED_TITLE =
   "This model has no price in the price table and the provider reported no cost";
+const NOT_REPORTED = "Not reported";
+const NOT_REPORTED_TITLE = "The provider reported no token usage or cost for this session";
 
 /** No turn has a reported cost or a price to estimate one from, so there is no figure. */
 function notPriced(u: SessionUsage): boolean {
@@ -31,12 +33,14 @@ function notPriced(u: SessionUsage): boolean {
 }
 
 function costLabel(u: SessionUsage): string {
+  if (allUnreported(u.totals)) return NOT_REPORTED;
   if (notPriced(u)) return NOT_PRICED;
   return money(u.totals.costUsd, u.totals.estimatedCostUsd > 0);
 }
 
 /** "API-equivalent cost (estimated from list prices)": what kind of figure the cost is (§12.6). */
 function costHeading(u: SessionUsage): string {
+  if (allUnreported(u.totals)) return NOT_REPORTED_TITLE;
   if (notPriced(u)) return NOT_PRICED_TITLE;
   const kind = u.billing === "subscription" ? "API-equivalent cost" : "Session cost";
   const label = u.totals.estimatedCostUsd > 0 ? `${kind} (estimated from list prices)` : kind;
@@ -53,11 +57,12 @@ export function SessionCostText({ sessionId }: { sessionId: string }) {
   const { data } = useLiveSessionUsage(sessionId);
   if (!data) return null;
   if (data.totals.turns === 0) return <span>No usage yet</span>;
-  const kind = notPriced(data)
-    ? ""
-    : data.billing === "subscription"
-      ? " API-equivalent"
-      : " this session";
+  const kind =
+    allUnreported(data.totals) || notPriced(data)
+      ? ""
+      : data.billing === "subscription"
+        ? " API-equivalent"
+        : " this session";
   return (
     <span data-testid="details-cost" title={costHeading(data)}>
       {costLabel(data)}
@@ -92,21 +97,26 @@ export function SessionCostChip({
         </span>
       </TooltipTrigger>
       <TooltipContent className="space-y-1 text-2xs">
-        <div className="font-medium">
-          {costHeading(data)} · {tokens(totalTokens(t))} tokens
-        </div>
+        <div className="font-medium">{costHeading(data)}</div>
+        {!allUnreported(t) && (
+          <>
+            <div className="tabular-nums">
+              {tokens(totalTokens(t))} tokens · {tokens(t.inputTokens)} input ·{" "}
+              {tokens(t.outputTokens)} output
+            </div>
+            <div className="tabular-nums">
+              {tokens(t.cacheReadTokens)} cache reads · {tokens(t.cacheWriteTokens)} cache writes
+            </div>
+          </>
+        )}
         <div className="tabular-nums">
-          {tokens(t.inputTokens)} input · {tokens(t.outputTokens)} output
-        </div>
-        <div className="tabular-nums">
-          {tokens(t.cacheReadTokens)} cache reads · {tokens(t.cacheWriteTokens)} cache writes
-        </div>
-        <div className="tabular-nums">
-          {t.turns} turns · cache hit rate {percent(t.cacheHitRate)}
+          {t.turns} turns
+          {!allUnreported(t) && ` · cache hit rate ${percent(t.cacheHitRate)}`}
         </div>
         <div className="max-w-64 opacity-70">
-          Totals for the whole chat, not the context size: each model call re-reads the
-          conversation, which is what cache reads count.
+          {allUnreported(t)
+            ? "Turns and sessions are counted; tokens and cost are not reported by the provider."
+            : "Totals for the whole chat, not the context size: each model call re-reads the conversation, which is what cache reads count."}
         </div>
       </TooltipContent>
     </Tooltip>
@@ -122,6 +132,7 @@ export function useTurnCostText(sessionId: string, turnId: string): string | nul
   const { data } = useSessionUsage(sessionId);
   const turn = data?.turns.find((t) => t.turnId === turnId);
   if (!turn) return null;
+  if (turn.unreported) return "Usage not reported";
   const total = turn.inputTokens + turn.outputTokens + turn.cacheReadTokens + turn.cacheWriteTokens;
   const cost =
     turn.costSource === "unpriced" && total > 0

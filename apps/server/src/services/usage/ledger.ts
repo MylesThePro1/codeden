@@ -78,23 +78,50 @@ export function attribution(tx: Tx, sessionId: string, turnId?: string) {
     : undefined;
   const automationId = run?.automationId ?? null;
   const startedBy = automationId ? "automation" : s.startedBy.kind;
-  // The turn's kind, so goal turns are ledgered apart from ordinary work (#85).
+  // The turn's kind (goal turns are ledgered apart from ordinary work, #85), and the model
+  // that ran it when the turn recorded one.
   const turn = turnId
     ? tx
-        .select({ kind: turns.kind })
+        .select({ kind: turns.kind, provider: turns.provider, model: turns.model })
         .from(turns)
         .where(and(eq(turns.sessionId, sessionId), eq(turns.id, turnId)))
         .get()
     : undefined;
   return {
     projectId: s.projectId,
-    provider: s.provider,
-    model: s.model ?? "default",
+    provider: turn?.provider ?? s.provider,
+    model: turn?.model ?? s.model ?? "default",
     role: s.role as Session["role"],
     source: sourceOf(startedBy, (project?.mode as AutonomyMode | undefined) ?? null),
     automationId,
     kind: turn?.kind ?? "work",
   };
+}
+
+/**
+ * Ledger row for a turn that has not reported usage yet, run inside the append transaction
+ * when it starts. Providers that report no usage keep this empty row, so their turns and
+ * sessions still count; a later usage report fills it in.
+ */
+export function applyTurnLedger(
+  tx: Tx,
+  turn: { sessionId: string; threadId: string; turnId: string; ts: string },
+): void {
+  const who = attribution(tx, turn.sessionId, turn.turnId);
+  if (!who) return;
+  tx.insert(usageLedger)
+    .values({
+      sessionId: turn.sessionId,
+      turnId: turn.turnId,
+      threadId: turn.threadId,
+      ...who,
+      reportedCostUsd: null,
+      uncosted: null,
+      ts: turn.ts,
+      updatedAt: turn.ts,
+    })
+    .onConflictDoNothing()
+    .run();
 }
 
 /**

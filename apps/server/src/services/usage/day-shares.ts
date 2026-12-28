@@ -2,7 +2,7 @@ import type { AgentEventOf, ModelPrice } from "@codeden/contracts";
 import { and, asc, desc, eq, gte, lt, max, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { events } from "../../db/schema";
-import { dayOf, dayStart, type LedgerRow, type PricedRow } from "./aggregate";
+import { dayOf, dayStart, isUnreported, type LedgerRow, type PricedRow } from "./aggregate";
 import { hasTokens, ledgerTokens, reportedCost } from "./ledger";
 import { type CostRow, costOf } from "./prices";
 
@@ -53,6 +53,7 @@ export class DayShares {
     this.timeZone = timeZone;
     const last = dayOf(updatedAt, timeZone);
     const { uncosted, ...rest } = row;
+    const unreported = isUnreported(row);
     const total = { ...rest, ...costOf({ ...rest, uncosted }, prices) };
     const out: PricedRow[] = [];
     let before: Share = NOTHING;
@@ -60,10 +61,10 @@ export class DayShares {
       const { reportedCostUsd: _, uncosted: __, ...tokens } = used;
       const { provider, model } = row;
       const at: Share = { ...tokens, ...costOf({ ...used, provider, model }, prices) };
-      out.push({ ...rest, ...growth(at, before), day, shared: true });
+      out.push({ ...rest, ...growth(at, before), unreported, day, shared: true });
       before = at;
     }
-    out.push({ ...rest, ...growth(total, before), day: last, shared: out.length > 0 });
+    out.push({ ...rest, ...growth(total, before), unreported, day: last, shared: out.length > 0 });
     return out;
   }
 

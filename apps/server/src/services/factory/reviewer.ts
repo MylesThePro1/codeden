@@ -21,8 +21,8 @@ import { awaitingStart, awaitingStartNote } from "./late-start";
 import { briefLessons } from "./lessons";
 import { fallbackText, recordModelFallback } from "./model-warning";
 import { failItem } from "./outcomes";
-import { PLAIN_REVIEWER_NUDGE, REVIEWER_NUDGE, reReviewPrompt } from "./prompts";
 import { plainReplies, takePlainReview } from "./plain-replies";
+import { PLAIN_REVIEWER_NUDGE, REVIEWER_NUDGE, reReviewPrompt } from "./prompts";
 import { recheckPrompt } from "./prompts-integration";
 import {
   failedForGood,
@@ -456,7 +456,10 @@ export async function reviewerStalled(
     }
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, reviewer: at } }));
-    await ctx.sessions.message(s.id, plainReplies(ctx, s.provider) ? PLAIN_REVIEWER_NUDGE : REVIEWER_NUDGE);
+    await ctx.sessions.message(
+      s.id,
+      plainReplies(ctx, s.provider) ? PLAIN_REVIEWER_NUDGE : REVIEWER_NUDGE,
+    );
     return loop;
   }
   if (stoppedSinceNudge(s, nudged, ctx.now(), loop.tuning)) {

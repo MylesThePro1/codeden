@@ -198,6 +198,7 @@ export class UsageService {
         costUsd: r.costUsd,
         costSource: r.costSource,
         ...(r.unpriced ? { unpriced: true } : {}),
+        ...(r.unreported ? { unreported: true } : {}),
       })),
       // Display only: what each subagent cost, for its card (§7.3); never part of the totals.
       subagents: session ? subagentCosts(this.opts.db, sessionId, session, prices) : [],

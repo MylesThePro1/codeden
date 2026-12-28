@@ -1,5 +1,5 @@
 import type { Usage } from "@codeden/contracts";
-import { and, asc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { turns } from "../../db/schema";
@@ -47,9 +47,11 @@ function hasTokens(u: Usage | null): u is Usage {
 }
 
 /**
- * One-time backfill (§12.6): turns that reported usage before the ledger existed get a ledger
- * row. Turns written since always have one (the projection runs in the event's transaction),
- * so this is a no-op after the first start. Returns the number of rows added.
+ * One-time backfill (§12.6): every past turn without a ledger row gets one. Turns that reported
+ * usage get its token counts; turns whose provider reports none (Capy, Freebuff, freecode,
+ * DeepAI) get an empty row, so they still count as turns and sessions in reports and on the
+ * Usage page. Turns written since get their row from the projection, so this is a no-op after
+ * the first start. Returns the number of rows added.
  */
 export function backfillUsageLedger(db: Db): number {
   const rows = db
@@ -59,7 +61,7 @@ export function backfillUsageLedger(db: Db): number {
       usageLedger,
       and(eq(usageLedger.sessionId, turns.sessionId), eq(usageLedger.turnId, turns.id)),
     )
-    .where(and(isNotNull(turns.usage), isNull(usageLedger.turnId)))
+    .where(isNull(usageLedger.turnId))
     .orderBy(asc(turns.sessionId), asc(turns.startedAt))
     .all();
   if (rows.length === 0) return 0;
@@ -69,15 +71,32 @@ export function backfillUsageLedger(db: Db): number {
       let added = 0;
       let previous: { sessionId: string; usage: Usage } | undefined;
       for (const { turn } of rows) {
-        if (!hasTokens(turn.usage)) continue;
         const who = attribution(tx, turn.sessionId, turn.id);
         if (!who) continue;
+        const reported = hasTokens(turn.usage) ? turn.usage : null;
+        if (!reported) {
+          tx.insert(usageLedger)
+            .values({
+              sessionId: turn.sessionId,
+              turnId: turn.id,
+              threadId: turn.threadId,
+              ...who,
+              reportedCostUsd: null,
+              uncosted: null,
+              ts: turn.startedAt,
+              updatedAt: turn.completedAt ?? turn.startedAt,
+            })
+            .onConflictDoNothing()
+            .run();
+          added++;
+          continue;
+        }
         const mode = RUNNING_TOTALS[who.provider];
-        let usage = turn.usage;
+        let usage = reported;
         if (mode) {
           const prev = previous?.sessionId === turn.sessionId ? previous.usage : undefined;
-          usage = deltaFromTotals(turn.usage, prev);
-          previous = { sessionId: turn.sessionId, usage: turn.usage };
+          usage = deltaFromTotals(reported, prev);
+          previous = { sessionId: turn.sessionId, usage: reported };
           if (mode.cachedInInput && usage.inputTokens !== undefined) {
             usage = {
               ...usage,
@@ -96,6 +115,7 @@ export function backfillUsageLedger(db: Db): number {
             ...who,
             ...ledgerTokens(usage),
             reportedCostUsd: reportedCost(usage),
+            uncosted: usage.uncosted?.length ? usage.uncosted : null,
             ts: turn.startedAt,
             updatedAt: turn.completedAt ?? turn.startedAt,
           })

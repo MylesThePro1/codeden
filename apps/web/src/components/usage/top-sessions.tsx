@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/table";
 import { ago } from "@/lib/format";
 import { modelIdentity } from "@/lib/model-names";
-import { money, tokens } from "./format";
+import { allUnreported, money, tokens } from "./format";
 
 const SOURCE_LABELS: Record<UsageSessionRow["source"], string> = {
   user: "You",
@@ -97,10 +97,10 @@ export function TopSessionsTable({
               {s.turns}
             </TableCell>
             <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
-              {tokens(s.tokens)}
+              {allUnreported(s) ? "Not reported" : tokens(s.tokens)}
             </TableCell>
             <TableCell className="py-2 text-right font-mono font-medium tabular-nums">
-              {money(s.costUsd, s.estimated)}
+              {allUnreported(s) ? "Not reported" : money(s.costUsd, s.estimated)}
             </TableCell>
           </TableRow>
         ))}

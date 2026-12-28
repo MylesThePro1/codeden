@@ -12,6 +12,7 @@ import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { MERGED_AFTER } from "./merge";
 import { failItem } from "./outcomes";
+import { plainReplies, takePlainAnalysis, takePlainReproduction } from "./plain-replies";
 import {
   ANALYZE_NUDGE,
   BUILDER_NUDGE,
@@ -20,7 +21,6 @@ import {
   PLAIN_REPRODUCE_NUDGE,
   REPRODUCE_NUDGE,
 } from "./prompts";
-import { plainReplies, takePlainAnalysis, takePlainReproduction } from "./plain-replies";
 import { providerFailure, providerWide } from "./provider-failure";
 import { baseBranchOf } from "./rebase";
 import { rebuildFailed, unreplacedOriginal } from "./rebuild";
@@ -184,7 +184,10 @@ export async function advanceBuilding(
   if (!nudged) {
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, builder_no_pr: at } }));
-    await ctx.sessions.message(s.id, plainReplies(ctx, s.provider) ? PLAIN_BUILDER_NUDGE : BUILDER_NUDGE);
+    await ctx.sessions.message(
+      s.id,
+      plainReplies(ctx, s.provider) ? PLAIN_BUILDER_NUDGE : BUILDER_NUDGE,
+    );
     return loop;
   }
   if (stoppedSinceNudge(s, nudged, ctx.now(), loop.tuning)) {

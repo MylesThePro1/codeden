@@ -3,8 +3,8 @@ import {
   FactoryAnalysisReport,
   FactoryReproductionReport,
   ReviewVerdictSubmission,
-  truncateReviewSummary,
   type Session,
+  truncateReviewSummary,
 } from "@codeden/contracts";
 import type { FactoryContext } from "./context";
 import { submitReview, withKeptLessons } from "./decisions";
@@ -144,7 +144,11 @@ export async function takePlainReproduction(
 }
 
 /** Tell the session what its step came to, as the tool call's result would have. */
-async function tell(ctx: FactoryContext, sessionId: string, text: string | undefined): Promise<void> {
+async function tell(
+  ctx: FactoryContext,
+  sessionId: string,
+  text: string | undefined,
+): Promise<void> {
   if (!text) return;
   try {
     await ctx.sessions.message(sessionId, text);

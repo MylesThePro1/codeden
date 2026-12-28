@@ -3,7 +3,7 @@ import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { modelIdentity } from "@/lib/model-names";
 import { useResolvedTheme } from "@/stores/theme";
-import { axisMoney, longDay, money, shortDay, tokens } from "./format";
+import { allUnreported, axisMoney, longDay, money, shortDay, tokens } from "./format";
 import { chartConfig, colorSlots, OTHER_COLOR, SERIES_COLORS, seriesVar } from "./palette";
 
 export type ChartMetric = "cost" | "tokens";
@@ -46,10 +46,13 @@ function DayBar({
   }));
   const total = parts.reduce((sum, p) => sum + p.value, 0);
   const format = metric === "cost" ? (v: number) => money(v) : tokens;
+  const notReported = total === 0 && series.some(allUnreported);
   return (
     <div className="px-1 pb-3" data-testid="daily-chart">
       <div className="mb-2.5 flex items-baseline gap-2">
-        <span className="text-lg font-semibold tabular-nums">{format(total)}</span>
+        <span className="text-lg font-semibold tabular-nums">
+          {notReported ? "Not reported" : format(total)}
+        </span>
         <span className="text-xs text-muted-foreground">{longDay(day)}</span>
       </div>
       <div className="flex h-9 gap-0.5 overflow-hidden rounded-md">
@@ -120,7 +123,9 @@ export function DailyChart({
       <p className="py-10 text-center text-xs text-muted-foreground" data-testid="daily-chart">
         {metric === "cost" && series.some((s) => s.tokens > 0)
           ? "Nothing spent: every model used here was free. Switch to Tokens to see the work."
-          : "No usage in this range."}
+          : series.some(allUnreported)
+            ? "No reported usage in this range."
+            : "No usage in this range."}
       </p>
     );
   }
