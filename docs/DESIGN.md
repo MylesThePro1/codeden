@@ -1050,7 +1050,8 @@ Detailed, trustworthy reports on spend and usage across every provider, project 
 - **Rate limits.** CodeDen records each provider's limit status as it reports it: Claude's 5-hour and weekly windows, and Codex rate-limit snapshots from `app-server`. It shows how much of each window is used and when it resets, and can warn before a limit is reached. Claude's windows also show while Claude is turned off in CodeDen: CodeDen offers a status line command for Claude Code whose `rate_limits` reading is saved in the CodeDen home (the user adds the command to their Claude settings; CodeDen never edits them), and the page shows the time it was read and marks it stale once its reset has passed.
 - **Reports screen:**
   - a time range (today, 7 or 30 days, custom) and a total
-  - stacked charts by day for provider, model, project and role
+  - stacked charts by day for provider, model, project and role; every model keeps its own listed amount, sorted by the selected measure, and only a tiny chart tail that is no larger than a listed model on any day may share "Other"
+  - input, cached and output tokens shown separately in the model list and token chart tooltip
   - top sessions by cost
   - an automation and factory spend breakdown
   - cache hit rate

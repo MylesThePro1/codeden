@@ -108,6 +108,49 @@ describe("the same model through several services", () => {
     const picked = { from: day, to: day, model: "deepseek-v4.1-flash" };
     expect(finish(filterRows(rows, picked as never) as never)).toHaveLength(2);
   });
+
+  it("keeps every model and its token kinds in the series, without an Other row", () => {
+    const day = "2026-12-25";
+    const finish = <T>(job: Generator<unknown, T>): T => {
+      let step = job.next();
+      while (!step.done) step = job.next();
+      return step.value;
+    };
+    const rows = Array.from({ length: 10 }, (_, i) => ({
+      provider: "pi",
+      model: `model-${i}`,
+      reportedCostUsd: null,
+      inputTokens: 10_000 + i,
+      outputTokens: 1_000,
+      cacheReadTokens: 200,
+      cacheWriteTokens: 50,
+      ts: `${day}T10:00:00.000Z`,
+      day,
+      sessionId: `s${i}`,
+      turnId: `t${i}`,
+      source: "user",
+      role: "agent",
+      costUsd: 10 - i,
+      notionalUsd: 0,
+      costSource: "estimated",
+      reasoningTokens: 0,
+    })) as never;
+    const series = finish(seriesOf(rows, [day], "model", (k) => k) as never) as {
+      key: string;
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number;
+      cacheWriteTokens: number;
+    }[];
+    expect(series).toHaveLength(10);
+    expect(series.some((s) => s.key === "__other")).toBe(false);
+    expect(series.find((s) => s.key === "model-9")).toMatchObject({
+      inputTokens: 10_009,
+      outputTokens: 1_000,
+      cacheReadTokens: 200,
+      cacheWriteTokens: 50,
+    });
+  });
 });
 
 describe("the cost of a free model's work", () => {

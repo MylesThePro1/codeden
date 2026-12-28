@@ -256,16 +256,12 @@ export function keyOf(r: PricedRow, dim: UsageDimension): string {
   }
 }
 
-/**
- * Daily cost and tokens per value of a dimension, largest first. Values past `limit` fold
- * into one "Other" series so a stacked chart stays readable.
- */
+/** Daily cost and tokens per value of a dimension, largest first. */
 export function* seriesOf(
   rows: PricedRow[],
   days: string[],
   dim: UsageDimension,
   labelOf: (key: string) => string,
-  limit = 8,
 ): Job<UsageSeries[]> {
   const index = new Map(days.map((d, i) => [d, i]));
   const byKey = new Map<
@@ -286,6 +282,11 @@ export function* seriesOf(
         label: labelOf(key),
         costUsd: 0,
         estimatedCostUsd: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        reasoningTokens: 0,
         tokens: 0,
         turns: 0,
         unreportedTurns: 0,
@@ -293,6 +294,10 @@ export function* seriesOf(
         sessions: 0,
         dailyCostUsd: days.map(() => 0),
         dailyTokens: days.map(() => 0),
+        dailyInputTokens: days.map(() => 0),
+        dailyOutputTokens: days.map(() => 0),
+        dailyCacheReadTokens: days.map(() => 0),
+        dailyCacheWriteTokens: days.map(() => 0),
         sessionSet: new Set(),
         count: new TurnCount(),
         unreported: new TurnCount(),
@@ -304,6 +309,11 @@ export function* seriesOf(
     const tokens = tokensOf(r);
     s.costUsd += r.costUsd;
     if (r.costSource === "estimated") s.estimatedCostUsd += r.costUsd;
+    s.inputTokens += r.inputTokens;
+    s.outputTokens += r.outputTokens;
+    s.cacheReadTokens += r.cacheReadTokens;
+    s.cacheWriteTokens += r.cacheWriteTokens;
+    s.reasoningTokens += r.reasoningTokens;
     s.tokens += tokens;
     s.count.add(r);
     if (r.unreported) s.unreported.add(r);
@@ -312,51 +322,38 @@ export function* seriesOf(
     if (i !== undefined) {
       s.dailyCostUsd[i] = (s.dailyCostUsd[i] ?? 0) + r.costUsd;
       s.dailyTokens[i] = (s.dailyTokens[i] ?? 0) + tokens;
+      s.dailyInputTokens[i] = (s.dailyInputTokens[i] ?? 0) + r.inputTokens;
+      s.dailyOutputTokens[i] = (s.dailyOutputTokens[i] ?? 0) + r.outputTokens;
+      s.dailyCacheReadTokens[i] = (s.dailyCacheReadTokens[i] ?? 0) + r.cacheReadTokens;
+      s.dailyCacheWriteTokens[i] = (s.dailyCacheWriteTokens[i] ?? 0) + r.cacheWriteTokens;
     }
   });
-  const all = [...byKey.values()]
+  return [...byKey.values()]
     .map(({ sessionSet, count, unreported, estimated, ...s }) => ({
       ...s,
+      inputTokens: Math.max(0, s.inputTokens),
+      outputTokens: Math.max(0, s.outputTokens),
+      cacheReadTokens: Math.max(0, s.cacheReadTokens),
+      cacheWriteTokens: Math.max(0, s.cacheWriteTokens),
+      reasoningTokens: Math.max(0, s.reasoningTokens),
       tokens: Math.max(0, s.tokens),
       turns: count.value,
       unreportedTurns: unreported.value,
       estimatedTokenTurns: estimated.value,
       sessions: sessionSet.size,
       dailyTokens: s.dailyTokens.map((n) => Math.max(0, n)),
+      dailyInputTokens: s.dailyInputTokens.map((n) => Math.max(0, n)),
+      dailyOutputTokens: s.dailyOutputTokens.map((n) => Math.max(0, n)),
+      dailyCacheReadTokens: s.dailyCacheReadTokens.map((n) => Math.max(0, n)),
+      dailyCacheWriteTokens: s.dailyCacheWriteTokens.map((n) => Math.max(0, n)),
     }))
-    .sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens);
-  const kept = all.slice(0, limit);
-  const rest = all.slice(limit);
-  if (rest.length > 0) {
-    kept.push({
-      key: "__other",
-      label: `Other (${rest.length})`,
-      costUsd: sum(rest.map((s) => s.costUsd)),
-      estimatedCostUsd: sum(rest.map((s) => s.estimatedCostUsd)),
-      tokens: sum(rest.map((s) => s.tokens)),
-      turns: sum(rest.map((s) => s.turns)),
-      unreportedTurns: sum(rest.map((s) => s.unreportedTurns)),
-      estimatedTokenTurns: sum(rest.map((s) => s.estimatedTokenTurns)),
-      sessions: sum(rest.map((s) => s.sessions)),
-      dailyCostUsd: days.map((_, i) => sum(rest.map((s) => s.dailyCostUsd[i] ?? 0))),
-      dailyTokens: days.map((_, i) => sum(rest.map((s) => s.dailyTokens[i] ?? 0))),
-      members: rest.map((s) => ({
-        label: s.label,
-        dailyTokens: s.dailyTokens,
-        dailyCostUsd: s.dailyCostUsd.map((n) => Math.max(0, round(n))),
-      })),
-    });
-  }
-  return kept.map((s) => ({
-    ...s,
-    costUsd: Math.max(0, round(s.costUsd)),
-    estimatedCostUsd: Math.max(0, round(s.estimatedCostUsd)),
-    dailyCostUsd: s.dailyCostUsd.map((n) => Math.max(0, round(n))),
-  }));
-}
-
-function sum(values: number[]): number {
-  return values.reduce((a, b) => a + b, 0);
+    .sort((a, b) => b.costUsd - a.costUsd || b.tokens - a.tokens)
+    .map((s) => ({
+      ...s,
+      costUsd: Math.max(0, round(s.costUsd)),
+      estimatedCostUsd: Math.max(0, round(s.estimatedCostUsd)),
+      dailyCostUsd: s.dailyCostUsd.map((n) => Math.max(0, round(n))),
+    }));
 }
 
 export interface SessionTotals {

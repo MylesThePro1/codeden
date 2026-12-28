@@ -23,6 +23,95 @@ function nameOf(dimension: UsageDimension, label: string): string {
   return service ? `${name} (${service.name})` : name;
 }
 
+function rangeAmount(s: UsageSeries, metric: ChartMetric): number {
+  return metric === "cost" ? s.costUsd : s.tokens;
+}
+
+function dayAmount(
+  s: { dailyCostUsd: number[]; dailyTokens: number[] },
+  i: number,
+  metric: ChartMetric,
+): number {
+  return (metric === "cost" ? s.dailyCostUsd[i] : s.dailyTokens[i]) ?? 0;
+}
+
+/** Series biggest first for the chosen measure. */
+export function orderedSeries(series: UsageSeries[], metric: ChartMetric): UsageSeries[] {
+  return [...series].sort(
+    (a, b) => rangeAmount(b, metric) - rangeAmount(a, metric) || b.tokens - a.tokens,
+  );
+}
+
+function combineSeries(series: UsageSeries[]): UsageSeries {
+  const days = series[0]?.dailyTokens.length ?? 0;
+  const sum = (pick: (s: UsageSeries) => number) => series.reduce((n, s) => n + pick(s), 0);
+  const daysSum = (pick: (s: UsageSeries) => number[]) =>
+    Array.from({ length: days }, (_, i) => series.reduce((n, s) => n + (pick(s)[i] ?? 0), 0));
+  return {
+    key: "__other",
+    label: `Other (${series.length})`,
+    costUsd: sum((s) => s.costUsd),
+    estimatedCostUsd: sum((s) => s.estimatedCostUsd),
+    inputTokens: sum((s) => s.inputTokens),
+    outputTokens: sum((s) => s.outputTokens),
+    cacheReadTokens: sum((s) => s.cacheReadTokens),
+    cacheWriteTokens: sum((s) => s.cacheWriteTokens),
+    reasoningTokens: sum((s) => s.reasoningTokens),
+    tokens: sum((s) => s.tokens),
+    turns: sum((s) => s.turns),
+    unreportedTurns: sum((s) => s.unreportedTurns),
+    estimatedTokenTurns: sum((s) => s.estimatedTokenTurns),
+    sessions: sum((s) => s.sessions),
+    dailyCostUsd: daysSum((s) => s.dailyCostUsd),
+    dailyTokens: daysSum((s) => s.dailyTokens),
+    dailyInputTokens: daysSum((s) => s.dailyInputTokens),
+    dailyOutputTokens: daysSum((s) => s.dailyOutputTokens),
+    dailyCacheReadTokens: daysSum((s) => s.dailyCacheReadTokens),
+    dailyCacheWriteTokens: daysSum((s) => s.dailyCacheWriteTokens),
+    members: series.map((s) => ({
+      label: s.label,
+      dailyCostUsd: s.dailyCostUsd,
+      dailyTokens: s.dailyTokens,
+      dailyInputTokens: s.dailyInputTokens,
+      dailyOutputTokens: s.dailyOutputTokens,
+      dailyCacheReadTokens: s.dailyCacheReadTokens,
+      dailyCacheWriteTokens: s.dailyCacheWriteTokens,
+    })),
+  };
+}
+
+/**
+ * Chart series for the chosen measure: the biggest stay on their own, and only a tiny tail
+ * below the largest series may share "Other". A tail series that is larger than a listed
+ * series on any day is kept on its own too.
+ */
+export function chartSeries(series: UsageSeries[], metric: ChartMetric): UsageSeries[] {
+  const sorted = orderedSeries(series, metric);
+  const slots = SERIES_COLORS.length;
+  if (sorted.length <= slots) return sorted;
+  const total = sorted.reduce((n, s) => n + rangeAmount(s, metric), 0);
+  const listed = sorted.slice(0, slots);
+  const tail: UsageSeries[] = [];
+  const folded: UsageSeries[] = [];
+  for (const candidate of sorted.slice(slots)) {
+    const amount = rangeAmount(candidate, metric);
+    if (total <= 0 || amount > total * 0.01) {
+      listed.push(candidate);
+      continue;
+    }
+    const fits = candidate.dailyTokens.every((_, i) => {
+      const value = dayAmount(candidate, i, metric);
+      if (value <= 0) return true;
+      const smaller = Math.min(...listed.map((s) => dayAmount(s, i, metric)).filter((v) => v > 0));
+      return Number.isFinite(smaller) && value <= smaller;
+    });
+    if (fits) folded.push(candidate);
+    else tail.push(candidate);
+  }
+  const shown = orderedSeries([...listed, ...tail], metric);
+  return folded.length > 0 ? [...shown, combineSeries(folded)] : shown;
+}
+
 /** One day has nothing to compare over time, so it is a single bar split by series. */
 function DayBar({
   report,
@@ -37,11 +126,11 @@ function DayBar({
 }) {
   const theme = useResolvedTheme();
   const day = report.days[0] ?? "";
-  const series = report.series[dimension];
+  const series = chartSeries(report.series[dimension], metric);
   const slots = colorSlots(series.map((s) => s.key));
   const parts = series.map((s) => ({
     ...s,
-    value: (metric === "cost" ? s.dailyCostUsd[0] : s.dailyTokens[0]) ?? 0,
+    value: dayAmount(s, 0, metric),
     color: SERIES_COLORS[slots.get(s.key) ?? -1]?.[theme] ?? OTHER_COLOR[theme],
   }));
   const total = parts.reduce((sum, p) => sum + p.value, 0);
@@ -59,17 +148,25 @@ function DayBar({
         {parts
           .filter((p) => p.value > 0)
           .sort((a, b) => b.value - a.value)
-          .map((p) => (
-            <button
-              key={p.key}
-              type="button"
-              title={`${nameOf(dimension, p.label)}: ${format(p.value)}`}
-              aria-label={`${nameOf(dimension, p.label)}: ${format(p.value)}`}
-              onClick={() => onDrill?.({ day, dimension, key: p.key, label: p.label })}
-              className="min-w-1 basis-0 transition-[filter] hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-              style={{ flexGrow: p.value / total, background: p.color }}
-            />
-          ))}
+          .map((p) => {
+            const detail =
+              metric === "tokens"
+                ? ` · ${tokens(p.dailyInputTokens?.[0] ?? 0)} in · ${tokens(
+                    (p.dailyCacheReadTokens?.[0] ?? 0) + (p.dailyCacheWriteTokens?.[0] ?? 0),
+                  )} cached · ${tokens(p.dailyOutputTokens?.[0] ?? 0)} out`
+                : "";
+            return (
+              <button
+                key={p.key}
+                type="button"
+                title={`${nameOf(dimension, p.label)}: ${format(p.value)}${detail}`}
+                aria-label={`${nameOf(dimension, p.label)}: ${format(p.value)}`}
+                onClick={() => onDrill?.({ day, dimension, key: p.key, label: p.label })}
+                className="min-w-1 basis-0 transition-[filter] hover:brightness-125 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                style={{ flexGrow: p.value / total, background: p.color }}
+              />
+            );
+          })}
       </div>
     </div>
   );
@@ -79,10 +176,26 @@ const DAY_ROWS = 15;
 
 /** What ran on one day, biggest first: "Other" is opened up, and anything unused is left out. */
 export function dayUsage(series: UsageSeries[], i: number, metric: ChartMetric) {
-  const at = (s: { dailyCostUsd: number[]; dailyTokens: number[] }) =>
-    (metric === "cost" ? s.dailyCostUsd[i] : s.dailyTokens[i]) ?? 0;
+  const at = (s: { dailyCostUsd: number[]; dailyTokens: number[] }) => dayAmount(s, i, metric);
+  const kinds = (s: {
+    dailyInputTokens?: number[];
+    dailyOutputTokens?: number[];
+    dailyCacheReadTokens?: number[];
+    dailyCacheWriteTokens?: number[];
+  }) => ({
+    input: s.dailyInputTokens?.[i] ?? 0,
+    cached: (s.dailyCacheReadTokens?.[i] ?? 0) + (s.dailyCacheWriteTokens?.[i] ?? 0),
+    output: s.dailyOutputTokens?.[i] ?? 0,
+  });
   return series
-    .flatMap((s) => (s.members ?? [s]).map((m) => ({ label: m.label, key: s.key, value: at(m) })))
+    .flatMap((s) =>
+      (s.members ?? [s]).map((m) => ({
+        label: m.label,
+        key: s.key,
+        value: at(m),
+        ...kinds(m),
+      })),
+    )
     .filter((row) => row.value > 0)
     .sort((a, b) => b.value - a.value);
 }
@@ -102,12 +215,12 @@ export function DailyChart({
   metric: ChartMetric;
   onDrill?: (target: DrillTarget) => void;
 }) {
-  const series = report.series[dimension];
+  const series = chartSeries(report.series[dimension], metric);
   const config = chartConfig(series);
   const rows: Row[] = report.days.map((day, i) => {
     const row: Row = { day };
     series.forEach((s, j) => {
-      row[seriesVar(j)] = metric === "cost" ? (s.dailyCostUsd[i] ?? 0) : (s.dailyTokens[i] ?? 0);
+      row[seriesVar(j)] = dayAmount(s, i, metric);
     });
     return row;
   });
@@ -172,17 +285,25 @@ export function DailyChart({
                 <div className="font-medium">{longDay(day)}</div>
                 {used.length === 0 && <div className="text-muted-foreground">No usage</div>}
                 {used.slice(0, DAY_ROWS).map((row) => (
-                  <div key={`${row.key}:${row.label}`} className="flex w-full items-center gap-2">
-                    <span
-                      className="size-2.5 shrink-0 rounded-[3px]"
-                      style={{
-                        background: `var(--color-${seriesVar(series.findIndex((s) => s.key === row.key))})`,
-                      }}
-                    />
-                    <span className="text-muted-foreground">{nameOf(dimension, row.label)}</span>
-                    <span className="ml-auto pl-3 font-mono font-medium text-foreground tabular-nums">
-                      {format(row.value)}
-                    </span>
+                  <div key={`${row.key}:${row.label}`}>
+                    <div className="flex w-full items-center gap-2">
+                      <span
+                        className="size-2.5 shrink-0 rounded-[3px]"
+                        style={{
+                          background: `var(--color-${seriesVar(series.findIndex((s) => s.key === row.key))})`,
+                        }}
+                      />
+                      <span className="text-muted-foreground">{nameOf(dimension, row.label)}</span>
+                      <span className="ml-auto pl-3 font-mono font-medium text-foreground tabular-nums">
+                        {format(row.value)}
+                      </span>
+                    </div>
+                    {metric === "tokens" && (
+                      <div className="pl-4 text-2xs text-muted-foreground tabular-nums">
+                        {tokens(row.input)} in · {tokens(row.cached)} cached · {tokens(row.output)}{" "}
+                        out
+                      </div>
+                    )}
                   </div>
                 ))}
                 {hidden > 0 && <div className="text-muted-foreground">and {hidden} more</div>}

@@ -2,8 +2,8 @@ import type { ChartConfig } from "@/components/ui/chart";
 
 /**
  * Categorical series colors, validated for colour-vision deficiency on adjacent pairs in both
- * themes (each theme has its own steps). A ninth value is never a new hue: it folds into the
- * neutral "Other" series.
+ * themes (each theme has its own steps). The neutral "Other" series is reserved for the small
+ * tail the chart folds, never a series shown on its own.
  */
 export const SERIES_COLORS: { light: string; dark: string }[] = [
   { light: "#2a78d6", dark: "#3987e5" },
@@ -14,6 +14,14 @@ export const SERIES_COLORS: { light: string; dark: string }[] = [
   { light: "#008300", dark: "#008300" },
   { light: "#6250d6", dark: "#9085e9" },
   { light: "#e34948", dark: "#e66767" },
+  { light: "#0e7490", dark: "#22a7c3" },
+  { light: "#65a30d", dark: "#84cc16" },
+  { light: "#4f46e5", dark: "#818cf8" },
+  { light: "#92400e", dark: "#b45309" },
+  { light: "#0891b2", dark: "#06b6d4" },
+  { light: "#a21caf", dark: "#d946ef" },
+  { light: "#708238", dark: "#9caf5a" },
+  { light: "#475569", dark: "#94a3b8" },
 ];
 
 export const OTHER_COLOR = { light: "#a3a29c", dark: "#6b6a65" };
@@ -41,7 +49,7 @@ const FIXED_SLOTS: Record<string, number> = {
 /**
  * A color slot per key. Providers have fixed slots; other values take the remaining slots in
  * palette order, in the order given (largest first), so neighbouring segments keep the
- * palette's validated contrast. The ninth value onwards is "Other" (neutral).
+ * palette's validated contrast. The neutral "Other" color is only for a folded tail.
  */
 export function colorSlots(keys: string[]): Map<string, number> {
   const out = new Map<string, number>();

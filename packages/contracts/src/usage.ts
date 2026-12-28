@@ -170,6 +170,7 @@ export const UsageSeries = z.object({
   label: z.string(),
   costUsd: z.number().nonnegative(),
   estimatedCostUsd: z.number().nonnegative(),
+  ...TokenCounts.shape,
   tokens: z.int().nonnegative(),
   turns: z.int().nonnegative(),
   /** Part of `turns` whose provider reported no token usage or cost at all. */
@@ -179,6 +180,10 @@ export const UsageSeries = z.object({
   sessions: z.int().nonnegative(),
   dailyCostUsd: z.array(z.number().nonnegative()),
   dailyTokens: z.array(z.int().nonnegative()),
+  dailyInputTokens: z.array(z.int().nonnegative()),
+  dailyOutputTokens: z.array(z.int().nonnegative()),
+  dailyCacheReadTokens: z.array(z.int().nonnegative()),
+  dailyCacheWriteTokens: z.array(z.int().nonnegative()),
   /** Only on the "Other" series: what it folds, so a day can name what ran that day. */
   members: z
     .array(
@@ -186,6 +191,10 @@ export const UsageSeries = z.object({
         label: z.string(),
         dailyCostUsd: z.array(z.number().nonnegative()),
         dailyTokens: z.array(z.int().nonnegative()),
+        dailyInputTokens: z.array(z.int().nonnegative()).optional(),
+        dailyOutputTokens: z.array(z.int().nonnegative()).optional(),
+        dailyCacheReadTokens: z.array(z.int().nonnegative()).optional(),
+        dailyCacheWriteTokens: z.array(z.int().nonnegative()).optional(),
       }),
     )
     .optional(),
