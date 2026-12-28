@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { checksOf, hookMatches, PROJECT_CONFIG_FORMAT, parseProjectConfig } from "../src";
+import {
+  BuildCacheEnv,
+  checksOf,
+  hookMatches,
+  PROJECT_CONFIG_FORMAT,
+  parseProjectConfig,
+} from "../src";
 
 const parse = (value: unknown) => parseProjectConfig(JSON.stringify(value));
 
@@ -115,5 +121,16 @@ describe("parseProjectConfig", () => {
     ]) {
       expect(PROJECT_CONFIG_FORMAT).toContain(`\`${key}\``);
     }
+  });
+});
+
+describe("BuildCacheEnv", () => {
+  it("keeps the shared Turbo flag over a JSON round trip", () => {
+    const env = BuildCacheEnv.parse({ projectId: "p1", turbo: true });
+    expect(JSON.parse(JSON.stringify(env))).toEqual({ projectId: "p1", turbo: true });
+  });
+
+  it("rejects a Turbo flag that is not a boolean", () => {
+    expect(BuildCacheEnv.safeParse({ projectId: "p1", turbo: "yes" }).success).toBe(false);
   });
 });

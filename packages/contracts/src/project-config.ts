@@ -34,6 +34,8 @@ export const BuildCacheEnv = z.object({
   gradle: z.boolean().optional(),
   /** Use `sccache` as `RUSTC_WRAPPER` when it is installed. */
   sccache: z.boolean().optional(),
+  /** Set `TURBO_CACHE_DIR` to the project's shared Turbo cache folder for check and setup runs. */
+  turbo: z.boolean().optional(),
 });
 export type BuildCacheEnv = z.infer<typeof BuildCacheEnv>;
 

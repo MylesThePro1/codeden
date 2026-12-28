@@ -28,6 +28,13 @@ export function buildCacheProcessEnv(
   }
   // Only when it really is installed here: the wrapper would fail every Rust build otherwise.
   if (cache.sccache && onPath("sccache", env)) added.RUSTC_WRAPPER = "sccache";
+  if (cache.turbo) {
+    // One Turbo cache directory for the project's worktrees, under the runner's home;
+    // Turborepo reads it as TURBO_CACHE_DIR.
+    const target = join(home, "cache", cache.projectId, "turbo");
+    mkdirSync(target, { recursive: true });
+    added.TURBO_CACHE_DIR = target;
+  }
   return added;
 }
 

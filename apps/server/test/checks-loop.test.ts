@@ -248,14 +248,18 @@ describe("keep going until checks pass (#371)", () => {
     mkdirSync(join(project.path, ".codeden"), { recursive: true });
     writeFileSync(
       join(project.path, ".codeden", "project.json"),
-      JSON.stringify({ sharedCargoTarget: true, gradleBuildCache: true }),
+      JSON.stringify({
+        sharedCargoTarget: true,
+        gradleBuildCache: true,
+        sharedTurbo: true,
+      }),
     );
     const id = c.newSession();
     c.turn(id, user("x"));
     await until(() => c.calls.some((r) => r.name === "check.run"));
     const run = c.calls.find((r) => r.name === "check.run");
     expect(run).toMatchObject({
-      buildCache: { projectId: project.id, cargo: true, gradle: true },
+      buildCache: { projectId: project.id, cargo: true, gradle: true, turbo: true },
     });
   });
 

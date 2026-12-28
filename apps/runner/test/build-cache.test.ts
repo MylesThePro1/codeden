@@ -13,6 +13,7 @@ const cache = (patch: Partial<BuildCacheEnv>): BuildCacheEnv => ({ projectId: "p
 describe("shared build cache environment (#100)", () => {
   it("adds nothing when the project opted into none", () => {
     expect(buildCacheProcessEnv(undefined, "C:/home", { GRADLE_OPTS: "-Xmx2g" })).toEqual({});
+    expect(buildCacheProcessEnv(cache({}), "C:/home", {})).toEqual({});
   });
 
   it("points Cargo at the project's shared target under the runner's home, and makes it", () => {
@@ -25,6 +26,19 @@ describe("shared build cache environment (#100)", () => {
     // Never another project's folder: each project has its own.
     expect(buildCacheProcessEnv(cache({ cargo: true, projectId: "p2" }), home, {})).toEqual({
       CARGO_TARGET_DIR: join(home, "cache", "p2", "cargo"),
+    });
+  });
+
+  it("points Turbo at the project's shared cache folder under the runner's home, and makes it", () => {
+    const home = mkdtempSync(join(tmpdir(), "codeden-turbo-"));
+    const target = join(home, "cache", "p1", "turbo");
+    expect(buildCacheProcessEnv(cache({ turbo: true }), home, {})).toEqual({
+      TURBO_CACHE_DIR: target,
+    });
+    expect(existsSync(target)).toBe(true);
+    // Never another project's folder: each project has its own.
+    expect(buildCacheProcessEnv(cache({ turbo: true, projectId: "p2" }), home, {})).toEqual({
+      TURBO_CACHE_DIR: join(home, "cache", "p2", "turbo"),
     });
   });
 
