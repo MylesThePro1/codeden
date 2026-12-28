@@ -325,7 +325,8 @@ export function minecraftJavaArgv(config: MinecraftSmokeConfig): string[] {
  * is reported back to the server. `checks` are read by the server from the project's own
  * folder when a session is created, and frozen on it (`Session.checks`); so are `appTest` and
  * `devServer` (`Session.appTest`, #96). `doneGate` is read by the server from the project's own
- * folder when an agent session's done-claim is gated. Unknown keys are
+ * folder when an agent session's done-claim is gated, and `batchedRetests` by the server's
+ * merge queue from the project's own folder. Unknown keys are
  * ignored (`parseProjectConfig` reports them).
  */
 export const ProjectConfigFile = z.object({
@@ -404,6 +405,15 @@ export const ProjectConfigFile = z.object({
    */
   doneGate: z.boolean().default(true),
   /**
+   * Batched merge-queue re-tests (#595, #598, #599): when `true`, the merge queue batches ready
+   * pull requests that need a re-test against the default branch into one ordered stack, runs
+   * one CI run on the stack head, and merges the batch in stack order on green. Off by default:
+   * the per-PR re-test path runs unchanged. Read from the project's own folder (never a
+   * session's worktree), so an agent can't change it in its branch; a missing or invalid file
+   * keeps the default off. See `docs/DESIGN.md` §10.1, *Batched merge-queue re-tests*.
+   */
+  batchedRetests: z.boolean().default(false),
+  /**
    * A saved app test (a named step list with an optional starting URL) the browser panel and
    * `browser_run_app_test` run. Read from the project's own folder, never a worktree.
    */
@@ -467,6 +477,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`repoMap\`: \`true\` adds a bounded outline of the checkout's source files and top-level symbols to an agent session's prompt (off by default: it costs time at session start).
 - \`repoMapMode\`: \`"outline"\` (default, deterministic sorted order) or \`"ranked"\` (opt-in centrality + recency ranking before truncation).
 - \`doneGate\`: \`false\` turns off the server's done gate for agent sessions with a linked issue (on by default). PM, orchestrator, read-only and factory sessions are never gated; read from the project's own folder, never a session's worktree.
+- \`batchedRetests\`: \`true\` turns on batched merge-queue re-tests for the project: ready pull requests with the same re-test reason are stacked, re-tested in one CI run on the stack head, and merged in stack order on green; a red stack falls back to per-PR re-tests from the first red one, and revert pull requests are never batched (off by default: each pull request re-tests on its own CI unchanged). Read from the project's own folder, never a session's worktree.
 - \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`pre_tool\` (before a tool call: the command gets \`{ event, toolName, input, cwd, sessionId }\` as JSON on stdin; exit 0 lets the call go on to the usual permission checks, exit 2 blocks it and gives its stderr to the agent; a timeout, start failure or other exit code only warns unless the hook sets \`"required": true\`; enforced on Claude Code and Pi only, and other providers say so in the session; read when the agent starts; the command runs in the session's folder, so call its script through the \`CODEDEN_PROJECT_DIR\` environment variable, the project's own folder, where the agent's worktree edits can't change it), \`post_tool\` (after a tool call), \`turn_end\` (after a root turn) and \`turn_start\` (accepted, not run yet). \`matcher\` filters \`pre_tool\` and \`post_tool\` by tool name. At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
 - \`cleanup\`: what CodeDen may clean up in a worktree before removing it: \`{ "teardown": ["docker compose down"], "disposable": [".venv/**", "**/__pycache__/**"] }\`. \`teardown\` commands run in the worktree (each bounded to ${CLEANUP_TEARDOWN_TIMEOUT_SEC} s, at most ${MAX_PROJECT_TEARDOWN}) and their output is recorded; \`disposable\` globs (at most ${MAX_PROJECT_DISPOSABLE}, relative to the worktree root) mark ignored files that are safe to delete with it. They never match tracked files and never reach outside the worktree. Known build and cache folders (\`node_modules\`, \`dist\`, \`.venv\`, \`__pycache__\`, \`.pytest_cache\`, \`target\`, \`.gradle\` and the like) need no glob.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
