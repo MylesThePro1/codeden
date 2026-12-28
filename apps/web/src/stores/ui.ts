@@ -32,6 +32,8 @@ interface UiState {
   composerBounds: ComposerBounds | null;
   /** Bumped when the Files tab's finder should be focused (the Find file shortcut). */
   findFileToken: number;
+  /** Last finder focus request handled by the Files panel. */
+  handledFindFileToken: number;
   setPaletteOpen: (open: boolean) => void;
   /** Open the handoff dialog for a session, optionally with a provider chosen; null closes it. */
   setHandoff: (target: HandoffTarget | null) => void;
@@ -43,6 +45,7 @@ interface UiState {
   setNativeBrowserShown: (shown: boolean) => void;
   setComposerBounds: (bounds: ComposerBounds | null) => void;
   requestFindFile: () => void;
+  handleFindFileRequest: (token: number) => void;
 }
 
 const sameBounds = (a: ComposerBounds | null, b: ComposerBounds | null) =>
@@ -66,6 +69,7 @@ export const useUiStore = create<UiState>()((set, get) => ({
   nativeBrowserShown: false,
   composerBounds: null,
   findFileToken: 0,
+  handledFindFileToken: 0,
   setPaletteOpen: (paletteOpen) => set({ paletteOpen }),
   setHandoff: (handoff) => set({ handoff }),
   setReview: (review) => set({ review }),
@@ -77,4 +81,6 @@ export const useUiStore = create<UiState>()((set, get) => ({
     if (!sameBounds(get().composerBounds, composerBounds)) set({ composerBounds });
   },
   requestFindFile: () => set((s) => ({ findFileToken: s.findFileToken + 1 })),
+  handleFindFileRequest: (token) =>
+    set((s) => (token > s.handledFindFileToken ? { handledFindFileToken: token } : s)),
 }));

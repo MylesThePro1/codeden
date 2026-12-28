@@ -2,4 +2,4 @@
 section: added
 ---
 
-- **Quick-open file finder in the Files tab.** Press `Ctrl/Cmd+P` (or the **Find file** button in the tab) to focus a search field that filters the session's files by path, ranked like the composer's `@` mention list, with Up/Down to move, Enter to open the file and Esc to close.
+- **Quick-open file finder in the Files tab.** Press `Ctrl/Cmd+P` (or **Find file**) to search session file paths by case-insensitive substring or subsequence. Prefixes and shorter paths rank first; the list caps at 20 with a more-matches hint. Use Up/Down to move, Enter to open a file, and Esc to return to the tree.

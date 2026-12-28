@@ -1,13 +1,13 @@
 import { File as FileView } from "@pierre/diffs/react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, File, Files, Folder, FolderOpen, Search } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState } from "@/components/common/bits";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
-import { fileMatchSpan, rankFiles } from "@/lib/api/http-client";
 import type { FileNode } from "@/lib/api/types";
 import { DIFF_SURFACE_CSS } from "@/lib/diff-theme";
+import { fileMatchRanges, rankFiles } from "@/lib/file-ranking";
 import { buildFileTree } from "@/lib/file-tree";
 import { useDiffThemes } from "@/lib/theme/diff-theme";
 import { cn } from "@/lib/utils";
@@ -87,17 +87,21 @@ function TreeNode({
 
 /** A path with the part the query matched highlighted. */
 function HighlightedPath({ path, query }: { path: string; query: string }) {
-  const span = fileMatchSpan(path, query);
-  if (!span) return <>{path}</>;
-  return (
-    <>
-      {path.slice(0, span.start)}
-      <mark className="rounded-[3px] bg-primary/15 px-0.5 text-foreground">
-        {path.slice(span.start, span.end)}
-      </mark>
-      {path.slice(span.end)}
-    </>
-  );
+  const ranges = fileMatchRanges(path, query);
+  if (!ranges.length) return <>{path}</>;
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const range of ranges) {
+    if (range.start > cursor) parts.push(path.slice(cursor, range.start));
+    parts.push(
+      <mark key={range.start} className="rounded-[3px] bg-primary/15 px-px text-foreground">
+        {path.slice(range.start, range.end)}
+      </mark>,
+    );
+    cursor = range.end;
+  }
+  if (cursor < path.length) parts.push(path.slice(cursor));
+  return <>{parts}</>;
 }
 
 /** The session folder's file tree (worktree or in place) plus a highlighted viewer (§12.3). */
@@ -111,11 +115,16 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
   // Keyboard highlight among the finder's matches.
   const [highlight, setHighlight] = useState(0);
   const finderRef = useRef<HTMLInputElement>(null);
+  const resultRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // The Find file shortcut (Ctrl/Cmd+P) focuses the finder.
   const findFileToken = useUiStore((s) => s.findFileToken);
+  const handledFindFileToken = useUiStore((s) => s.handledFindFileToken);
+  const handleFindFileRequest = useUiStore((s) => s.handleFindFileRequest);
   useEffect(() => {
-    if (findFileToken > 0) finderRef.current?.focus();
-  }, [findFileToken]);
+    if (findFileToken <= handledFindFileToken) return;
+    finderRef.current?.focus();
+    handleFindFileRequest(findFileToken);
+  }, [findFileToken, handledFindFileToken, handleFindFileRequest]);
   const list = useQuery({
     queryKey: ["files", sessionId],
     queryFn: () => client.listFiles(sessionId),
@@ -141,6 +150,11 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
     [fileList, query],
   );
   const activeIndex = matches.length ? Math.min(highlight, matches.length - 1) : -1;
+  const resultListId = `file-finder-results-${sessionId}`;
+  const activeId = activeIndex >= 0 ? `${resultListId}-${activeIndex}` : undefined;
+  useEffect(() => {
+    if (activeIndex >= 0) resultRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
 
   // Finder keys: Up/Down move the highlight, Enter opens the highlighted file, Esc clears
   // the query and returns to the tree.
@@ -177,6 +191,11 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
           <input
             ref={finderRef}
             data-files-finder
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls={query ? resultListId : undefined}
+            aria-expanded={Boolean(query && matches.length)}
+            aria-activedescendant={activeId}
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
@@ -191,21 +210,31 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
       <div className="max-h-[42%] shrink-0 overflow-y-auto border-b border-border p-1.5 scroll-thin">
         {query ? (
           <>
-            {matches.map((m, i) => (
-              <button
-                key={m.path}
-                type="button"
-                onClick={() => setSelected(m.path)}
-                className={cn(
-                  "flex w-full items-center gap-1.5 rounded-md pr-2 text-left text-[12.5px] text-foreground/85 hover:bg-accent/60",
-                  i === activeIndex && "bg-accent text-foreground",
-                )}
-              >
-                <HighlightedPath path={m.path} query={query} />
-              </button>
-            ))}
+            <div id={resultListId} role="listbox" aria-label="File matches">
+              {matches.map((m, i) => (
+                <button
+                  key={m.path}
+                  id={`${resultListId}-${i}`}
+                  ref={(el) => {
+                    resultRefs.current[i] = el;
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={i === activeIndex}
+                  onClick={() => setSelected(m.path)}
+                  className={cn(
+                    "flex w-full items-center gap-1.5 rounded-md pr-2 text-left text-[12.5px] text-foreground/85 hover:bg-accent/60",
+                    i === activeIndex && "bg-accent text-foreground",
+                  )}
+                >
+                  <HighlightedPath path={m.path} query={query} />
+                </button>
+              ))}
+            </div>
             {hasMore && (
-              <div className="px-2 py-1 text-[11.5px] text-muted-foreground">More matches</div>
+              <div role="status" className="px-2 py-1 text-[11.5px] text-muted-foreground">
+                More matches
+              </div>
             )}
           </>
         ) : list.error ? (

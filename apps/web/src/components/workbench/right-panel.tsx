@@ -1,14 +1,14 @@
-import { Search, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DiffPanel, FilesPanel, TerminalView } from "@/components/on-demand";
 import { Button } from "@/components/ui/button";
-import { openFilesFinder } from "@/lib/file-finder";
 import { useSession } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { type RightTab, useLayoutStore } from "@/stores/layout";
 import { BrowserPanel } from "./browser-panel";
 import { ChildThreadPanel } from "./child-thread-panel";
 import { DetailsPanel } from "./details-panel";
+import { FilesFinderButton } from "./files-finder-button";
 import { GitHubPanel } from "./github-panel";
 import { SystemUsageStrip } from "./system-usage";
 
@@ -78,16 +78,7 @@ export function RightPanel({
             />
           ))}
         </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="shrink-0 text-muted-foreground"
-          onClick={openFilesFinder}
-          aria-label="Find file"
-          title="Find file (Ctrl+P)"
-        >
-          <Search />
-        </Button>
+        <FilesFinderButton />
         <Button
           variant="ghost"
           size="icon-sm"

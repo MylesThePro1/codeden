@@ -62,25 +62,30 @@ describe("FilesPanel finder", () => {
     fileViewProps.length = 0;
   });
 
-  it("shows the tree while the query is empty and filters by path while typing", async () => {
+  it("shows the tree while empty, then filters and highlights matching path characters", async () => {
     const { client } = stubClient();
     renderWithClient(<FilesPanel sessionId="s1" />, client);
 
-    // Wait for the file list to load and the tree to show.
     await screen.findByText("shortcuts.ts");
-    expect(finder()).toBeTruthy();
+    expect(finder().getAttribute("role")).toBe("combobox");
 
-    fireEvent.change(finder(), { target: { value: "src/lib" } });
-    // The files under src/lib match; README.md doesn't.
+    fireEvent.change(finder(), { target: { value: "sl" } });
+    await waitForMatch("apps/web/src/lib/shortcuts.ts");
     await waitForMatch("apps/web/src/lib/utils.ts");
     expect(screen.queryByText("README.md")).toBeNull();
 
-    // The matching part of the path is highlighted.
-    const mark = document.querySelector("mark");
-    expect(mark?.textContent).toBe("src/lib");
+    const row = Array.from(document.querySelectorAll('[role="option"]')).find((option) =>
+      option.textContent?.includes("apps/web/src/lib/shortcuts.ts"),
+    );
+    expect(Array.from(row?.querySelectorAll("mark") ?? []).map((mark) => mark.textContent)).toEqual(
+      ["s", "l"],
+    );
+    const options = screen.getAllByRole("option");
+    expect(options[0]?.getAttribute("aria-selected")).toBe("true");
+    expect(options[1]?.getAttribute("aria-selected")).toBe("false");
   });
 
-  it("moves the highlight with the arrow keys and opens the highlighted file on Enter", async () => {
+  it("moves the active option with arrows and opens it in the file viewer on Enter", async () => {
     const { client, readFile } = stubClient();
     renderWithClient(<FilesPanel sessionId="s1" />, client);
 
@@ -89,6 +94,8 @@ describe("FilesPanel finder", () => {
     await waitForMatch("apps/web/src/lib/utils.ts");
 
     fireEvent.keyDown(finder(), { key: "ArrowDown" });
+    const activeId = finder().getAttribute("aria-activedescendant");
+    expect(document.getElementById(activeId ?? "")?.textContent).toContain("shortcuts.ts");
     fireEvent.keyDown(finder(), { key: "Enter" });
 
     await waitFor(() => {
@@ -99,22 +106,35 @@ describe("FilesPanel finder", () => {
     });
   });
 
-  it("clears the query and returns to the tree on Escape", async () => {
+  it("shows the capped-results hint and clears the query to restore the tree on Escape", async () => {
     const { client } = stubClient();
+    const manyEntries = [
+      ...Array.from({ length: 22 }, (_, i) => ({
+        path: `src/lib/file${i}.ts`,
+        kind: "file" as const,
+      })),
+      { path: "README.md", kind: "file" as const },
+    ];
+    vi.mocked(client.listFiles).mockResolvedValue({
+      root: "/wt",
+      entries: manyEntries,
+      truncated: false,
+    });
     renderWithClient(<FilesPanel sessionId="s1" />, client);
 
-    await screen.findByText("shortcuts.ts");
+    await screen.findByText("file0.ts");
     fireEvent.change(finder(), { target: { value: "src/lib" } });
-    await waitForMatch("apps/web/src/lib/utils.ts");
+    await screen.findByRole("status");
+    expect(screen.getByRole("status").textContent).toBe("More matches");
 
     fireEvent.keyDown(finder(), { key: "Escape" });
     expect(finder().value).toBe("");
     expect(await screen.findByText("README.md")).toBeTruthy();
   });
 
-  it("focuses the finder when the Find file shortcut asks for it", async () => {
+  it("focuses only for a new Find file request", async () => {
     const { client } = stubClient();
-    renderWithClient(<FilesPanel sessionId="s1" />, client);
+    const first = renderWithClient(<FilesPanel sessionId="s1" />, client);
     await screen.findByText("shortcuts.ts");
 
     useUiStore.getState().requestFindFile();
@@ -122,5 +142,14 @@ describe("FilesPanel finder", () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(input);
     });
+    expect(useUiStore.getState().handledFindFileToken).toBe(useUiStore.getState().findFileToken);
+
+    first.unmount();
+    renderWithClient(<FilesPanel sessionId="s1" />, client);
+    await screen.findByText("shortcuts.ts");
+    expect(document.activeElement).not.toBe(finder());
+
+    useUiStore.getState().requestFindFile();
+    await waitFor(() => expect(document.activeElement).toBe(finder()));
   });
 });
