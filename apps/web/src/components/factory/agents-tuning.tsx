@@ -36,6 +36,10 @@ export type AgentsDraft = Pick<
   | "docsBuilderModel"
   | "docsBuilderEffort"
   | "docsBuilderSpeed"
+  | "specProvider"
+  | "specModel"
+  | "specEffort"
+  | "specSpeed"
   | "splitIssues"
   | "splitGuidance"
   | "builderLabelRules"
@@ -139,6 +143,21 @@ export function AgentsTuning({
             docsBuilderEffort,
             docsBuilderSpeed,
           })
+        }
+      />
+      <AgentPicker
+        label="Specs by"
+        help="Writes feature specs (the Analyze step)."
+        hint={`Automatic: the builder's provider, model and effort. ${EFFORT_NOTE}`}
+        projectId={projectId}
+        provider={value.specProvider ?? "auto"}
+        model={value.specModel}
+        effort={value.specEffort}
+        speed={value.specSpeed}
+        autoDescription="Automatic: the builder's provider"
+        meanwhile="spec writing starts on another available provider"
+        onChange={(specProvider, specModel, specEffort, specSpeed) =>
+          onChange({ ...value, specProvider, specModel, specEffort, specSpeed })
         }
       />
       <FactoryRow
