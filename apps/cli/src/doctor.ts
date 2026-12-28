@@ -189,7 +189,7 @@ async function workspacesDoctorRow(
  */
 export async function doctor(
   home: string,
-  opts: { install?: boolean; launch?: LaunchInfo } = {},
+  opts: { install?: boolean; launch?: LaunchInfo; sshHost?: string } = {},
 ): Promise<number> {
   const paths = homePaths(home);
   const installed = opts.install ? await installClaudeSupport(paths.deps) : true;
@@ -200,6 +200,7 @@ export async function doctor(
   ]);
   const runner = readLiveRunnerLock(paths.runnerLock);
   const worktrees = await workspacesDoctorRow(home, paths.settings);
+  const sshHost = opts.sshHost ?? process.env.CODEDEN_SSH_HOST ?? null;
   const rows: Array<[string, string, string]> = [
     ["ok", "CodeDen", CODEDEN_VERSION],
     ...versionRows(home, opts.launch),
@@ -217,6 +218,25 @@ export async function doctor(
     ],
     gpuDoctorRow(gpu),
   ];
+  // SSH transport (#276): the client must be installed, and, for a given host, `ssh <host> true`
+  // must succeed using the user's own keys/agent.
+  try {
+    const { stdout, stderr } = await execFileAsync("ssh", ["-V"], { timeout: 5_000 });
+    const version = (stderr || stdout).trim().split(/\r?\n/)[0];
+    rows.push(["ok", "SSH", version || "ssh installed"]);
+  } catch (error) {
+    const message = error instanceof Error ? error.message.split(/\r?\n/)[0] : String(error);
+    rows.push(["--", "SSH", `ssh not available: ${message}`]);
+  }
+  if (sshHost) {
+    try {
+      await execFileAsync("ssh", [sshHost, "true"], { timeout: 15_000 });
+      rows.push(["ok", "SSH host", `${sshHost}: reachable`]);
+    } catch (error) {
+      const message = error instanceof Error ? error.message.split(/\r?\n/)[0] : String(error);
+      rows.push(["xx", "SSH host", `${sshHost}: ${message}`]);
+    }
+  }
   for (const [label, mod, purpose] of NATIVE) {
     const error = loadError(mod);
     rows.push([error ? "xx" : "ok", label, error ? `${purpose} unavailable: ${error}` : mod]);

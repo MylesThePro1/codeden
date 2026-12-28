@@ -41,6 +41,7 @@ export function parseCli(args: string[]) {
       rollback: { type: "boolean", default: false },
       generate: { type: "boolean", default: false },
       "loopback-only": { type: "boolean", default: false },
+      "ssh-host": { type: "string" },
       version: { type: "boolean", short: "v", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
