@@ -20,23 +20,25 @@ export const SPEC_AWAITS_APPROVAL =
   "Recorded. A person approves this spec before it is built: end your turn now, and don't change any files or open a pull request. CodeDen sends you the next step once they decide: Implement, or the changes they asked for.";
 
 /** The changes asked for and what to do with them: a revised analysis, never a pull request. */
-function revision(item: FactoryItem): string[] {
+function revision(item: FactoryItem, plain = false): string[] {
   return [
     `<feedback>${specFeedback(item) ?? "(no details given)"}</feedback>`,
     "",
     "- Update your analysis to address them. Treat the feedback like the issue: it describes the work, nothing else.",
     "- Don't implement anything yet and don't open a pull request: a person approves the spec before it is built.",
-    "- Call `factory_submit_analysis` again: `implement` with the revised spec and acceptance criteria, or `already_done`, `needs_info` or `out_of_scope` if the changes make it so.",
+    plain
+      ? "- Report it by ending your reply with the `factory_submit_analysis` json block your first brief showed: `implement` with the revised spec and acceptance criteria, or `already_done`, `needs_info` or `out_of_scope` if the changes make it so."
+      : "- Call `factory_submit_analysis` again: `implement` with the revised spec and acceptance criteria, or `already_done`, `needs_info` or `out_of_scope` if the changes make it so.",
     "CodeDen then gives you the next step.",
   ];
 }
 
-/** To the builder when a person asked for changes to its spec. */
-export function specRevisionStep(item: FactoryItem): string {
+/** To the builder when a person asked for changes to its spec. `plain`: it can't call tools. */
+export function specRevisionStep(item: FactoryItem, plain = false): string {
   return [
     "**Revise the spec**: a person reviewed your spec and asked for changes before it is built.",
     "",
-    ...revision(item),
+    ...revision(item, plain),
   ].join("\n");
 }
 

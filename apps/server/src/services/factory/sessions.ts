@@ -356,6 +356,12 @@ export class FactorySessions {
     return this.deps.runner.providers().find((p) => p.id === id)?.displayName ?? id;
   }
 
+  /** Whether `provider`'s sessions cannot call CodeDen's tools, so its briefs ask for plain
+   * replies instead (`plain-replies.ts`). Unknown providers are treated as tool-capable. */
+  plain(provider: string): boolean {
+    return this.deps.runner.providers().find((p) => p.id === provider)?.capabilities.mcp === false;
+  }
+
   /** Detect providers again in the background when the last detection is old (never waits). */
   refreshAvailability(): void {
     this.deps.availability.refresh();
@@ -474,7 +480,7 @@ export class FactorySessions {
       workKey: item.workKey,
       title: item.title.slice(0, 200),
       issue: item.issue ?? undefined,
-      input: brief(builderPrompt(item, vision, lessons)),
+      input: brief(builderPrompt(item, vision, lessons, this.plain(agent.provider))),
     });
   }
 
@@ -530,7 +536,18 @@ export class FactorySessions {
       title: `Review: ${item.title}`.slice(0, 200),
       issue: item.issue ?? undefined,
       workspace,
-      input: brief(text ?? reviewerPrompt(item, vision, note, localBase, autoMerge, lessons)),
+      input: brief(
+        text ??
+          reviewerPrompt(
+            item,
+            vision,
+            note,
+            localBase,
+            autoMerge,
+            lessons,
+            this.plain(reviewer.provider),
+          ),
+      ),
     });
   }
 

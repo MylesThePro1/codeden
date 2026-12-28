@@ -99,6 +99,16 @@ const PR_STEPS = [
   "- Call `finish` with the outcome, a summary, the tests you ran and the changed files.",
 ];
 
+/** The same steps for a builder that cannot call CodeDen's tools: it uses git and gh itself. */
+const PLAIN_PR_STEPS = [
+  PR_STEPS[0],
+  PR_STEPS[1],
+  "- Commit, push your branch, then open the pull request yourself with `gh pr create` (its body must include a `## Test results` section: the commands you ran and what passed, and `Fixes #N` for the issue).",
+  "- Put the raw test output in a `## Test results` details block of the pull request body.",
+  "- If you changed anything visible in a UI, take browser screenshots and attach them to the pull request.",
+  "- End your turn with a short report: the outcome, a summary, the tests you ran and the changed files.",
+];
+
 /**
  * Builders and reviewers are judged when their turn ends, so a turn should end with the step
  * done, not to wait for a command (the loop allows a grace period, `idleGraceMin`, regardless).
@@ -123,8 +133,8 @@ function checkedNext(what: "fix" | "feature"): string {
   return `The merge checks, and an independent reviewer unless reviews are turned off, check the ${what} next. Anything they ask to change comes back to you.`;
 }
 
-/** Step 2 of a bug: the fix, after the reproduction. */
-export function fixStep(item: FactoryItem): string {
+/** Step 2 of a bug: the fix, after the reproduction. `plain`: the builder can't call tools. */
+export function fixStep(item: FactoryItem, plain = false): string {
   const test = item.investigation?.testPath ? ` (\`${item.investigation.testPath}\`)` : "";
   return [
     `**Create fix** (step 2 of the bug pipeline): make the reproduction${test} pass with the smallest correct change, and keep it as a regression test.`,
@@ -136,14 +146,14 @@ export function fixStep(item: FactoryItem): string {
         : ["The reported bug no longer happens", "A regression test covers it"],
     ),
     "",
-    ...PR_STEPS,
+    ...(plain ? PLAIN_PR_STEPS : PR_STEPS),
     "- In `## Test results`, show the reproduction failing before your fix and passing after it.",
     checkedNext("fix"),
   ].join("\n");
 }
 
-/** Step 2 of a feature: the implementation, after the analysis. */
-export function implementStep(item: FactoryItem): string {
+/** Step 2 of a feature: the implementation, after the analysis. `plain`: no tools. */
+export function implementStep(item: FactoryItem, plain = false): string {
   const spec = item.investigation?.details;
   return [
     "**Implement feature** (step 2 of the feature pipeline): build it to the spec from your analysis.",
@@ -153,14 +163,14 @@ export function implementStep(item: FactoryItem): string {
     criteriaList(item.acceptanceCriteria),
     "",
     "- Add or update tests that prove every criterion, and update the docs the feature changes.",
-    ...PR_STEPS,
+    ...(plain ? PLAIN_PR_STEPS : PR_STEPS),
     checkedNext("feature"),
   ]
     .filter((l) => l !== "")
     .join("\n");
 }
 
-function docsStep(item: FactoryItem): string {
+function docsStep(item: FactoryItem, plain = false): string {
   return [
     "**Implement docs change**:",
     "- Change only documentation (Markdown, guides, code comments, examples). If the issue truly needs a code change, make the smallest one and say so in the pull request.",
@@ -169,21 +179,37 @@ function docsStep(item: FactoryItem): string {
     "Acceptance criteria:",
     criteriaList(item.acceptanceCriteria),
     "",
-    ...PR_STEPS,
+    ...(plain ? PLAIN_PR_STEPS : PR_STEPS),
   ].join("\n");
 }
 
-function reproduceStep(): string {
+/**
+ * How an agent that cannot call CodeDen's tools (`plain-replies.ts`) reports a step: the same
+ * data as a fenced json block at the end of its reply, which the factory reads for it.
+ */
+export const PLAIN_TOOLS_RULE =
+  "CodeDen's own tools are not available to you. Wherever a step says to call one, end your reply with a fenced json block instead: it names the tool and gives the arguments, and CodeDen reads it when your turn ends. Anything else the step asks of the tool, do yourself with git and gh.";
+
+/** A plain reply's json block, as the brief asks for it (kept on one line to stay readable). */
+const plainBlock = (tool: string, args: string) =>
+  ['```json', `{"tool": "${tool}", "args": ${args}}`, "```"].join("\n");
+
+function reproduceStep(plain: boolean): string {
   return [
     "**Reproduce** (step 1): don't assume the report is right.",
     "- Write an automated test (preferred) or a small probe script that shows the bug, and run it. It must fail for the reason the issue describes.",
     "- Don't fix anything yet and don't open a pull request.",
-    "- Call `factory_report_reproduction`: `reproduced: true` with the steps, the failing output and the test's path; or `reproduced: false` with what you tried and what information is missing.",
+    plain
+      ? `- Report it by ending your reply with this json block, filled in:\n${plainBlock(
+          "factory_report_reproduction",
+          '{"reproduced": true, "summary": "…", "steps": "…", "evidence": "the failing output", "testPath": "the test you wrote"}',
+        )}\n(\`reproduced: false\` with what you tried and what information is missing, instead.)`
+      : "- Call `factory_report_reproduction`: `reproduced: true` with the steps, the failing output and the test's path; or `reproduced: false` with what you tried and what information is missing.",
     "CodeDen then gives you the next step.",
   ].join("\n");
 }
 
-function analyzeStep(item: FactoryItem): string {
+function analyzeStep(item: FactoryItem, plain: boolean): string {
   const asked = specFeedback(item);
   return [
     "**Analyze** (step 1): don't assume the request is valid, or still missing.",
@@ -196,7 +222,12 @@ function analyzeStep(item: FactoryItem): string {
     "- Check whether it already exists or can already be done; write and run a small probe if that settles it.",
     "- Check that it fits the vision (and its out-of-scope list), the architecture, backward compatibility, and which docs would change.",
     "- Don't implement anything yet and don't open a pull request.",
-    "- Call `factory_submit_analysis`: `implement` with a short spec and testable acceptance criteria; or `already_done`, `needs_info` or `out_of_scope` with the reason.",
+    plain
+      ? `- Report it by ending your reply with this json block, filled in:\n${plainBlock(
+          "factory_submit_analysis",
+          '{"decision": "implement", "summary": "…", "spec": "the spec you will build", "acceptanceCriteria": ["testable criterion"]}',
+        )}\n(\`decision\` is \`already_done\`, \`needs_info\` or \`out_of_scope\` with the reason in \`summary\`, and no spec, when the request shouldn't be built.)`
+      : "- Call `factory_submit_analysis`: `implement` with a short spec and testable acceptance criteria; or `already_done`, `needs_info` or `out_of_scope` with the reason.",
     "CodeDen then gives you the next step.",
   ].join("\n");
 }
@@ -205,31 +236,35 @@ function analyzeStep(item: FactoryItem): string {
  * A feature's step: Analyze, or the changes a person asked for to its spec; Implement once the
  * spec stands; nothing while the spec waits for a person's approval (`spec-approval.ts`).
  */
-function featureStep(item: FactoryItem): string {
+function featureStep(item: FactoryItem, plain = false): string {
   if (item.specApproval?.state === "pending") return SPEC_PENDING_STEP;
-  return item.investigation && !specFeedback(item) ? implementStep(item) : analyzeStep(item);
+  return item.investigation && !specFeedback(item)
+    ? implementStep(item, plain)
+    : analyzeStep(item, plain);
 }
 
 /**
  * The first message of a builder: the issue, the vision, the project's lessons and its pipeline's
- * current step.
+ * current step. `plain`: the builder's provider can't call CodeDen's tools, so its steps ask
+ * for plain replies instead (`plain-replies.ts`).
  */
 export function builderPrompt(
   item: FactoryItem,
   vision: string,
   lessons: BriefLessons = NO_LESSONS,
+  plain = false,
 ): string {
   const type = item.type ?? "feature";
   // Items accepted before the pipelines existed have no type: build them to their criteria.
   const step = !item.type
-    ? implementStep(item)
+    ? implementStep(item, plain)
     : type === "bug"
       ? item.investigation
-        ? fixStep(item)
-        : reproduceStep()
+        ? fixStep(item, plain)
+        : reproduceStep(plain)
       : type === "feature"
-        ? featureStep(item)
-        : docsStep(item);
+        ? featureStep(item, plain)
+        : docsStep(item, plain);
   const old = item.rebuiltFrom;
   const learned = lessonsBlock(lessons.lessons);
   const strangers = untrustedCommentsLine(lessons.untrusted);
@@ -251,6 +286,7 @@ export function builderPrompt(
     step,
     "",
     ...WORK_RULES,
+    ...(plain ? [PLAIN_TOOLS_RULE] : []),
     ...(strangers ? [strangers] : []),
   ].join("\n");
 }
@@ -288,7 +324,7 @@ const SUBMIT_REVIEW_RETRY =
 export const BLOCKING_VS_FOLLOW_UPS =
   "`security.concerns` blocks the merge: list only what must be fixed in this pull request (and then don't approve). Put anything that can wait in `followUps` (a short title each, optionally a severity and an area): they never hold up the merge or go back to the author, and are tracked as issues once it merges. An `approve` with `security.concerns` is refused.";
 
-/** The independent reviewer of one pull request. */
+/** The independent reviewer of one pull request. `plain`: its provider can't call tools. */
 export function reviewerPrompt(
   item: FactoryItem,
   vision: string,
@@ -297,6 +333,7 @@ export function reviewerPrompt(
   localBase: string | null,
   autoMerge: boolean,
   lessons: BriefLessons = NO_LESSONS,
+  plain = false,
 ): string {
   const pr = item.pr ? `#${item.pr.number} (${item.pr.url})` : "the pull request";
   const read = localBase
@@ -326,7 +363,19 @@ export function reviewerPrompt(
     CODEDEN_HOME_RULE,
     "",
     BLOCKING_VS_FOLLOW_UPS,
-    `Then submit one verdict with \`factory_submit_review\`: \`approve\` only when everything holds, \`request_changes\` for fixable problems (they go back to the author), \`reject\` when the change should not exist. Be specific in the summary (up to ${REVIEW_SUMMARY_MAX.toLocaleString("en-US")} characters are stored). ${SUBMIT_REVIEW_RETRY}`,
+    plain
+      ? [
+          "Then submit one verdict by ending your reply with this json block (the last thing in it), filled in:",
+          plainBlock(
+            "factory_submit_review",
+            '{"verdict": "approve", "summary": "…", "criteria": [{"criterion": "…", "met": true}], "vision": {"aligned": true}, "tests": {"adequate": true}, "security": {"concerns": []}, "followUps": [{"title": "…"}], "lessons": ["…"]}',
+          ),
+          "`approve` only when everything holds, `request_changes` for fixable problems (they go back to the author), `reject` when the change should not exist. Be specific in the summary (up to " +
+            REVIEW_SUMMARY_MAX.toLocaleString("en-US") +
+            " characters are stored). Leave a field out when you have nothing to say for it. If the block is refused, fix what the answer names and send it again. Once a verdict is recorded, don't submit another.",
+        ].join("\n")
+      : `Then submit one verdict with \`factory_submit_review\`: \`approve\` only when everything holds, \`request_changes\` for fixable problems (they go back to the author), \`reject\` when the change should not exist. Be specific in the summary (up to ${REVIEW_SUMMARY_MAX.toLocaleString("en-US")} characters are stored). ${SUBMIT_REVIEW_RETRY}`,
+    ...(plain ? ["", PLAIN_TOOLS_RULE] : []),
     lessons.learn ? LESSONS_ASK : "",
   ]
     .filter((l) => l !== "")
@@ -411,19 +460,31 @@ export function tooLargePrompt(item: FactoryItem, detail: string, failed: MergeC
   ].join("\n");
 }
 
-/** Ask a reviewer to look again after a revision. */
-export function reReviewPrompt(item: FactoryItem): string {
-  return `The author pushed a revision to pull request #${item.pr?.number ?? "?"}. Review the updated change again against the same criteria and submit one fresh verdict with \`factory_submit_review\`. CI on its new head is still the authority for the full test suite, and your local environment is never a reason to request changes. ${SUBMIT_REVIEW_RETRY}`;
+/** Ask a reviewer to look again after a revision. `plain`: its provider can't call tools. */
+export function reReviewPrompt(item: FactoryItem, plain = false): string {
+  return `The author pushed a revision to pull request #${item.pr?.number ?? "?"}. Review the updated change again against the same criteria and submit one fresh verdict ${plain ? "as the json block your first brief showed (`factory_submit_review`)" : "with `factory_submit_review`"}. CI on its new head is still the authority for the full test suite, and your local environment is never a reason to request changes. ${SUBMIT_REVIEW_RETRY}`;
 }
 
 export const BUILDER_NUDGE =
   "You ended your turn without an open pull request. If the work is done, commit it and call `create_pull_request`; if you are blocked, call `finish` with outcome `blocked` and explain why.";
 
+/** The same nudge to a builder that opens its pull request with gh itself. */
+export const PLAIN_BUILDER_NUDGE =
+  "You ended your turn without an open pull request. If the work is done, commit it, push the branch and open the pull request with `gh pr create`; if you are blocked, end your turn with a short report of why.";
+
 export const REPRODUCE_NUDGE =
   "You ended your turn without reporting the reproduction. Call `factory_report_reproduction` now: `reproduced: true` with the steps and the failing test, or `reproduced: false` with what you tried.";
 
+/** The same nudge for a plain reply (the json block the brief showed). */
+export const PLAIN_REPRODUCE_NUDGE =
+  "You ended your turn without reporting the reproduction. End your reply now with the json block from your brief: `factory_report_reproduction` with `reproduced`, `summary`, `steps`, `evidence` and `testPath`.";
+
 export const ANALYZE_NUDGE =
   "You ended your turn without your analysis. Call `factory_submit_analysis` now: `implement` with a spec and acceptance criteria, or `already_done`, `needs_info` or `out_of_scope` with the reason.";
+
+/** The same nudge for a plain reply (the json block the brief showed). */
+export const PLAIN_ANALYZE_NUDGE =
+  "You ended your turn without your analysis. End your reply now with the json block from your brief: `factory_submit_analysis` with `decision`, `summary`, and for `implement` the `spec` and `acceptanceCriteria`.";
 
 /** To a builder whose session CodeDen marked failed by mistake (a message raced its turn). */
 export const BUILDER_RESUME =
@@ -438,3 +499,7 @@ export function builderResume(item: FactoryItem): string {
 
 export const REVIEWER_NUDGE =
   "You ended your turn without a verdict. Call `factory_submit_review` now with `approve`, `request_changes` or `reject`.";
+
+/** The same nudge for a plain reply (the json block the brief showed). */
+export const PLAIN_REVIEWER_NUDGE =
+  "You ended your turn without a verdict. End your reply now with the json block from your brief: `factory_submit_review` with `verdict`, `summary`, `criteria`, `vision`, `tests` and `security`.";
