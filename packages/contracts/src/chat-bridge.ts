@@ -92,6 +92,17 @@ export const ChatBridgeTestResponse = z.object({
 });
 export type ChatBridgeTestResponse = z.infer<typeof ChatBridgeTestResponse>;
 
+/** One Telegram approval button's stored action: which inbox item it decides. */
+export const ChatBridgeTelegramAction = z.object({
+  /** Inbox item to resolve. */
+  itemId: z.string().min(1),
+  /** The item version the notice was posted for (stale buttons are ignored). */
+  version: z.string().min(1),
+  /** Chat the message was sent to (callbacks from other chats are ignored). */
+  chatId: z.string().min(1),
+});
+export type ChatBridgeTelegramAction = z.infer<typeof ChatBridgeTelegramAction>;
+
 /**
  * `<home>/chat-bridge.json` (mode 0600): the bridge's switch, provider, Telegram chat and
  * what it has posted. It holds no secret; the webhook or token lives in the keychain.
@@ -106,5 +117,12 @@ export const ChatBridgeFile = z.object({
   lastError: z.string().nullable().default(null),
   /** The inbox item versions already posted: `<item id>:<updatedAt>` -> when they were sent. */
   delivered: z.record(z.string(), Timestamp).default({}),
+  /**
+   * Telegram long-poll offset (update_id + 1). Only used when the provider is Telegram;
+   * kept so a restart does not reprocess old button presses.
+   */
+  telegramUpdateOffset: z.int().nonnegative().default(0),
+  /** Pending Telegram approval buttons: short action id -> the item it decides. */
+  telegramActions: z.record(z.string(), ChatBridgeTelegramAction).default({}),
 });
 export type ChatBridgeFile = z.infer<typeof ChatBridgeFile>;

@@ -1,9 +1,12 @@
 # Chat bridge: notices in Discord, Slack or Telegram
 
 CodeDen can post the inbox items that wait on you to a chat service you already use, so an
-approval, a question, a PR that only you can merge or a failed run reaches your phone. It is
-**one-way**: CodeDen sends notices, and the chat service never sends anything back. Deciding an
-approval from chat is the separate, scoped-token path described below.
+approval, a question, a PR that only you can merge or a failed run reaches your phone.
+
+For **Telegram**, approval notices include Allow once / Allow for session / Deny buttons, and
+CodeDen resolves the button press through the same inbox approval rail (with an audit record).
+For **Discord** and **Slack**, the bridge is one-way notices; approvals can still be decided
+through a scoped remote-agent token (below).
 
 CodeDen creates no account, ships no bot and submits nothing to an app directory: you make
 the webhook (or the bot) in your own workspace, and paste its secret into CodeDen.
@@ -59,9 +62,14 @@ The bridge requires an `https://` webhook URL. The Telegram token travels in the
 
 ## Approvals from chat
 
-The bridge posts notices; it does not add buttons. Buttons and commands belong to the bot you
-run, and a bot acts like any other external agent, with a **scoped token** from
-[remote-agents.md](remote-agents.md) (issue #176):
+**Telegram:** approval notices include buttons. Pressing a button resolves that approval in
+CodeDen (Allow once, Allow for session, or Deny), through the same inbox rail as the app. The
+button only works for the configured Telegram chat, is ignored once the item is no longer open,
+and refuses approvals that need secret access (those stay with you at the computer). The action
+is recorded with a `remote_agent.action` audit row.
+
+**Discord/Slack (or a custom bot):** the notice carries the inbox item id, and a bot can decide
+it with a **scoped token** from [remote-agents.md](remote-agents.md) (issue #176):
 
 1. Create a token with the `control` scope, labelled for the bot (for example `phone-bot`).
    CodeDen keeps only its hash; save the token in the bot's own config.
@@ -74,7 +82,7 @@ run, and a bot acts like any other external agent, with a **scoped token** from
    - `send_session_message` - a follow-up to the session.
 
 Every action goes through the same inbox rail as a click in the app: the session gets the
-decision, the item records `decidedBy: "remote"` and the token's label, and the event log gets a
+decision, the item records `decidedBy: "remote"` and the actor, and the event log gets a
 `remote_agent.action` audit row naming it. Scoping narrows your authority and never widens it:
 
 - a `read` token can't decide anything;
@@ -90,6 +98,7 @@ usual trust checks.
 
 ## Not in this slice
 
-- Inbound webhooks or long-polling from CodeDen itself, and Allow/Deny buttons drawn by
-  CodeDen (the bot owns those).
+- Discord/Slack interactive buttons (they need a public interactions endpoint; use a scoped
+  remote-agent token instead).
+- Free-text answers to questions from chat (questions still need the app or a remote agent).
 - Microsoft Teams, email, iMessage and push notifications; see `competitive-gaps.md` §5.3.

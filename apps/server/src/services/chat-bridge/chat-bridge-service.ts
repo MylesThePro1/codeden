@@ -1,4 +1,6 @@
+import { randomBytes } from "node:crypto";
 import {
+  type ApprovalDecision,
   ChatBridgeFile,
   type ChatBridgeProvider,
   type ChatBridgeStatus,
@@ -23,6 +25,22 @@ const MAX_PER_PASS = 10;
 const MAX_DELIVERED = 500;
 /** One delivery never holds the pass longer than this. */
 const SEND_TIMEOUT_MS = 10_000;
+/** Telegram long-poll wait (seconds). Keep below the request timeout budget. */
+const TELEGRAM_POLL_SECONDS = 25;
+/** One Telegram poll request never holds longer than this. */
+const TELEGRAM_POLL_TIMEOUT_MS = 35_000;
+/** At most this many Telegram updates per poll. */
+const TELEGRAM_POLL_LIMIT = 20;
+/** Pending button actions remembered; old ones are pruned with delivered items. */
+const MAX_ACTIONS = 500;
+
+const APPROVAL_BUTTONS: readonly { decision: ApprovalDecision; label: string; code: string }[] = [
+  { decision: "allow_once", label: "Allow once", code: "o" },
+  { decision: "allow_session", label: "Allow for session", code: "s" },
+  { decision: "deny", label: "Deny", code: "d" },
+];
+const DECISION_BY_CODE = new Map(APPROVAL_BUTTONS.map((b) => [b.code, b.decision]));
+const DECISION_LABEL = new Map(APPROVAL_BUTTONS.map((b) => [b.decision, b.label]));
 
 const LABELS: Record<ChatBridgeProvider, string> = {
   discord: "Discord",
@@ -84,7 +102,7 @@ export function chatNoticeText(item: InboxItem, project?: string): string {
   return lines.join("\n");
 }
 
-/** The slice of the inbox the bridge reads: its open items. */
+/** The slice of the inbox the bridge reads and resolves. */
 export interface ChatBridgeInbox {
   list(query?: { status?: "open" }): InboxItem[];
 }
@@ -94,12 +112,26 @@ export interface ChatBridgeProjects {
   list(): Array<{ id: string; name: string }>;
 }
 
+/** Result of resolving an approval from a Telegram button. */
+export type ChatBridgeResolveResult = { ok: true } | { ok: false; error: string };
+
 export interface ChatBridgeOptions {
   /** `<home>/chat-bridge.json`. */
   file: string;
   secrets: SecretStore;
   inbox: ChatBridgeInbox;
   projects: ChatBridgeProjects;
+  /**
+   * Resolve an approval from a Telegram button press. The implementation must verify the
+   * item is still open, refuse secret access, and record the audit (same rail as remote).
+   */
+  resolveApproval?: (input: {
+    inboxItemId: string;
+    decision: ApprovalDecision;
+    actor: string;
+  }) => Promise<ChatBridgeResolveResult>;
+  /** Allowed approval decisions for an open approval item, or undefined when unknown. */
+  approvalOptions?: (item: InboxItem) => readonly ApprovalDecision[] | undefined;
   /** HTTP for deliveries (tests script it). */
   fetch?: typeof fetch;
   /** How often `start` posts pending notices (tests shorten it or call `deliverPending`). */
@@ -182,6 +214,8 @@ export class ChatBridgeService {
       enabled: request.enabled ?? this.data.enabled,
     };
     this.save();
+    if (this.data.enabled && this.data.provider === "telegram") this.startTelegramPoll();
+    else this.stopTelegramPoll();
     return this.status();
   }
 
@@ -217,10 +251,7 @@ export class ChatBridgeService {
         .slice(0, MAX_PER_PASS);
       let sent = 0;
       for (const item of pending) {
-        const result = await this.send(
-          secret,
-          chatNoticeText(item, item.projectId ? projects.get(item.projectId) : undefined),
-        );
+        const result = await this.sendNotice(secret, item, projects.get(item.projectId ?? ""));
         if (!result.ok) {
           this.record(result);
           return sent;
@@ -247,16 +278,281 @@ export class ChatBridgeService {
     }, this.intervalMs);
     this.timer.unref?.();
     void this.deliverPending().catch(() => this.opts.log?.("chat bridge: a pass failed"));
+    this.startTelegramPoll();
   }
 
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    this.stopTelegramPoll();
+  }
+
+  private polling = false;
+  private pollAbort: AbortController | undefined;
+
+  private startTelegramPoll(): void {
+    if (this.polling) return;
+    if (this.data.provider !== "telegram" || !this.data.enabled) return;
+    this.polling = true;
+    void this.pollLoop();
+  }
+
+  private stopTelegramPoll(): void {
+    this.polling = false;
+    this.pollAbort?.abort();
+    this.pollAbort = undefined;
+  }
+
+  private async pollLoop(): Promise<void> {
+    while (this.polling) {
+      try {
+        if (this.data.provider !== "telegram" || !this.data.enabled) break;
+        const secret = await this.secret("telegram");
+        if (!secret || !this.data.telegramChatId) break;
+        const started = this.now();
+        const handled = await this.pollTelegramOnce(secret);
+        // A fake/instant empty response means no long-poll; back off to avoid spinning.
+        if (handled === 0 && this.now() - started < 1_000 && this.polling) {
+          await new Promise<void>((r) => {
+            const t = setTimeout(r, 3_000);
+            (t as NodeJS.Timeout).unref?.();
+          });
+        }
+      } catch (err) {
+        if (!this.polling) break;
+        if (err instanceof Error && err.name === "AbortError") break;
+        // Polling is best-effort; the next pass retries. Errors never leak the token.
+        await new Promise<void>((r) => {
+          const t = setTimeout(r, 5_000);
+          (t as NodeJS.Timeout).unref?.();
+        });
+      }
+    }
+    this.polling = false;
+  }
+
+  /** Poll one batch of Telegram updates and handle approval button presses. */
+  async pollTelegramOnce(secret?: string): Promise<number> {
+    const token = secret ?? (await this.secret("telegram"));
+    if (!token || this.data.provider !== "telegram" || !this.data.telegramChatId) return 0;
+    const url = `https://api.telegram.org/bot${token}/getUpdates`;
+    this.pollAbort = new AbortController();
+    const timeout = setTimeout(() => this.pollAbort?.abort(), TELEGRAM_POLL_TIMEOUT_MS);
+    try {
+      const res = await this.fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          offset: this.data.telegramUpdateOffset,
+          limit: TELEGRAM_POLL_LIMIT,
+          timeout: TELEGRAM_POLL_SECONDS,
+          allowed_updates: ["callback_query"],
+        }),
+        signal: this.pollAbort.signal,
+      });
+      if (!res.ok) return 0;
+      const json = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        result?: Array<{
+          update_id: number;
+          callback_query?: {
+            id: string;
+            data?: string;
+            message?: { message_id?: number; chat?: { id?: number | string } };
+            from?: { id?: number; username?: string };
+          };
+        }>;
+      } | null;
+      if (!json?.ok || !Array.isArray(json.result)) return 0;
+      let handled = 0;
+      for (const update of json.result) {
+        this.data.telegramUpdateOffset = Math.max(
+          this.data.telegramUpdateOffset,
+          update.update_id + 1,
+        );
+        const cb = update.callback_query;
+        if (!cb?.data) continue;
+        const chatId = String(cb.message?.chat?.id ?? "");
+        if (chatId !== this.data.telegramChatId) {
+          await this.answerCallback(token, cb.id, "This chat is not configured for CodeDen.");
+          continue;
+        }
+        const parsed = parseCallbackData(cb.data);
+        if (!parsed) continue;
+        const action = this.data.telegramActions[parsed.actionId];
+        if (!action) {
+          await this.answerCallback(token, cb.id, "This button has expired.");
+          continue;
+        }
+        if (chatId !== action.chatId) {
+          await this.answerCallback(token, cb.id, "This chat is not configured for CodeDen.");
+          continue;
+        }
+        const result = await this.handleTelegramApproval(action.itemId, parsed.decision);
+        if (result.ok) {
+          delete this.data.telegramActions[parsed.actionId];
+          await this.answerCallback(
+            token,
+            cb.id,
+            `Done: ${DECISION_LABEL.get(parsed.decision) ?? parsed.decision}.`,
+          );
+          await this.editTelegramMessage(
+            token,
+            chatId,
+            cb.message?.message_id,
+            `✅ ${DECISION_LABEL.get(parsed.decision) ?? parsed.decision}`,
+          );
+          handled += 1;
+        } else {
+          await this.answerCallback(token, cb.id, result.error);
+        }
+      }
+      this.save();
+      return handled;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  private async handleTelegramApproval(
+    inboxItemId: string,
+    decision: ApprovalDecision,
+  ): Promise<ChatBridgeResolveResult> {
+    if (!this.opts.resolveApproval) {
+      return { ok: false, error: "Approvals are not available here. Open CodeDen." };
+    }
+    return this.opts.resolveApproval({
+      inboxItemId,
+      decision,
+      actor: "chat-bridge (telegram)",
+    });
+  }
+
+  private async answerCallback(
+    token: string,
+    callbackQueryId: string,
+    text: string,
+  ): Promise<void> {
+    try {
+      await this.fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          callback_query_id: callbackQueryId,
+          text: clip(text, 200),
+          show_alert: false,
+        }),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+    } catch {
+      // Best effort: the action was already applied or refused.
+    }
+  }
+
+  private async editTelegramMessage(
+    token: string,
+    chatId: string,
+    messageId: number | undefined,
+    suffix: string,
+  ): Promise<void> {
+    if (messageId === undefined) return;
+    // Remove buttons; keep original text is not possible without storing it, so just clear markup.
+    try {
+      await this.fetch(`https://api.telegram.org/bot${token}/editMessageReplyMarkup`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          message_id: messageId,
+          reply_markup: { inline_keyboard: [] },
+        }),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+    } catch {
+      // Best effort.
+    }
+    // Send a small follow-up is noisy; removing buttons is enough.
+    void suffix;
   }
 
   /** The secret of one provider from the keychain, or null. */
   private secret(provider: ChatBridgeProvider): Promise<string | null> {
     return this.opts.secrets.get(chatBridgeSecretKey(provider));
+  }
+
+  /**
+   * Post one notice. For Telegram approvals, attach Allow/Deny buttons (callback handled by
+   * the poller). Failures are worded from the provider and status only: the secret is in the
+   * URL (Telegram) or the body (webhooks), so an error's own message is never used.
+   */
+  private async sendNotice(
+    secret: string,
+    item: InboxItem,
+    project?: string,
+  ): Promise<ChatBridgeTestResponse & { messageId?: number }> {
+    const text = chatNoticeText(item, project);
+    const provider = this.data.provider;
+    if (provider !== "telegram") {
+      return this.send(secret, text);
+    }
+    const options =
+      item.kind === "approval"
+        ? (this.opts.approvalOptions?.(item) ?? ["allow_once", "allow_session", "deny"])
+        : [];
+    const allowed = APPROVAL_BUTTONS.filter((b) => options.includes(b.decision));
+    let actionId: string | undefined;
+    let replyMarkup: unknown;
+    if (item.kind === "approval" && allowed.length > 0 && this.data.telegramChatId) {
+      const id = makeActionId();
+      actionId = id;
+      replyMarkup = {
+        inline_keyboard: [
+          allowed.map((b) => ({
+            text: b.label,
+            callback_data: makeCallbackData(id, b.code),
+          })),
+        ],
+      };
+    }
+    const result = await this.sendTelegram(secret, text, replyMarkup);
+    if (result.ok && actionId && this.data.telegramChatId) {
+      this.data.telegramActions[actionId] = {
+        itemId: item.id,
+        version: versionKey(item),
+        chatId: this.data.telegramChatId,
+      };
+      this.pruneActions();
+    }
+    return result;
+  }
+
+  private async sendTelegram(
+    secret: string,
+    text: string,
+    replyMarkup?: unknown,
+  ): Promise<ChatBridgeTestResponse & { messageId?: number }> {
+    try {
+      const response = await this.fetch(`https://api.telegram.org/bot${secret}/sendMessage`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          chat_id: this.data.telegramChatId,
+          text: clip(text, 4_096),
+          disable_web_page_preview: true,
+          ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+        }),
+        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      });
+      if (!response.ok) {
+        return { ok: false, error: `Telegram refused the message (${response.status}).` };
+      }
+      const json = (await response.json().catch(() => null)) as {
+        result?: { message_id?: number };
+      } | null;
+      return { ok: true, error: null, messageId: json?.result?.message_id };
+    } catch {
+      return { ok: false, error: "Could not reach Telegram." };
+    }
   }
 
   /**
@@ -325,6 +621,14 @@ export class ChatBridgeService {
     }
   }
 
+  /** Keep pending Telegram actions bounded (stale ones are harmless but shouldn't grow). */
+  private pruneActions(): void {
+    const keys = Object.keys(this.data.telegramActions);
+    for (const key of keys.slice(0, Math.max(0, keys.length - MAX_ACTIONS))) {
+      delete this.data.telegramActions[key];
+    }
+  }
+
   private save(): void {
     writeJsonFile(this.opts.file, this.data, FILE_MODE);
   }
@@ -333,4 +637,22 @@ export class ChatBridgeService {
 /** The version of an inbox item a notice was posted for: a repeat failure posts again. */
 function versionKey(item: InboxItem): string {
   return `${item.id}:${item.updatedAt}`;
+}
+
+function makeActionId(): string {
+  return randomBytes(8).toString("base64url");
+}
+
+function makeCallbackData(action: string, code: string): string {
+  return `cd:a:${action}:${code}`;
+}
+
+function parseCallbackData(data: string): { actionId: string; decision: ApprovalDecision } | null {
+  const m = /^cd:a:([A-Za-z0-9_-]{6,32}):([osd])$/.exec(data);
+  const actionId = m?.[1];
+  const code = m?.[2];
+  if (!actionId || !code) return null;
+  const decision = DECISION_BY_CODE.get(code);
+  if (!decision) return null;
+  return { actionId, decision };
 }
