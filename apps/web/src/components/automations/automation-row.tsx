@@ -9,7 +9,14 @@ import { stateIn, switchValue } from "@/lib/automations";
 import { ago, until } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { OriginBadges } from "./detail-actions";
-import { describeTrigger, RUN_STATUS, SKIP_REASON } from "./meta";
+import {
+  describeGuards,
+  describeTrigger,
+  OVERLAP_HELP,
+  OVERLAP_SHORT,
+  RUN_STATUS,
+  SKIP_REASON,
+} from "./meta";
 import type { useAutomationActions } from "./use-automation-actions";
 
 export const triggerIcon = { cron: Clock, event: Zap, manual: Hand };
@@ -30,6 +37,7 @@ export function AutomationRow({
   const Icon = triggerIcon[a.trigger.type];
   const last = item.lastRun;
   const blocked = on && state && !state.enabled;
+  const guards = describeGuards(a.guards);
   return (
     <div
       className={cn(listRow, "group py-2.5")}
@@ -78,12 +86,27 @@ export function AutomationRow({
           )}
           {blocked && <span className="text-status-waiting">Off for this project</span>}
           {last && (
-            <span className="flex items-center gap-1" title={last.purpose}>
+            <span
+              className="flex items-center gap-1"
+              title={`${last.purpose}${last.skipReason ? ` · ${SKIP_REASON[last.skipReason]}` : ""}`}
+              data-testid="automation-last-run"
+            >
               <StatusDot tone={RUN_STATUS[last.status].tone} className="size-1.5" />
               {RUN_STATUS[last.status].label}
               {last.skipReason && ` (${SKIP_REASON[last.skipReason].toLowerCase()})`}{" "}
               {ago(last.startedAt)}
             </span>
+          )}
+        </div>
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-3xs text-muted-foreground/80">
+          <span title={OVERLAP_HELP[a.guards.overlapPolicy]}>
+            {OVERLAP_SHORT[a.guards.overlapPolicy]}
+          </span>
+          {guards.length > 0 && <span>{guards.join(" · ")}</span>}
+          {a.workKey && (
+            <code className="max-w-[24ch] truncate font-mono" title={a.workKey}>
+              {a.workKey}
+            </code>
           )}
         </div>
       </div>
@@ -104,9 +127,10 @@ export function AutomationRow({
         className="text-muted-foreground"
         disabled={actions.run.isPending || a.action.type === "triage"}
         title={a.action.type === "triage" ? "Triage runs when an issue opens" : "Run now"}
+        aria-label={`Run ${a.name} now`}
         onClick={() => actions.run.mutate({ id: a.id, name: a.name })}
       >
-        <Play /> Run
+        <Play /> Run now
       </Button>
       <Switch
         checked={on}
