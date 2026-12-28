@@ -124,6 +124,17 @@ export interface ForkConversationOptions {
 /** `ProviderSessionError` code: the conversation doesn't hold the fork point it was asked for. */
 export const FORK_POINT_MISSING = "fork_point_missing";
 
+/** What a session's last interrupt could confirm about what it stopped. */
+export interface InterruptOutcome {
+  /**
+   * True when the stop could not be confirmed: the agent behind the stopped process may still
+   * be running. False means the stop went through the agent itself (a Ctrl+C it answered).
+   */
+  mayBeRunning: boolean;
+  /** Why the stop could not be confirmed, for whoever shows it. */
+  reason?: string;
+}
+
 /** Options for `ProviderAdapter.refreshModels`. */
 export interface RefreshModelsOptions {
   /**
@@ -143,6 +154,11 @@ export interface ProviderSession {
   steer?(input: UserInput): Promise<void>;
   /** Stop the running turn; emits `turn.interrupted`. No-op when idle. */
   interrupt(): Promise<void>;
+  /**
+   * How the last `interrupt` ended. Present exactly on sessions that can stop an agent they
+   * cannot fully confirm (`interrupt` ended its process without the agent answering).
+   */
+  interruptOutcome?(): InterruptOutcome;
   /**
    * Compact the conversation now, as a turn of its own: `turn.started`, the provider's
    * compaction notices ("Compacting the conversation…", then "Context compacted" or a failure),

@@ -2,10 +2,16 @@ import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contracts";
-import { type ProviderSession, ProviderSessionError, type SessionConfigChange } from "../adapter";
+import {
+  type InterruptOutcome,
+  type ProviderSession,
+  ProviderSessionError,
+  type SessionConfigChange,
+} from "../adapter";
 import { AsyncQueue } from "../async-queue";
 import type { AgentProcesses } from "../util/agent-process";
-import { killTree, spawnResolved } from "../util/exec";
+import { killTree, spawnArgs, spawnResolved } from "../util/exec";
+import { POLITE_MS, type PtyModule, type PtyProcess, politeStop, ptyLines } from "../util/pty";
 import { type DeepaiCli, deepaiEnv } from "./cli";
 
 /** One line of `deepai chat -p --output-format stream-json`. Other types are ignored. */
@@ -30,9 +36,17 @@ const LINE_TYPES = new Set(["message_delta", "tool_start", "tool_end", "result"]
 
 const STDERR_LIMIT = 4_000;
 
+/**
+ * One turn of the CLI. The CLI runs in its own terminal (`term`) when a PTY could be opened, so
+ * a stop can send it a Ctrl+C the client answers by interrupting the agent behind it; otherwise
+ * it runs on pipes (`child`), which a stop can only end with its process tree.
+ */
 interface Turn {
   id: string;
-  child: ChildProcess;
+  child?: ChildProcess;
+  term?: PtyProcess;
+  /** Whether the CLI quit, one way or another. */
+  exited: boolean;
   stopped: boolean;
   ended: Promise<void>;
 }
@@ -51,12 +65,16 @@ export class DeepaiSession implements ProviderSession {
   private token: string | undefined;
   private model: string | undefined;
   private turn: Turn | undefined;
+  /** How the last interrupt ended, for `interruptOutcome`. */
+  private outcome: InterruptOutcome | undefined;
 
   constructor(
     private readonly opts: SessionOptions,
     private readonly cli: DeepaiCli,
     private readonly home: string,
     private readonly processes?: AgentProcesses,
+    private readonly pty?: () => PtyModule | null,
+    private readonly politeMs: number = POLITE_MS,
   ) {
     this.threadId = `${opts.sessionId}:thread-root`;
     this.token = opts.resumeToken;
@@ -82,13 +100,33 @@ export class DeepaiSession implements ProviderSession {
   async send(input: UserInput): Promise<void> {
     if (this.events.isClosed) throw new ProviderSessionError("closed", "Session is closed");
     if (this.turn) throw new ProviderSessionError("turn_running", "A turn is already running");
-    const child = spawnResolved(this.cli.command, [...this.cli.prefix, ...this.args()], {
-      cwd: this.opts.cwd,
-      env: deepaiEnv(this.home, this.opts.env),
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    this.processes?.watch(child);
-    const turn: Turn = { id: randomUUID(), child, stopped: false, ended: Promise.resolve() };
+    const turn: Turn = {
+      id: randomUUID(),
+      exited: false,
+      stopped: false,
+      ended: Promise.resolve(),
+    };
+    const [file, argv] = spawnArgs(this.cli.command, [...this.cli.prefix, ...this.args()]);
+    const pty = this.pty?.() ?? null;
+    if (pty) {
+      turn.term = pty.spawn(file, argv, {
+        name: "xterm-256color",
+        cols: 120,
+        rows: 45,
+        cwd: this.opts.cwd,
+        env: deepaiEnv(this.home, this.opts.env),
+      });
+      turn.term.onExit(() => {
+        turn.exited = true;
+      });
+    } else {
+      turn.child = spawnResolved(this.cli.command, [...this.cli.prefix, ...this.args()], {
+        cwd: this.opts.cwd,
+        env: deepaiEnv(this.home, this.opts.env),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      this.processes?.watch(turn.child);
+    }
     this.turn = turn;
     turn.ended = this.run(turn, input).then((end) => {
       // Before the event: whoever reads it may send the next message at once.
@@ -101,8 +139,24 @@ export class DeepaiSession implements ProviderSession {
     const turn = this.turn;
     if (!turn) return;
     turn.stopped = true;
-    killTree(turn.child);
+    const confirmed = await politeStop(
+      turn.term && { write: (data) => turn.term?.write(data), exited: () => turn.exited },
+      () => this.kill(turn),
+      this.politeMs,
+    );
+    this.outcome = confirmed
+      ? { mayBeRunning: false }
+      : {
+          mayBeRunning: true,
+          reason: turn.term
+            ? "The client was still on after its Ctrl+C and was ended; what it ran may not have stopped."
+            : "The client ran without a terminal, so it was ended without a Ctrl+C and its agent may still be running.",
+        };
     await turn.ended;
+  }
+
+  interruptOutcome(): InterruptOutcome {
+    return this.outcome ?? { mayBeRunning: false };
   }
 
   async respond(requestId: string): Promise<void> {
@@ -155,38 +209,42 @@ export class DeepaiSession implements ProviderSession {
       status: "completed",
       input,
     });
-    const { child } = turn;
     let stderr = "";
     let result: ResultLine | undefined;
-    const exited = new Promise<string | null>((resolve) => {
-      child.once("error", (error) => resolve(error.message));
-      child.once("close", () => resolve(null));
-    });
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr = (stderr + chunk.toString()).slice(-STDERR_LIMIT);
-    });
-    // A CLI that quits before reading its input reports why itself.
-    child.stdin?.on("error", () => undefined);
-    child.stdin?.end(this.prompt(input));
+    let spawnError: string | null = null;
     const message = new MessageItems((type, item) => this.item(turn, type, item), this.delta(turn));
-    if (child.stdout) {
-      for await (const raw of createInterface({ input: child.stdout })) {
-        const line = parse(raw);
-        // Its first line, whatever it is, means the chat exists.
-        if (!this.token && this.opts.role === "agent" && line?.type !== "result") {
-          this.token = FOLDER_CHAT;
-          this.events.push({ type: "session.updated", resumeToken: this.token });
-        }
-        if (!line) continue;
-        if (line.type === "message_delta") message.add(line.messageId, line.text);
-        else {
-          message.finish();
-          if (line.type === "result") result = line;
-          else this.tool(turn, line);
+    if (turn.child) {
+      const child = turn.child;
+      const exited = new Promise<string | null>((resolve) => {
+        child.once("error", (error) => resolve(error.message));
+        child.once("close", () => resolve(null));
+      });
+      child.stderr?.on("data", (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString()).slice(-STDERR_LIMIT);
+      });
+      // A CLI that quits before reading its input reports why itself.
+      child.stdin?.on("error", () => undefined);
+      child.stdin?.end(this.prompt(input));
+      if (child.stdout) {
+        for await (const raw of createInterface({ input: child.stdout })) {
+          this.line(turn, message, raw, (line) => {
+            result = line;
+          });
         }
       }
+      spawnError = await exited;
+    } else if (turn.term) {
+      // A terminal merges stderr into stdout and echoes the prompt back; unparseable lines are
+      // ignored, and the echo arrives before the CLI answers.
+      const lines = ptyLines(turn.term);
+      // Ctrl+D after the message: the terminal has no pipe's end-of-file of its own.
+      turn.term.write(`${this.prompt(input)}\n\u0004`);
+      for await (const raw of lines) {
+        this.line(turn, message, raw, (line) => {
+          result = line;
+        });
+      }
     }
-    const spawnError = await exited;
     message.finish();
     if (result?.threadId && result.threadId !== this.token) {
       this.token = result.threadId;
@@ -209,6 +267,39 @@ export class DeepaiSession implements ProviderSession {
     }
     const why = result?.error || spawnError || stderr.trim() || "DeepAI Code stopped early";
     return { type: "turn.failed", ...at, error: { message: why, kind: "fatal" } };
+  }
+
+  /** Handle one line of the CLI's output; a result line is handed on, the rest became events. */
+  private line(
+    turn: Turn,
+    message: MessageItems,
+    raw: string,
+    result: (line: ResultLine) => void,
+  ): void {
+    const line = parse(raw);
+    // Its first line, whatever it is, means the chat exists.
+    if (!this.token && this.opts.role === "agent" && line?.type !== "result") {
+      this.token = FOLDER_CHAT;
+      this.events.push({ type: "session.updated", resumeToken: this.token });
+    }
+    if (!line) return;
+    if (line.type === "message_delta") message.add(line.messageId, line.text);
+    else {
+      message.finish();
+      if (line.type === "result") result(line);
+      else this.tool(turn, line);
+    }
+  }
+
+  /** End the turn's CLI and everything under it, a terminal's client by its terminal. */
+  private kill(turn: Turn): void {
+    if (turn.term) {
+      try {
+        turn.term.kill();
+      } catch {
+        // it ended in the meantime
+      }
+    } else if (turn.child) killTree(turn.child);
   }
 
   private delta(turn: Turn): (itemId: string, text: string) => void {

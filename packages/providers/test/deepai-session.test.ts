@@ -188,6 +188,8 @@ it("stops a running turn and never lets a read-only session write", async () => 
   await expect.poll(() => call().catch(() => null)).not.toBeNull();
   await session.interrupt();
   expect((await untilEnd(events)).at(-1)?.type).toBe("turn.interrupted");
+  // On pipes there is no terminal to Ctrl+C, so the client was ended without its agent answering.
+  expect(session.interruptOutcome?.()).toMatchObject({ mayBeRunning: true });
   expect((await call()).args).toContain("plan");
   await session.close();
 });

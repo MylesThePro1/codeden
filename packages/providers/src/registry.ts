@@ -155,7 +155,7 @@ export function builtinProviders(deps: { pty?: () => PtyModule | null } = {}): P
     new PiAdapter(),
     new GrokAdapter(),
     new FreecodeAdapter(),
-    new DeepaiAdapter(),
+    new DeepaiAdapter(deps.pty ? { pty: deps.pty } : {}),
     new FreebuffAdapter(deps.pty ? { pty: deps.pty } : {}),
   ];
 }
