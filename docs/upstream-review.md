@@ -13,26 +13,26 @@ This document records the review decision for every open pull request and open i
 
 | PR # | Title | Author | Decision | Reason |
 |------|-------|--------|----------|--------|
-| 808 | fix(server): read git's messages in English on every computer | ta1kun | TAKE | Fixes git message locale issue; generally beneficial, low risk |
-| 804 | fix(web): keep the chat visible above a phone's keyboard | ta1kun | TAKE | Phone keyboard UX fix; safe, low risk |
+| 808 | fix(server): read git's messages in English on every computer | ta1kun | PORTED | Ported to fork (author credited via cherry-pick); fixes git message locale issue |
+| 804 | fix(web): keep the chat visible above a phone's keyboard | ta1kun | PORTED | Ported to fork (author credited); phone keyboard UX fix |
 | 799 | fix(server): link the pull requests agents open themselves | ta1kun | TAKE | Links PRs agents open; clear benefit, low risk |
-| 797 | fix(web): give the projects the height of the phone menu | ta1kun | TAKE | Phone menu height fix; safe |
-| 795 | test: give each test run its own temp folder and remove it on exit | leonvanzyl | TAKE | Maintainer test isolation fix; highly beneficial |
+| 797 | fix(web): give the projects the height of the phone menu | ta1kun | QUEUED | Entangled with an upstream sidebar refactor the fork doesn't share; needs a manual re-implementation on the fork's phone menu, with visual verification |
+| 795 | test: give each test run its own temp folder and remove it on exit | leonvanzyl | PORTED | Ported to fork (author credited); maintainer test isolation fix |
 | 794 | feat(web): open a project on its project manager | ta1kun | TAKE | Project switching feature; generally safe |
-| 787 | feat(providers): refuse a run-time path once at Unrestricted before asking | ta1kun | TAKE | Unrestricted path refusal; security improvement |
+| 787 | feat(providers): refuse a run-time path once at Unrestricted before asking | ta1kun | QUEUED | Conflicts with the fork's diverged risk classifier (fork added fullAllows/fullApproves ranking); security-sensitive, needs a deliberate manual port |
 | 785 | feat(factory): add factory defaults, project onboarding and a configurable daily merge limit | c0d3x27 | TAKE | Factory defaults and onboarding; beneficial |
-| 784 | fix(opencode): use registered MCP tool names and recover literal calls | c0d3x27 | TAKE | Opencode MCP fix; low risk |
+| 784 | fix(opencode): use registered MCP tool names and recover literal calls | c0d3x27 | QUEUED | Conflicts across 5 files of the fork's reworked OpenCode stack (routers, shared servers); needs re-implementation on the fork's design |
 | 783 | feat: add a project switch for clean agent sessions | ta1kun | TAKE | Clean agent sessions; good UX improvement |
 | 782 | feat: phone notifications through ntfy or Gotify | ta1kun | TAKE | Notification feature; generally safe |
-| 779 | feat(web): stop the running turn with Esc | ta1kun | TAKE | Esc key stop; user-friendly, low risk |
+| 779 | feat(web): stop the running turn with Esc | ta1kun | PORTED | Ported to fork (author credited); composer Esc handling landed cleanly, fork's header layout kept |
 | 778 | feat(web): show how full the context is in every chat's header | ta1kun | TAKE | Context meter; UI improvement |
-| 775 | feat(server): tell every agent to edit with its file tool and literal paths | ta1kun | TAKE | Agent edit tool paths; low risk |
-| 770 | fix(opencode): run utility one-shots in a temporary session | c0d3x27 | TAKE | Temporary session fix; safe |
+| 775 | feat(server): tell every agent to edit with its file tool and literal paths | ta1kun | PORTED | Ported to fork (author credited); trivial import merge |
+| 770 | fix(opencode): run utility one-shots in a temporary session | c0d3x27 | QUEUED | Upstream and fork rewrote one-shot.ts differently (temporary sessions vs the fork's shared server); the fix's essence needs re-implementation on the fork's shared-server design |
 | 769 | feat(factory): add native Dark Factory discovery and autonomous local improvement | c0d3x27 | TAKE | Factory discovery; beneficial |
 | 768 | feat(factory): run the Software Factory natively on local Git repositories | c0d3x27 | TAKE | Factory on Git repos; beneficial |
 | 767 | feat(projects): add a native local Git and issue-tracking foundation | c0d3x27 | TAKE | Local Git/issue foundation; beneficial |
 | 766 | feat(server): per-project switch to let agents run Unrestricted | ta1kun | TAKE | Per-project Unrestricted; security-sensitive, review diff |
-| 764 | fix(providers): stop inline-script false positives on CodeDen's home | ta1kun | TAKE | Inline script false positive fix; low risk |
+| 764 | fix(providers): stop inline-script false positives on CodeDen's home | ta1kun | QUEUED | Reorganises the same classifier functions the fork already reworked (fork has #763's round); classifier-sensitive, needs a deliberate manual port |
 | 755 | feat: add pluggable repo providers and full Gitea support | unimonkey1994 | SKIP | Fork-only Gitea/Forgejo support; design decision pending (see DESIGN.md) |
 | 731 | feat(voice): on-demand read aloud and native local Kokoro TTS | c0d3x27 | TAKE | TTS feature; generally safe |
 | 727 | feat(projects): let users permanently delete a local project folder from the sidebar | c0d3x27 | TAKE | Project deletion; beneficial |
@@ -76,6 +76,20 @@ This document records the review decision for every open pull request and open i
 | 562 | Support Pi.dev | creativetags | SKIP | Pi.dev provider; design decision pending |
 
 ---
+
+## Progress (this round)
+
+Ported into the fork on `port/upstream-small-prs` (cherry-picked from upstream, authors credited; biome, full `pnpm typecheck` and targeted vitest suites pass), then merged to fork `main`:
+
+- #795 test: give each test run its own temp folder and remove it on exit (leonvanzyl)
+- #808 fix(server): read git's messages in English on every computer (ta1kun)
+- #775 feat(server): tell every agent to edit with its file tool and literal paths (ta1kun)
+- #779 feat(web): stop the running turn with Esc (ta1kun)
+- #804 fix(web): keep the chat visible above a phone's keyboard (ta1kun)
+
+Queued for a careful manual port (cherry-pick conflicts with fork-diverged code; recorded per row above): #787, #770, #784, #764, #797.
+
+Upstream contributions from this fork: issue #813 (a Pi.dev proposal — to be closed as a duplicate of #562, which already tracks Pi support). The next planned contribution is the first small PR: the basic Pi provider adapter only, branched from `upstream/main` with tests; later pieces only if the maintainer shows interest.
 
 ## Notes
 
