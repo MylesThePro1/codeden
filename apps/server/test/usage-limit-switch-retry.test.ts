@@ -1,6 +1,6 @@
 import {
-  agentEventToNewEvent,
   type AgentEvent,
+  agentEventToNewEvent,
   type ErrorInfo,
   type ProviderInfo,
   type Session,
