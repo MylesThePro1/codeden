@@ -187,3 +187,104 @@ export function repoMapNote(root: string, caps?: Partial<RepoMapCaps>): string |
     map.text,
   ].join("\n");
 }
+
+/** Which cap cut the map. */
+export type RepoMapCut = "max_files" | "max_chars" | "max_entries";
+
+export interface RepoMapResult extends RepoMap {
+  /** The cap that cut the map, or null when the whole subtree fit. */
+  truncatedBy: RepoMapCut | null;
+}
+
+/** The smallest file access a repo map needs (satisfied by `WorkspaceFs`). */
+export interface RepoMapFileSource {
+  list(
+    maxEntries?: number,
+    path?: string,
+  ): Promise<{
+    entries: { path: string; kind: "file" | "dir"; sizeBytes?: number }[];
+    truncated: boolean;
+  }>;
+  readFile(path: string, maxBytes: number): Promise<{ bytes: Buffer }>;
+}
+
+function normalizeSubtree(path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  const trimmed = path
+    .trim()
+    .replaceAll("\\", "/")
+    .replace(/^\.\/+/, "")
+    .replace(/\/+$/, "");
+  if (trimmed === "" || trimmed === ".") return undefined;
+  return trimmed;
+}
+
+function inSkippedDir(path: string): boolean {
+  return path.split("/").some((segment) => SKIP_DIRS.has(segment));
+}
+
+/**
+ * Build a repo map from a file source (the runner file rail). Bounded by file count, character
+ * budget and the listing's own entry limit. The listing is taken from `subtree` (a path relative
+ * to the workspace root, or the whole root when omitted) so files outside the subtree are never
+ * read.
+ */
+export async function buildRepoMapFromSource(
+  source: RepoMapFileSource,
+  opts: {
+    subtree?: string;
+    maxChars?: number;
+    maxFiles?: number;
+    maxSymbolsPerFile?: number;
+    maxFileBytes?: number;
+  } = {},
+): Promise<RepoMapResult> {
+  const c = { ...REPO_MAP_CAPS, ...opts };
+  const subtree = normalizeSubtree(opts.subtree);
+  const listed = await source.list(undefined, subtree);
+  const lines: string[] = [];
+  let files = 0;
+  let symbols = 0;
+  let chars = 0;
+  let truncatedBy: RepoMapCut | null = null;
+
+  for (const entry of listed.entries) {
+    if (entry.kind !== "file") continue;
+    if (inSkippedDir(entry.path)) continue;
+    const language = LANGUAGES[extname(entry.path).toLowerCase()];
+    if (!language) continue;
+    if (typeof entry.sizeBytes === "number" && entry.sizeBytes > c.maxFileBytes) continue;
+    if (files >= c.maxFiles) {
+      truncatedBy = "max_files";
+      break;
+    }
+    let text: string;
+    try {
+      const read = await source.readFile(entry.path, c.maxFileBytes);
+      text = read.bytes.toString("utf8");
+    } catch {
+      continue;
+    }
+    files++;
+    const names = symbolsOf(text, language, c.maxSymbolsPerFile);
+    if (names.length === 0) continue;
+    const line = `${entry.path}: ${names.join(", ")}`;
+    if (chars + line.length + 1 > c.maxChars) {
+      truncatedBy = "max_chars";
+      break;
+    }
+    lines.push(line);
+    chars += line.length + 1;
+    symbols += names.length;
+  }
+
+  if (truncatedBy === null && listed.truncated) truncatedBy = "max_entries";
+
+  return {
+    text: lines.join("\n"),
+    files,
+    symbols,
+    truncated: truncatedBy !== null,
+    truncatedBy,
+  };
+}

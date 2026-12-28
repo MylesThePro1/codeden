@@ -53,10 +53,11 @@ export class RunnerWorkspaceFs implements WorkspaceFs {
     }
   }
 
-  async list(maxEntries?: number) {
+  async list(maxEntries?: number, path?: string) {
     return this.call({
       name: "fs.list",
       root: this.root,
+      ...(path ? { path: this.checked(path) } : {}),
       ...(maxEntries ? { maxEntries } : {}),
     });
   }
