@@ -553,7 +553,7 @@ export class SessionLauncher {
     const runner = runnerForSession(this.deps, sessionId);
     attempt.begin("waiting", "connecting to the runner", 30_000);
     await attempt.run(this.requireRunner(runner));
-    const release = await this.takeStartSlot(runner, attempt);
+    const release = await this.takeStartSlot(runner, attempt, session.role);
     // The start's budget clock begins here, at its slot: queue time is not charged (§114).
     const bootBegan = Date.now();
     try {
@@ -671,11 +671,17 @@ export class SessionLauncher {
   }
 
   /**
-   * Take one of the runner's start slots (#5), showing "waiting for a start slot" while
+   * Take one of the runner's start slots (#5; agents only), showing "waiting for a start slot" while
    * others are open. The release is idempotent. The wait is bounded and cancellable: a
    * stopped session or an expired start leaves the line instead of taking a slot later.
    */
-  private async takeStartSlot(runner: RunnerPort, attempt: StartAttempt): Promise<() => void> {
+  private async takeStartSlot(
+    runner: RunnerPort,
+    attempt: StartAttempt,
+    role: Session["role"],
+  ): Promise<() => void> {
+    // The orchestrator and PMs only direct work: they never wait behind agent starts.
+    if (role !== "agent") return () => {};
     const budget = this.queueBudget();
     attempt.begin("waiting", undefined, budget);
     return attempt.run(
@@ -796,7 +802,7 @@ export class SessionLauncher {
       const runner = runnerForSession(this.deps, session.id);
       attempt.begin("waiting", "connecting to the runner", 30_000);
       await attempt.run(this.requireRunner(runner));
-      const release = await this.takeStartSlot(runner, attempt);
+      const release = await this.takeStartSlot(runner, attempt, session.role);
       const bootBegan = Date.now();
       try {
         this.throwIfStopped(session.id, isStopped);
