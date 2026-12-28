@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   type DiscoveryArea,
   type FactoryItem,
-  hasFreeModel,
+  freeModelBlockReason,
   isActiveSession,
   modelUnavailable as listedModelUnavailable,
   type ModelInfo,
@@ -32,6 +32,22 @@ import { type BriefLessons, builderPrompt, NO_LESSONS, reviewerPrompt } from "./
 import { localBrief } from "./prompts-local";
 import { revertPrompt } from "./prompts-revert";
 import { FACTORY_STARTER, isFactorySession } from "./starter";
+
+/**
+ * Whether a provider has a model that may run at all. Not `hasFreeModel`, which counts only
+ * models CodeDen may pick unnamed: Freebuff and Capy are named-only, but their sessions run.
+ */
+export function offersRunnableModel(
+  providers: readonly ProviderInfo[],
+  providerId: string,
+): boolean {
+  const provider = providers.find((p) => p.id === providerId);
+  if (!provider) return false;
+  if (provider.models.length === 0) return true;
+  return provider.models.some(
+    (m) => !m.unavailable && freeModelBlockReason(m, providerId) === null,
+  );
+}
 
 export { FACTORY_STARTER, isFactorySession };
 
@@ -256,7 +272,7 @@ export class FactorySessions {
     }
     // The owner's free-models-only directive: a provider with no free model can't take work,
     // whatever its subscription says. The picker and the start check the exact model again.
-    if (!hasFreeModel(this.deps.runner.providers(), provider)) {
+    if (!offersRunnableModel(this.deps.runner.providers(), provider)) {
       return {
         runnable: false,
         reason: "no free model available",
