@@ -767,7 +767,18 @@ export function createServices(opts: ServicesOptions): AppServices {
     activeIntervalMs: opts.github?.activeIntervalMs,
     log: opts.log,
   });
-  const azure = new AzureDevOpsService({ secrets: opts.secrets, exec, ...opts.azure });
+  const azure = new AzureDevOpsService({
+    secrets: opts.secrets,
+    exec,
+    db: opts.db,
+    store: opts.store,
+    projects,
+    fetch: opts.azure?.fetch,
+    apiVersion: opts.azure?.apiVersion,
+    idleIntervalMs: opts.github?.idleIntervalMs,
+    activeIntervalMs: opts.github?.activeIntervalMs,
+    log: opts.log,
+  });
   const local = new LocalWork({
     db: opts.db,
     events: opts.store,
