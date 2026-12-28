@@ -501,6 +501,47 @@ describe("merge checks (§10.1 step 4)", () => {
     ).toEqual(["security"]);
   });
 
+  it("accepts a PR-body-referenced committed screenshot when attach_evidence is unavailable", () => {
+    const failed = (r: ReturnType<typeof checks>) =>
+      r.checks.filter((c) => c.state === "fail").map((c) => c.name);
+    const uiPr = pr({
+      files: ["src/Button.tsx", "test/button.test.ts", "docs/images/button.png"],
+      body: "Fixes #3\n\n## Test results\n- `pnpm test`: 12 passed\n\n![button](docs/images/button.png)",
+    });
+    const pass = checks({ pr: uiPr, evidence: false });
+    expect(pass.outcome).toBe("pass");
+    expect(pass.checks.find((c) => c.name === "ui_evidence")).toMatchObject({
+      state: "pass",
+      detail: "Screenshot committed in PR: docs/images/button.png",
+    });
+
+    // Still fails when UI changed and no evidence anywhere.
+    expect(
+      failed(
+        checks({
+          pr: pr({
+            files: ["src/Button.tsx", "test/button.test.ts"],
+            body: "Fixes #3\n\n## Test results\n- `pnpm test`: 12 passed",
+          }),
+          evidence: false,
+        }),
+      ),
+    ).toEqual(["ui_evidence"]);
+
+    // A body reference to an image not in the changed files is not evidence.
+    expect(
+      failed(
+        checks({
+          pr: pr({
+            files: ["src/Button.tsx", "test/button.test.ts"],
+            body: "Fixes #3\n\n## Test results\n- `pnpm test`: 12 passed\n\n![old](docs/images/old.png)",
+          }),
+          evidence: false,
+        }),
+      ),
+    ).toEqual(["ui_evidence"]);
+  });
+
   it("runs the project's checks on the Tests check when the gate uses them (#105)", () => {
     const tests = (patch: Partial<Parameters<typeof checks>[0]>) =>
       checks(patch).checks.find((c) => c.name === "tests");

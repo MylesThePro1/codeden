@@ -21,6 +21,7 @@ import {
 import type { ProjectChecksGate } from "./project-checks";
 import { type RecheckCause, recheckWhy } from "./recheck";
 import { changeSize, overSizeLimit, sizeLimitText } from "./size";
+import { referencedScreenshots } from "./ui-evidence";
 
 /** Everything the merge checks look at for one pull request. */
 export interface CheckInputs {
@@ -416,13 +417,18 @@ export function evaluateChecks(i: CheckInputs): { checks: MergeCheck[]; outcome:
   else if (i.revert)
     set("ui_evidence", "skipped", "A revert: it restores UI that was reviewed with screenshots");
   else if (i.evidence === true) set("ui_evidence", "pass", "Screenshots attached");
-  else if (i.evidence === null) set("ui_evidence", "pending", "Checking for screenshots");
-  else
-    set(
-      "ui_evidence",
-      "fail",
-      `UI files changed (${list(ui)}) but no screenshots were attached with attach_evidence`,
-    );
+  else {
+    const committed = referencedScreenshots(i.pr.body, paths);
+    if (committed.length > 0)
+      set("ui_evidence", "pass", `Screenshot committed in PR: ${list(committed)}`);
+    else if (i.evidence === null) set("ui_evidence", "pending", "Checking for screenshots");
+    else
+      set(
+        "ui_evidence",
+        "fail",
+        `UI files changed (${list(ui)}) but no screenshots were attached with attach_evidence`,
+      );
+  }
 
   const checks = ORDER.flatMap((n) => {
     const c = out.get(n);
