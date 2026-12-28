@@ -121,9 +121,10 @@ export function resolveFreeModelList<T extends { provider: string; model: string
   providers: readonly ProviderInfo[],
   entries: readonly T[],
   what = "Model",
+  approvedPaidModels?: ApprovedPaidModels,
 ): T[] {
   const resolved = resolveModelList(providers, entries);
-  for (const entry of resolved) assertFreeModel(providers, entry, what);
+  for (const entry of resolved) assertFreeModel(providers, entry, what, approvedPaidModels);
   return resolved;
 }
 

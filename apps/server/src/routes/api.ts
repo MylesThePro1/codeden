@@ -252,12 +252,13 @@ export function createApi(ctx: ApiContext) {
           if (Array.isArray(entries)) custom[id] = entries as { id: string; label?: string }[];
         const loaded = withCustomModels(s.runner.providers(), custom);
         if ((patch.providers || patch.factory) && loaded.length > 0) {
+          const approved = patch.providers?.approvedPaidModels ?? before.approvedPaidModels;
           const resolve = <T extends { provider: string; model: string }>(
             entries: T[],
             what: string,
           ): T[] => {
             try {
-              return resolveFreeModelList(loaded, entries, what);
+              return resolveFreeModelList(loaded, entries, what, approved);
             } catch (error) {
               const code = (error as { code?: string }).code;
               throw badRequest(
@@ -288,7 +289,7 @@ export function createApi(ctx: ApiContext) {
                   ? current.model
                   : null;
             try {
-              assertFreeModel(loaded, { provider, model: model ?? null }, what);
+              assertFreeModel(loaded, { provider, model: model ?? null }, what, approved);
             } catch (error) {
               throw badRequest(errorMessage(error), "model_not_free");
             }
@@ -327,7 +328,7 @@ export function createApi(ctx: ApiContext) {
                 entries: T[],
               ): T[] => {
                 try {
-                  return resolveFreeModelList(catalog, entries, "Project model");
+                  return resolveFreeModelList(catalog, entries, "Project model", approved);
                 } catch (error) {
                   const code = (error as { code?: string }).code;
                   throw badRequest(
