@@ -8,8 +8,12 @@ import {
   type Project,
   parseAzureDevOpsRemote,
 } from "@codeden/contracts";
+import type { Db } from "../../../db/client";
+import type { EventStore } from "../../../events/store";
 import { badRequest } from "../../errors";
 import type { Exec } from "../../exec";
+import { GithubStore } from "../../github/store";
+import type { ProjectService } from "../../projects/project-service";
 import type { SecretStore } from "../../secrets";
 import { AzureDevOpsAuth } from "./auth";
 import { AzureDevOpsClient } from "./client";
@@ -23,6 +27,7 @@ import {
   toIssue,
   toPullRequest,
 } from "./rows";
+import { AzureSync } from "./sync";
 
 export interface AzureDevOpsServiceDeps {
   secrets: SecretStore;
@@ -30,6 +35,14 @@ export interface AzureDevOpsServiceDeps {
   /** `fetch` for the Azure REST calls (tests pass a fake Azure DevOps). */
   fetch?: typeof fetch;
   apiVersion?: string;
+  /** Optional, for the background sync + projection (mirrors Bitbucket). */
+  db?: Db;
+  store?: EventStore;
+  projects?: ProjectService | (() => Project[]);
+  idleIntervalMs?: number;
+  activeIntervalMs?: number;
+  syncJitterMs?: (projectId: string, sequence: number, windowMs: number) => number;
+  log?: (message: string) => void;
 }
 
 /**
@@ -46,6 +59,9 @@ export interface AzureDevOpsServiceDeps {
 export class AzureDevOpsService {
   readonly auth: AzureDevOpsAuth;
   readonly client: AzureDevOpsClient;
+  readonly data: GithubStore | null;
+  readonly sync: AzureSync | null;
+  private readonly projectsFn: (() => Project[]) | null;
 
   constructor(private readonly deps: AzureDevOpsServiceDeps) {
     this.auth = new AzureDevOpsAuth(deps.secrets);
@@ -54,6 +70,47 @@ export class AzureDevOpsService {
       fetch: deps.fetch,
       apiVersion: deps.apiVersion,
     });
+    if (deps.db && deps.store) {
+      this.data = new GithubStore(deps.db);
+      const projects =
+        typeof deps.projects === "function" && "list" in deps.projects
+          ? () => (deps.projects as ProjectService).list()
+          : ((deps.projects as (() => Project[]) | undefined) ?? (() => []));
+      this.projectsFn = projects;
+      this.sync = new AzureSync({
+        service: this,
+        store: this.data,
+        db: deps.db,
+        events: deps.store,
+        projects,
+        idleIntervalMs: deps.idleIntervalMs,
+        activeIntervalMs: deps.activeIntervalMs,
+        jitterMs: deps.syncJitterMs,
+        log: deps.log,
+      });
+    } else {
+      this.data = null;
+      this.projectsFn = null;
+      this.sync = null;
+    }
+  }
+
+  start(opts: { sync?: boolean } = {}): void {
+    if (opts.sync !== false && this.sync) this.sync.start();
+  }
+
+  stop(): void {
+    this.sync?.stop();
+  }
+
+  syncStatus(projectId: string): import("@codeden/contracts").GithubSyncStatus {
+    if (!this.sync) throw new Error("azure sync is not configured");
+    return this.sync.status(projectId);
+  }
+
+  async syncNow(projectId: string): Promise<void> {
+    if (!this.sync) throw new Error("azure sync is not configured");
+    await this.sync.syncProject(projectId);
   }
 
   /** Whether a PAT is saved. The value itself is never returned. */
