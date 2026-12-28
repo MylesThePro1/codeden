@@ -99,6 +99,8 @@ This fork runs agents only on FREE models of OpenCode, OpenCode Go and the provi
 
 CodeDen records each provider's limit status as the provider reports it: Claude's 5-hour and weekly windows, and Codex's rate-limit snapshots. The Usage page shows how much of each window is used and when it resets. When a window reaches **85%** (configurable) you get an inbox item, before you hit the wall.
 
+For OpenCode Go, the Usage page estimates the $40 per 5 hours, $100 per week and $200 per month windows (the monthly period renews on the 11th) from the provider-reported costs in the usage ledger for `opencode-go/*` models. These readings are labelled as an estimate from CodeDen's own records: use outside CodeDen is not counted, so they read lower than OpenCode Go's dashboard. Capy, Freebuff, freecode, DeepAI and Freepi show a reading only when their own tool reports one locally; CodeDen neither invents a reading nor calls an undocumented endpoint for them.
+
 ## Budgets and alerts
 
 Add budgets on the Usage page:

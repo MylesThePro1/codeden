@@ -89,6 +89,9 @@ describe("usage contracts", () => {
       stale: false,
     };
     expect(RateLimitWindow.parse(window)).toEqual(window);
+    // An estimate computed by CodeDen from its own records (e.g. OpenCode Go).
+    const estimated = { ...window, provider: "opencode-go", estimated: true };
+    expect(RateLimitWindow.parse(estimated)).toEqual(estimated);
     // A status-only reading: no percentage, so no time for one.
     const statusOnly = { ...window, status: "ok", usedPercent: null, usedPercentAt: null };
     expect(RateLimitWindow.parse(statusOnly)).toEqual(statusOnly);
