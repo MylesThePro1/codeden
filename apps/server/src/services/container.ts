@@ -1420,6 +1420,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       canSteer: (id) => sessions.canSteer(id),
       interrupt: (id) => sessions.interruptKeepingQueue(id),
       hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+      issueBody: (projectId, number) => github.data.issue(projectId, number)?.body ?? null,
+      run: (id) => automations.runs.find(id),
       log: opts.log,
     }),
     buildLanes,
