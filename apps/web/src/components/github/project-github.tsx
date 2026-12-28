@@ -113,16 +113,18 @@ export function ListBox({ children, empty }: { children: React.ReactNode[]; empt
 
 /**
  * Project forge tab (§9): pull requests and issues with labels, status and checks. GitHub is
- * the full flow; Bitbucket shares the read-only projections (its PR rows open on Bitbucket,
- * whose details and writes are Phase 2).
+ * the full flow; Bitbucket and Azure DevOps share the read-only projections (their PR rows open
+ * on the forge; details and writes are follow-up work).
  */
 export function ProjectGithub({ project }: { project: Project }) {
   const client = useClient();
   const queryClient = useQueryClient();
   const [state, setState] = useState<GithubState>("open");
   const [openPr, setOpenPr] = useState<GithubPr | null>(null);
-  const forge = project.kind === "github" || project.kind === "bitbucket";
+  const azure = project.kind === "local" && Boolean(project.azureDevOps);
+  const forge = project.kind === "github" || project.kind === "bitbucket" || azure;
   const bitbucket = project.kind === "bitbucket";
+  const readOnly = bitbucket || azure;
   const prs = useQuery({
     queryKey: ["github", "prs", project.id, state],
     queryFn: () => client.github.prs(project.id, state),
@@ -143,7 +145,10 @@ export function ProjectGithub({ project }: { project: Project }) {
     return <GithubUnavailable localOnly action={<CheckRemoteButton projectId={project.id} />} />;
   }
   const connection = prs.data?.connection ?? issues.data?.connection;
-  if (connection && !connection.connected) return <GithubUnavailable connection={connection} />;
+  // Azure-backed local projects may have synced items even when no PAT is configured now.
+  if (!azure && connection && !connection.connected) {
+    return <GithubUnavailable connection={connection} />;
+  }
   const syncStatus = prs.data?.sync;
   const lastSuccess = syncStatus?.lastSuccessfulSyncAt ?? syncStatus?.lastSyncAt ?? null;
   const staleSince = syncStatus?.rateLimited && lastSuccess ? ago(lastSuccess) : null;
@@ -156,6 +161,17 @@ export function ProjectGithub({ project }: { project: Project }) {
   return (
     <div className="space-y-6" data-testid="project-github">
       <RemoteWarningBanner project={project} />
+      {azure && (
+        <p className="rounded-lg border border-border bg-card/50 px-3 py-2 text-xs text-muted-foreground">
+          Azure DevOps (read-only): showing synced work items and pull requests for{" "}
+          <span className="font-medium text-foreground/85">
+            {project.kind === "local" && project.azureDevOps
+              ? `${project.azureDevOps.organization}/${project.azureDevOps.project}/${project.azureDevOps.repo}`
+              : ""}
+          </span>
+          .
+        </p>
+      )}
       {syncStatus?.rateLimited && (
         <p
           className="rounded-lg border border-status-waiting/40 px-3 py-2 text-xs text-muted-foreground"
@@ -163,17 +179,17 @@ export function ProjectGithub({ project }: { project: Project }) {
         >
           {resetPassed ? (
             <>
-              GitHub rate limited — the limit reset at {syncStatus.rateLimitResetAt}, waiting for
-              the first successful sync since.
+              Rate limited — the limit reset at {syncStatus.rateLimitResetAt}, waiting for the first
+              successful sync since.
             </>
           ) : (
             <>
-              GitHub rate limited — sync paused until{" "}
+              Rate limited — sync paused until{" "}
               {syncStatus.rateLimitResetAt ? until(syncStatus.rateLimitResetAt) : "the reset"}
               {syncStatus.rateLimitResetAt && ` (${syncStatus.rateLimitResetAt})`}.
             </>
           )}{" "}
-          {lastSuccess && <>Last successful sync {ago(lastSuccess)}. </>}PR state below is from that
+          {lastSuccess && <>Last successful sync {ago(lastSuccess)}. </>}State below is from that
           sync and may be stale.
         </p>
       )}
@@ -218,7 +234,7 @@ export function ProjectGithub({ project }: { project: Project }) {
               <PrRow
                 key={pr.id}
                 pr={pr}
-                onOpen={() => (bitbucket ? platform.openExternal(pr.url) : setOpenPr(pr))}
+                onOpen={() => (readOnly ? platform.openExternal(pr.url) : setOpenPr(pr))}
                 staleSince={staleSince}
               />
             ))}
@@ -237,7 +253,7 @@ export function ProjectGithub({ project }: { project: Project }) {
           </ListBox>
         )}
       </section>
-      <Dialog open={!bitbucket && Boolean(openPr)} onOpenChange={(o) => !o && setOpenPr(null)}>
+      <Dialog open={!readOnly && Boolean(openPr)} onOpenChange={(o) => !o && setOpenPr(null)}>
         <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl">
           <DialogHeader>
             <DialogTitle>Pull request #{openPr?.number}</DialogTitle>

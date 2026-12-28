@@ -10,6 +10,7 @@ import {
   AzureUpdateIssueRequest,
   ForgeRemote,
   forgeRepoLabel,
+  Project,
   parseAzureDevOpsRemote,
   parseForgeRemote,
   parseGitHubRemote,
@@ -113,5 +114,29 @@ describe("forge remotes", () => {
     expect(AzureUpdateIssueRequest.parse({ status: "completed" })).toEqual({
       status: "completed",
     });
+  });
+
+  it("round-trips a local project that carries an Azure DevOps remote (read-only surfacing)", () => {
+    const azureDevOps = azure("https://dev.azure.com/acme/Widgets/_git/widgets");
+    const project = Project.parse({
+      id: "p1",
+      name: "Widgets",
+      slug: "widgets",
+      path: "/tmp/widgets",
+      defaultBranch: "main",
+      defaultProvider: null,
+      autonomy: null,
+      timezone: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      archivedAt: null,
+      kind: "local",
+      azureDevOps,
+    });
+    expect(project.kind).toBe("local");
+    if (project.kind !== "local") throw new Error("expected local");
+    expect(project.azureDevOps?.organization).toBe("acme");
+    expect(project.azureDevOps?.project).toBe("Widgets");
+    expect(Project.parse(project)).toEqual(project);
   });
 });

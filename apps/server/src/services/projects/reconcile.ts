@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  type AzureDevOpsRepo,
   type BitbucketRepo,
   forgeOf,
   type GitHubRepo,
@@ -52,6 +53,21 @@ export function sameBitbucketRepo(
     a.repo.toLowerCase() === b.repo.toLowerCase()
   );
 }
+
+/** Same Azure DevOps repository; organization/project/repo compared case-insensitively. */
+export function sameAzureRepo(
+  a: Pick<AzureDevOpsRepo, "organization" | "project" | "repo">,
+  b: Pick<AzureDevOpsRepo, "organization" | "project" | "repo">,
+): boolean {
+  return (
+    a.organization.toLowerCase() === b.organization.toLowerCase() &&
+    a.project.toLowerCase() === b.project.toLowerCase() &&
+    a.repo.toLowerCase() === b.repo.toLowerCase()
+  );
+}
+
+const azureLabel = (r: Pick<AzureDevOpsRepo, "organization" | "project" | "repo">) =>
+  `${r.organization}/${r.project}/${r.repo}`;
 
 const keeping =
   (project: Project) =>
@@ -208,7 +224,7 @@ function reconcileRemote(
     }
     return update({ ...project, pendingGithub: gh }, "github_pending", message);
   }
-  const { pendingGithub, ...local } = project;
+  const { pendingGithub, azureDevOps: _azure, ...local } = project;
   const suggested = gh ?? gt;
   if (suggested) {
     return update(
@@ -232,6 +248,38 @@ function reconcileRemote(
       },
       "bitbucket_connected",
       `Connected to ${bbLabel(bb)}`,
+    );
+  }
+  const az = detected.forge?.kind === "azure_devops" ? detected.forge : null;
+  if (az) {
+    // Azure DevOps has no project kind yet (#265); keep the project local and surface the
+    // remote read-only so synced items can be shown.
+    const { pendingGithub: _pending, ...rest } = project;
+    if (project.azureDevOps && sameAzureRepo(project.azureDevOps, az)) {
+      if (project.azureDevOps.remoteUrl !== az.remoteUrl || project.pendingGithub) {
+        return update(
+          { ...rest, azureDevOps: az },
+          "azure_changed",
+          `Updated the Azure DevOps remote of ${azureLabel(az)} to ${az.remoteUrl}`,
+        );
+      }
+      return keep("unchanged", `Connected to Azure DevOps ${azureLabel(az)} (read-only)`);
+    }
+    return update(
+      { ...rest, azureDevOps: az },
+      "azure_connected",
+      `Connected to Azure DevOps ${azureLabel(az)} (read-only)`,
+    );
+  }
+  if (project.azureDevOps) {
+    // Azure remote is gone; clear the stale record.
+    const { azureDevOps: _gone, ...rest } = project;
+    return update(
+      rest as Project,
+      "azure_changed",
+      detected.remoteUrl
+        ? `origin now points to ${detected.remoteUrl}, not Azure DevOps; Azure DevOps features no longer apply`
+        : "This folder has no Azure DevOps remote on origin any more",
     );
   }
   if (pendingGithub) {

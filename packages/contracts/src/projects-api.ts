@@ -26,6 +26,8 @@ import { ProjectTypeSuggestion } from "./project-type";
  * - `bitbucket_connected` / `bitbucket_changed`: a Bitbucket `origin` was found (or moved).
  *   Bitbucket projects have no `remoteWarning` in this slice: losing the remote keeps the
  *   coordinates with an `unchanged` outcome and a message.
+ * - `azure_connected` / `azure_changed`: an Azure DevOps `origin` was found (or moved). The
+ *   project stays local (no Azure project kind yet, #265); the remote is surfaced read-only.
  * - `folder_missing`: the project folder is gone or unreadable; nothing was changed.
  */
 export const ProjectRefreshOutcome = z.enum([
@@ -39,6 +41,8 @@ export const ProjectRefreshOutcome = z.enum([
   "github_remote_missing",
   "bitbucket_connected",
   "bitbucket_changed",
+  "azure_connected",
+  "azure_changed",
   "folder_missing",
 ]);
 export type ProjectRefreshOutcome = z.infer<typeof ProjectRefreshOutcome>;

@@ -28,26 +28,36 @@ function Origin({ project }: { project: Project }) {
         {project.bitbucket.workspace}/{project.bitbucket.repo}
       </span>
     );
-  if (project.kind !== "github") return <span className="truncate">On this computer</span>;
-  return (
-    <span className="flex min-w-0 items-center gap-1.5" data-testid="project-github-repo">
-      <span className="truncate">
-        {project.github.owner}/{project.github.repo}
+  if (project.kind === "github") {
+    return (
+      <span className="flex min-w-0 items-center gap-1.5" data-testid="project-github-repo">
+        <span className="truncate">
+          {project.github.owner}/{project.github.repo}
+        </span>
+        {project.remoteWarning && (
+          <Link
+            to="/projects/$projectId"
+            params={{ projectId: project.id }}
+            search={{ tab: "github" }}
+            title="The folder no longer has this GitHub remote on origin"
+            aria-label="GitHub remote missing"
+            className="text-status-waiting"
+          >
+            <AlertTriangle className="size-3.5" />
+          </Link>
+        )}
       </span>
-      {project.remoteWarning && (
-        <Link
-          to="/projects/$projectId"
-          params={{ projectId: project.id }}
-          search={{ tab: "github" }}
-          title="The folder no longer has this GitHub remote on origin"
-          aria-label="GitHub remote missing"
-          className="text-status-waiting"
-        >
-          <AlertTriangle className="size-3.5" />
-        </Link>
-      )}
-    </span>
-  );
+    );
+  }
+  if (project.kind === "local" && project.azureDevOps) {
+    const az = project.azureDevOps;
+    return (
+      <span className="truncate" data-testid="project-azure-repo">
+        Azure DevOps · {az.organization}/{az.project}/{az.repo}
+      </span>
+    );
+  }
+  return <span className="truncate">On this computer</span>;
 }
 
 /**
@@ -130,7 +140,11 @@ export function ProjectHeader({
           link={{ to: "/projects/$projectId", params, search: { tab: "github" } }}
           active={section === "github"}
         >
-          {project.kind === "local" && factory ? "Work" : "GitHub"}
+          {project.kind === "local" && project.azureDevOps
+            ? "Azure DevOps"
+            : project.kind === "local" && factory
+              ? "Work"
+              : "GitHub"}
         </TabLink>
         <TabLink
           link={{ to: "/projects/$projectId", params, search: { tab: "tech-debt" } }}

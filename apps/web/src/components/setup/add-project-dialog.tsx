@@ -43,11 +43,13 @@ export function ProjectSourcePicker({
       queryClient.setQueryData<Snapshot>(snapshotKey, (s) =>
         s ? withCreatedProject(s, project) : s,
       );
+      const azure = detected.forge?.kind === "azure_devops" ? detected.forge : null;
       const facts = [
         detected.github ? `GitHub ${detected.github.owner}/${detected.github.repo}` : null,
         detected.bitbucket
           ? `Bitbucket ${detected.bitbucket.workspace}/${detected.bitbucket.repo}`
           : null,
+        azure ? `Azure DevOps ${azure.organization}/${azure.project}/${azure.repo}` : null,
         detected.gitlab ? `GitLab ${detected.gitlab.path}` : null,
         detected.packageManager ? `Detected ${detected.packageManager}` : null,
         detected.suggestedSetupCommands.length

@@ -3,6 +3,7 @@ import { BitbucketRepo } from "../bitbucket";
 import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { ProjectExecution } from "../execution";
 import { AutonomyMode, DEFAULT_VISION_PATH, FactoryLimits, isFactoryMode } from "../factory";
+import { AzureDevOpsRepo } from "../forges";
 import { ProjectGroupSharing } from "../group-sharing";
 
 /**
@@ -173,6 +174,12 @@ export const Project = z.discriminatedUnion("kind", [
     kind: z.literal("local"),
     /** The GitHub repository found on `origin`, which its local work moves to (`GithubMove`). */
     pendingGithub: GitHubRepo.optional(),
+    /**
+     * The Azure DevOps repository found on `origin` (read-only). The project stays `local` until
+     * the tracker/forge seam makes it a first-class kind (#265/#720); synced items are surfaced
+     * read-only in the meantime.
+     */
+    azureDevOps: AzureDevOpsRepo.optional(),
   }),
 ]);
 export type Project = z.infer<typeof Project>;
