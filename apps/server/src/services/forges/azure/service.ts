@@ -201,11 +201,29 @@ export class AzureDevOpsService {
           ? pr.status === "active" || pr.status === undefined
           : true,
     );
+    const sliced = rows.slice(0, limit);
+    // Azure lists commits on a separate endpoint; fetch them so PRs carry their messages.
+    await Promise.all(
+      sliced.map(async (raw) => {
+        if (raw.commits) return;
+        const number = raw.pullRequestId;
+        if (!number) return;
+        try {
+          const commits = await this.client.get<{
+            value?: Array<{ commitId?: string; comment?: string }>;
+          }>(
+            repo,
+            `git/repositories/${encodeURIComponent(repo.repo)}/pullrequests/${number}/commits`,
+          );
+          raw.commits = commits.value ?? [];
+        } catch {
+          raw.commits = [];
+        }
+      }),
+    );
     return {
       repo,
-      prs: rows
-        .slice(0, limit)
-        .map((raw) => toPullRequest(raw, { projectId: project.id, repo, builds })),
+      prs: sliced.map((raw) => toPullRequest(raw, { projectId: project.id, repo, builds })),
     };
   }
 
@@ -236,9 +254,28 @@ export class AzureDevOpsService {
       { ids: ids.join(","), $expand: "all" },
       "collection",
     );
+    const rawItems = items.value ?? [];
+    // Comment counts cost one request per item; fetch them so the issue list is honest.
+    await Promise.all(
+      rawItems.map(async (raw) => {
+        if (!raw.id) return;
+        try {
+          const body = await this.client.get<{ comments?: unknown[]; count?: number }>(
+            repo,
+            `wit/workItems/${raw.id}/comments`,
+            {},
+            "collection",
+            { apiVersion: "7.1-preview.4" },
+          );
+          raw.comments = typeof body.count === "number" ? body.count : (body.comments?.length ?? 0);
+        } catch {
+          raw.comments = 0;
+        }
+      }),
+    );
     return {
       repo,
-      issues: (items.value ?? [])
+      issues: rawItems
         .map((raw) => toIssue(raw, project.id, repo))
         .filter((issue): issue is GithubIssue => issue !== null),
     };

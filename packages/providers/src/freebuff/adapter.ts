@@ -18,6 +18,7 @@ import {
   type FreebuffCliTimings,
   findFreebuffCli,
   freebuffCliHome,
+  freebuffCliVersion,
 } from "./cli";
 import {
   FREEBUFF_TIMINGS,
@@ -80,7 +81,8 @@ export class FreebuffAdapter implements ProviderAdapter {
     return {
       providerId: this.id,
       installed,
-      version: null,
+      // The CLI records its version where its installer puts it; the app doesn't say.
+      version: cli ? freebuffCliVersion(this.options.cli?.home ?? freebuffCliHome()) : null,
       executablePath: app !== null && existsSync(app) ? app : cli,
       loggedIn: null,
       authMethod: null,

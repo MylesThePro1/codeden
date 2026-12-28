@@ -13,7 +13,7 @@ import {
   type UsageSettingsInit,
   type UsageSettingsResponse,
 } from "@codeden/contracts";
-import { and, eq, getTableColumns, inArray, lt, type SQL, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, isNotNull, like, lt, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { automations, githubPrs, projects, sessions } from "../../db/schema";
 import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
@@ -40,6 +40,7 @@ import { DayShares } from "./day-shares";
 import { DayTotals } from "./day-totals";
 import { FREE_PRICES } from "./free-prices";
 import type { LocalUsage } from "./local-usage";
+import { opencodeGoLimitWindows } from "./opencode-go-limits";
 import { BUNDLED_PRICES } from "./prices";
 import { buildReport, type ReportNames, toCsv } from "./report";
 import { atOnce, each, inSlices, type Job } from "./slices";
@@ -277,12 +278,29 @@ export class UsageService {
   /** The latest reading of every provider's rate-limit windows (the factory's availability). */
   rateLimitWindows(): RateLimitWindow[] {
     const now = this.now();
-    return this.opts.db
+    const reported = this.opts.db
       .select()
       .from(rateLimitWindows)
       .all()
-      .map((r) => toWindow(r, now))
-      .sort((a, b) => a.provider.localeCompare(b.provider) || a.windowId.localeCompare(b.windowId));
+      .map((r) => toWindow(r, now));
+    const estimated = opencodeGoLimitWindows(this.opencodeGoUsage(), now, this.timezone());
+    return [...reported, ...estimated].sort(
+      (a, b) => a.provider.localeCompare(b.provider) || a.windowId.localeCompare(b.windowId),
+    );
+  }
+
+  /** Reported costs of OpenCode Go turns, the only records its estimate is computed from. */
+  private opencodeGoUsage() {
+    return this.opts.db
+      .select({
+        model: usageLedger.model,
+        reportedCostUsd: usageLedger.reportedCostUsd,
+        ts: usageLedger.ts,
+        updatedAt: usageLedger.updatedAt,
+      })
+      .from(usageLedger)
+      .where(and(like(usageLedger.model, "opencode-go/%"), isNotNull(usageLedger.reportedCostUsd)))
+      .all();
   }
 
   async limits(): Promise<RateLimitsResponse> {

@@ -47,7 +47,12 @@ function WindowMeter({ w, warnPercent }: { w: RateLimitWindow; warnPercent: numb
   // "as of" dates the figure shown: the percentage's own reading when there is one.
   const asOf = (used !== null ? w.usedPercentAt : null) ?? w.observedAt;
   return (
-    <div className="space-y-1.5" data-testid="limit-window" data-tone={tone}>
+    <div
+      className="space-y-1.5"
+      data-testid="limit-window"
+      data-tone={tone}
+      data-estimated={w.estimated ? "true" : undefined}
+    >
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="font-medium">{w.label}</span>
         <span
@@ -102,8 +107,11 @@ export function RateLimitMeters({ data }: { data: RateLimitsResponse | undefined
         <Gauge className="mt-0.5 size-4 shrink-0" />
         <p>
           No limit readings yet. Claude reports its 5-hour and weekly windows while it runs, and
-          Codex sends a snapshot with each turn, so they appear after the next session. API keys pay
-          per token and have no such windows.
+          Codex sends a snapshot with each turn. OpenCode Go's 5-hour, weekly and monthly windows
+          are estimated from CodeDen's own usage records: they count only usage recorded here and
+          can read lower than the provider's dashboard. Capy, Freebuff, freecode, DeepAI and Freepi
+          appear only when their tool reports a limit locally; otherwise they have no reading. API
+          keys pay per token and have no such windows.
         </p>
       </div>
     );
@@ -112,24 +120,26 @@ export function RateLimitMeters({ data }: { data: RateLimitsResponse | undefined
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2">
       {providers.map((provider) => {
         const billing = data.billing[provider];
+        const group = windows.filter((w) => w.provider === provider);
+        const allEstimated = group.length > 0 && group.every((w) => w.estimated === true);
         return (
           <div key={provider} className="space-y-4 rounded-xl border border-border bg-card p-4">
             <div className="flex items-center gap-2">
               <ProviderMark provider={provider} className="size-5 text-[10px]" />
               <span className="text-sm font-medium">{PROVIDER_NAMES[provider] ?? provider}</span>
               <span className="ml-auto text-2xs text-muted-foreground">
-                {billing === "subscription"
-                  ? "Subscription login"
-                  : billing === "api"
-                    ? "API key"
-                    : "Login type unknown"}
+                {allEstimated
+                  ? "Estimate from CodeDen's own records"
+                  : billing === "subscription"
+                    ? "Subscription login"
+                    : billing === "api"
+                      ? "API key"
+                      : "Login type unknown"}
               </span>
             </div>
-            {windows
-              .filter((w) => w.provider === provider)
-              .map((w) => (
-                <WindowMeter key={w.windowId} w={w} warnPercent={data.warnPercent} />
-              ))}
+            {group.map((w) => (
+              <WindowMeter key={w.windowId} w={w} warnPercent={data.warnPercent} />
+            ))}
           </div>
         );
       })}

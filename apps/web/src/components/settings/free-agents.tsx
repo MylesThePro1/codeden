@@ -15,25 +15,15 @@ import {
   serviceKey,
   withTurnedOff,
 } from "@codeden/contracts";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Copy } from "lucide-react";
 import { useState } from "react";
 import { BrandMark } from "@/components/common/bits";
 import { InfoHint } from "@/components/common/info-hint";
 import { providerAvailability } from "@/components/composer/model-picker/logic";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useUsageReport } from "@/components/usage/api";
 import { localToday, tokens } from "@/components/usage/format";
-import { useClient } from "@/lib/api";
 import { copyWithFeedback } from "@/lib/copy";
 import { modelIdentity } from "@/lib/model-names";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
@@ -60,6 +50,8 @@ interface FreeAgent {
   perChat?: boolean;
   /** Its public terms want a person to send; the user may turn on automatic sending. */
   bySelf?: string;
+  /** How a chat with it works, shown as one line on its row. */
+  how?: string;
   /** Usage counts it on its own. */
   usage?: boolean;
   /** Text a button copies for the user to send in the agent's own app (freecode: its start message). */
@@ -96,6 +88,7 @@ const AGENTS: readonly FreeAgent[] = [
     name: "Freebuff",
     provider: FREEBUFF_PROVIDER_ID,
     connect: "Install Freebuff and sign in.",
+    how: "By default you send each message in the Freebuff app, and its steps and answer show up here as they happen.",
     bySelf:
       "Off: you send each message in the Freebuff app. On: CodeDen sends it through Freebuff's CLI, with 1–2 minutes between messages. Freebuff's terms only allow this with its written permission.",
     usage: true,
@@ -128,6 +121,7 @@ const AGENTS: readonly FreeAgent[] = [
     provider: "capy",
     connect: "Save your Capy API token, then run capy dock on this computer.",
     tokenSecret: "capy.apiKey",
+    how: "Particle-1 runs by itself through Capy's API; the ad-funded GLM and DeepSeek models run in Capy's own app.",
     bySelf:
       "Particle-1 always runs by itself. GLM and DeepSeek are paid for by ads in Capy's own app. Off: you send those there. On: CodeDen tries to send them, which works once Capy has allowed your account.",
     note: "Capy's free plan may not cover commercial work. Ask Capy before using it for a business.",
@@ -256,6 +250,7 @@ function FreeAgentRow({
             {agent.copyPrompt && <CopyPromptButton text={agent.copyPrompt} />}
           </div>
         )}
+        {agent.how && <p>{agent.how}</p>}
         {agent.tokenSecret && (
           <SecretField secret={agent.tokenSecret} label={`${agent.name} API token`} />
         )}
@@ -333,170 +328,36 @@ export function FreeAgentsSettings() {
   const day = localToday();
   const usage = useUsageReport({ from: day, to: day });
   return (
-    <>
-      <SettingsSection
-        title="Free agents"
-        description="Coding agents you can use at no cost."
-        hint="Turning one off stops new work on it. Sessions already running can finish. Freepi, Kilo, Freebuff and Capy are only used where you choose one of their models."
-      >
-        {stopped && (
-          <p role="status" className="px-4 py-3 text-xs text-status-waiting">
-            {AGENTS.some((a) => isOn(placed(a, providers), off))
-              ? "Nothing that is on can be picked automatically. New sessions wait unless you choose a model for them."
-              : "Every free agent is off. New sessions wait until you turn one on."}
-          </p>
-        )}
-        {AGENTS.map((listed) => {
-          const agent = placed(listed, providers);
-          const spent = usage.data?.series.provider.find((s) => s.key === agent.id);
-          return (
-            <FreeAgentRow
-              key={agent.id}
-              agent={agent}
-              provider={providers.find((p) => p.id === agent.provider)}
-              checks={checks.data?.checks}
-              checking={checks.isPending}
-              today={
-                agent.usage && usage.data
-                  ? { turns: spent?.turns ?? 0, tokens: spent?.tokens ?? 0 }
-                  : null
-              }
-            />
-          );
-        })}
-      </SettingsSection>
-      <FreebuffChats />
-    </>
-  );
-}
-
-function FreebuffChats() {
-  const client = useClient();
-  const queryClient = useQueryClient();
-  const projects = useSnapshotData((s) => s.projects, []);
-  const { data, isPending, refetch } = useQuery({
-    queryKey: ["freebuff-chats"],
-    queryFn: () => client.freebuff.chats(),
-    staleTime: 60_000,
-  });
-  const [selected, setSelected] = useState<{ project: string; id: string } | null>(null);
-  const { data: detail } = useQuery({
-    queryKey: ["freebuff-chat", selected?.project, selected?.id],
-    queryFn: () => client.freebuff.chat(selected?.project ?? "", selected?.id ?? ""),
-    enabled: selected !== null,
-  });
-  const [copied, setCopied] = useState(false);
-  const sentence = "Tell Freebuff to work through the freebuff-tasks folder.";
-  const [project, setProject] = useState("");
-  const [title, setTitle] = useState("");
-  const [goal, setGoal] = useState("");
-  const [writeResult, setWriteResult] = useState<string | null>(null);
-  const writeTask = useMutation({
-    mutationFn: () => client.freebuff.writeTask(project, { title, goal }),
-    onSuccess: (r) => {
-      setWriteResult(
-        `Saved ${r.name}${r.labelReason ? `. Issue not labelled: ${r.labelReason}` : ""}`,
-      );
-      void queryClient.invalidateQueries({ queryKey: ["freebuff-tasks", project] });
-    },
-  });
-  const { data: tasks } = useQuery({
-    queryKey: ["freebuff-tasks", project],
-    queryFn: () => client.freebuff.tasks(project),
-    enabled: project !== "",
-  });
-
-  return (
     <SettingsSection
-      title="Freebuff app chats"
-      description="Your recent chats from the Freebuff desktop app, and tasks to hand to it."
+      title="Free agents"
+      description="Coding agents you can use at no cost."
+      hint="Turning one off stops new work on it. Sessions already running can finish. Freepi, Kilo, Freebuff and Capy are only used where you choose one of their models."
     >
-      <div className="px-4 py-3 text-xs text-muted-foreground space-y-2">
-        <div className="flex items-center gap-2">
-          <Button size="xs" variant="outline" onClick={() => void refetch()}>
-            Refresh
-          </Button>
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => void copyWithFeedback(sentence, "Copied.").then((ok) => setCopied(ok))}
-          >
-            {copied ? <Check className="size-3" /> : <Copy className="size-3" />}
-            Copy start message
-          </Button>
-        </div>
-        {isPending && <p>Reading…</p>}
-        {!isPending && (!data?.projects || data.projects.length === 0) && (
-          <p>No Freebuff chats on this computer yet.</p>
-        )}
-        {data?.projects?.map((p) => (
-          <div key={p.name} className="space-y-1">
-            <div className="font-medium text-foreground">{p.name}</div>
-            {p.error && <p className="text-status-waiting">{p.error}</p>}
-            {p.chats.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                className="block rounded border border-border p-2 text-left w-full"
-                onClick={() => setSelected({ project: p.name, id: c.id })}
-              >
-                <div className="font-medium text-foreground">{c.title ?? "(untitled)"}</div>
-                <div className="text-[11px]">
-                  {c.project ?? ""}{" "}
-                  {c.lastActivity ? `· ${new Date(c.lastActivity).toLocaleString()}` : ""} ·{" "}
-                  {c.messageCount} messages
-                </div>
-              </button>
-            ))}
-          </div>
-        ))}
-        {selected && detail && (
-          <div className="rounded border border-border p-2 space-y-1">
-            <div className="font-medium text-foreground">{detail.title ?? "(untitled)"}</div>
-            {detail.messages.map((m, i) => (
-              <div key={m.text + String(i)}>
-                <span className="font-medium">{m.role ?? "unknown"}: </span>
-                <span>{m.text}</span>
-              </div>
-            ))}
-          </div>
-        )}
-        <div className="space-y-2 pt-2">
-          <div className="font-medium text-foreground">New task</div>
-          <Select value={project} onValueChange={(value) => setProject(value ?? "")}>
-            <SelectTrigger aria-label="Project" className="w-full">
-              <SelectValue placeholder="Project" />
-            </SelectTrigger>
-            <SelectContent>
-              {projects.map((p) => (
-                <SelectItem key={p.id} value={p.id}>
-                  {p.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <Input placeholder="Goal" value={goal} onChange={(e) => setGoal(e.target.value)} />
-          <Button
-            size="xs"
-            onClick={() => writeTask.mutate()}
-            disabled={!project || !title || !goal}
-          >
-            Save task
-          </Button>
-          {writeResult && <p role="status">{writeResult}</p>}
-          {writeTask.error && (
-            <p role="alert" className="text-status-waiting">
-              {writeTask.error.message}
-            </p>
-          )}
-          {tasks?.tasks?.map((t) => (
-            <div key={t.name} className="text-[11px]">
-              {t.status}: {t.title}
-            </div>
-          ))}
-        </div>
-      </div>
+      {stopped && (
+        <p role="status" className="px-4 py-3 text-xs text-status-waiting">
+          {AGENTS.some((a) => isOn(placed(a, providers), off))
+            ? "Nothing that is on can be picked automatically. New sessions wait unless you choose a model for them."
+            : "Every free agent is off. New sessions wait until you turn one on."}
+        </p>
+      )}
+      {AGENTS.map((listed) => {
+        const agent = placed(listed, providers);
+        const spent = usage.data?.series.provider.find((s) => s.key === agent.id);
+        return (
+          <FreeAgentRow
+            key={agent.id}
+            agent={agent}
+            provider={providers.find((p) => p.id === agent.provider)}
+            checks={checks.data?.checks}
+            checking={checks.isPending}
+            today={
+              agent.usage && usage.data
+                ? { turns: spent?.turns ?? 0, tokens: spent?.tokens ?? 0 }
+                : null
+            }
+          />
+        );
+      })}
     </SettingsSection>
   );
 }

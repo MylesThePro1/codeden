@@ -37,6 +37,8 @@ export interface SandboxServiceDeps {
   /** The Docker backend; absent where it can't be offered at all. */
   docker?: ExecutionBackend;
   box?: ExecutionBackend;
+  /** The SSH backend; absent where it can't be offered at all. */
+  ssh?: ExecutionBackend;
   settings?: () => Settings["worktrees"];
   home?: string;
   /** Load the Fake provider in sandboxes' runners (when the server has it on). */
@@ -108,7 +110,9 @@ export class SandboxService {
     this.transfer = new BoxTransfer(deps, this.limits, this.accounts);
   }
   private backend(id: string) {
-    return id === "upstash-box" ? this.deps.box : this.deps.docker;
+    if (id === "upstash-box") return this.deps.box;
+    if (id === "ssh") return this.deps.ssh;
+    return this.deps.docker;
   }
   target(project: Project | null) {
     const policy = this.deps.settings?.().remoteOnly ?? "off";
@@ -152,6 +156,7 @@ export class SandboxService {
       local,
       await this.dockerStatus(project, opts),
       ...(this.deps.box ? [await this.dockerStatus(project, opts, "upstash-box")] : []),
+      ...(this.deps.ssh ? [await this.dockerStatus(project, opts, "ssh")] : []),
     ];
   }
 
@@ -190,10 +195,6 @@ export class SandboxService {
   /** Refuse switching `project` to `backend` when it can't use it, with the reason (PATCH). */
   async assertUsable(project: Project, backend: ProjectExecutionBackend): Promise<void> {
     if (backend === "local" || project.execution.backend === backend) return;
-    // The `ssh` id is contracts-only until its backend lands (#276): nothing can run it yet, and
-    // letting it through would fall back to Docker below with records that say `ssh`.
-    if (backend === "ssh")
-      throw new ServiceError(400, "backend_unavailable", "SSH runners are not available yet");
     const status = await this.dockerStatus(project, { refresh: true }, backend);
     if (!status.available) {
       const reason = [status.reason, status.fix].filter(Boolean).join(". ");

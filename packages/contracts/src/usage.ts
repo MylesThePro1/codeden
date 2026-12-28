@@ -308,6 +308,8 @@ export const RateLimitWindow = z.object({
   observedAt: Timestamp,
   /** The window has reset since this reading, so the percentage is out of date. */
   stale: z.boolean(),
+  /** True when CodeDen estimated the reading from its own records, not from the provider. */
+  estimated: z.boolean().optional(),
 });
 export type RateLimitWindow = z.infer<typeof RateLimitWindow>;
 

@@ -130,6 +130,8 @@ export const PROVIDER_NAMES: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
   opencode: "OpenCode",
+  "opencode-go": "OpenCode Go",
+  capy: "Capy",
   cursor: "Cursor",
   antigravity: "Antigravity CLI",
   fx: "fx",

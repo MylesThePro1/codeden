@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, SessionOptions } from "@codeden/contracts";
@@ -147,6 +147,28 @@ it("finds a long message Freebuff filed as a text attachment", async () => {
   );
   await vi.waitFor(() => expect(s.end()?.type).toBe("turn.completed"));
   expect(s.said()).toEqual(["Done."]);
+});
+
+it("finds the message in a chat folder whose directory stopped being touched", async () => {
+  // The CLI keeps writing into the chat a `--continue` run reopened, whose folder was created
+  // turns ago: only the file inside says the chat is new, not the folder's own timestamp.
+  const s = await open();
+  await s.session.send({ text: "hello", attachments: [] });
+  const sent = await typed();
+  record(sent, [text("Done.")], true, "chat-old");
+  const dir = join(home, "projects", "p1", "chats", "chat-old");
+  const stale = new Date(Date.now() - 60_000);
+  utimesSync(dir, stale, stale);
+  await vi.waitFor(() => expect(s.end()?.type).toBe("turn.completed"));
+  expect(s.said()).toEqual(["Done."]);
+  expect(s.session.resumeToken?.()).toBe("cli:chat-old");
+});
+
+it("reports the CLI's version from where its installer records it", async () => {
+  writeFileSync(join(home, "freebuff-metadata.json"), JSON.stringify({ version: "1.2.3" }));
+  await expect(adapter().detect()).resolves.toMatchObject({ installed: true, version: "1.2.3" });
+  writeFileSync(join(home, "freebuff-metadata.json"), JSON.stringify({ version: "" }));
+  await expect(adapter().detect()).resolves.toMatchObject({ version: null });
 });
 
 it("continues its own CLI chat, and never the desktop app's", async () => {

@@ -20,9 +20,10 @@ import { noSandboxes, type SandboxService } from "../execution/sandboxes";
 import { ToolRegistry } from "../mcp/registry";
 import { McpTokenStore } from "../mcp/tokens";
 import { allTools } from "../mcp/tools";
-import { questionItem } from "../mcp/tools/shared/session-items";
+import { approvalItem, questionItem } from "../mcp/tools/shared/session-items";
 import type { HomePaths } from "../paths";
 import { resolveWorktrees } from "../paths";
+import { remoteApprovalRefusal } from "../remote/tools";
 import type { SettingsStore } from "../settings-store";
 import { AgentConfigService } from "./agent-config/agent-config-service";
 import { reportedCommands } from "./agent-config/slash-commands";
@@ -460,12 +461,53 @@ export function createServices(opts: ServicesOptions): AppServices {
       );
     },
   );
-  // Chat notices (#272): one-way posts of what waits on a person, from the inbox projection.
+  // Chat notices (#272): posts of what waits on a person, from the inbox projection.
+  // Telegram approval buttons are resolved through the same inbox rail as the app/remote MCP.
   const chatBridge = new ChatBridgeService({
     file: opts.paths.chatBridge,
     secrets: opts.secrets,
     inbox,
     projects,
+    approvalOptions: (item) => {
+      if (!item.sessionId || !item.requestId) return undefined;
+      return approvalItem(opts.db, item.sessionId, item.requestId)?.options;
+    },
+    resolveApproval: async ({ inboxItemId, decision, actor }) => {
+      const item = inbox.find(inboxItemId);
+      if (!item) return { ok: false, error: "That item no longer exists." };
+      if (item.status !== "open") return { ok: false, error: `Already ${item.status}.` };
+      if (item.kind !== "approval") return { ok: false, error: "Not an approval." };
+      if (!item.sessionId || !item.requestId) return { ok: false, error: "No session." };
+      const approval = approvalItem(opts.db, item.sessionId, item.requestId);
+      const refusal = remoteApprovalRefusal(approval);
+      if (refusal) return { ok: false, error: refusal };
+      const options = approval?.options ?? ["allow_once", "allow_session", "deny"];
+      if (!options.includes(decision))
+        return { ok: false, error: "Not allowed for this approval." };
+      try {
+        await inbox.resolve(item.id, {
+          status: "resolved",
+          response: { kind: "approval", decision, decidedBy: "remote", actor },
+        });
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : "Could not resolve." };
+      }
+      opts.store.append([
+        {
+          type: "remote_agent.action",
+          sessionId: null,
+          payload: {
+            actor,
+            tokenId: "chat-bridge",
+            action: decision === "deny" ? "reject" : "approve",
+            inboxItemId: item.id,
+            targetSessionId: item.sessionId,
+            detail: decision,
+          },
+        },
+      ]);
+      return { ok: true };
+    },
     ...opts.chatBridge,
     onReset: (reset) =>
       reportFileReset(reset, FILE_RESET_NOTICES.chatBridge, { store: opts.store, log: opts.log }),

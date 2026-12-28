@@ -12,7 +12,15 @@ import { stoppedSinceNudge } from "./idle";
 import { awaitingStart, awaitingStartNote } from "./late-start";
 import { MERGED_AFTER } from "./merge";
 import { failItem } from "./outcomes";
-import { ANALYZE_NUDGE, BUILDER_NUDGE, REPRODUCE_NUDGE } from "./prompts";
+import {
+  ANALYZE_NUDGE,
+  BUILDER_NUDGE,
+  PLAIN_ANALYZE_NUDGE,
+  PLAIN_BUILDER_NUDGE,
+  PLAIN_REPRODUCE_NUDGE,
+  REPRODUCE_NUDGE,
+} from "./prompts";
+import { plainReplies, takePlainAnalysis, takePlainReproduction } from "./plain-replies";
 import { providerFailure, providerWide } from "./provider-failure";
 import { baseBranchOf } from "./rebase";
 import { rebuildFailed, unreplacedOriginal } from "./rebuild";
@@ -135,13 +143,36 @@ export async function advanceBuilding(
   if (investigating) {
     const step = item.type === "bug" ? "reproduction" : "analysis";
     const asked = item.nudges.builder_investigate;
+    // A builder that cannot call CodeDen's tools reports its step as a plain reply: take it
+    // from its last answer before saying anything, the way the tool call would have arrived.
+    // Only a reply newer than the ask counts, so an earlier block isn't read as this step's.
+    if (plainReplies(ctx, s.provider)) {
+      const since = [s.createdAt, asked, item.specApproval?.sentAt ?? undefined]
+        .filter((at): at is string => Boolean(at))
+        .sort()
+        .at(-1) as string;
+      const taken =
+        item.type === "bug"
+          ? await takePlainReproduction(ctx, s, since)
+          : await takePlainAnalysis(ctx, s, since);
+      if (taken.recorded) return loop;
+    }
     if (!asked) {
       const at = ctx.now().toISOString();
       ctx.store.updateItem(item.id, (i) => ({
         ...i,
         nudges: { ...i.nudges, builder_investigate: at },
       }));
-      await ctx.sessions.message(s.id, item.type === "bug" ? REPRODUCE_NUDGE : ANALYZE_NUDGE);
+      await ctx.sessions.message(
+        s.id,
+        plainReplies(ctx, s.provider)
+          ? item.type === "bug"
+            ? PLAIN_REPRODUCE_NUDGE
+            : PLAIN_ANALYZE_NUDGE
+          : item.type === "bug"
+            ? REPRODUCE_NUDGE
+            : ANALYZE_NUDGE,
+      );
       return loop;
     }
     if (stoppedSinceNudge(s, asked, ctx.now(), loop.tuning)) {
@@ -153,7 +184,7 @@ export async function advanceBuilding(
   if (!nudged) {
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, builder_no_pr: at } }));
-    await ctx.sessions.message(s.id, BUILDER_NUDGE);
+    await ctx.sessions.message(s.id, plainReplies(ctx, s.provider) ? PLAIN_BUILDER_NUDGE : BUILDER_NUDGE);
     return loop;
   }
   if (stoppedSinceNudge(s, nudged, ctx.now(), loop.tuning)) {
