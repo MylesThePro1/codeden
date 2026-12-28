@@ -26,7 +26,7 @@ This document records the review decision for every open pull request and open i
 | 782 | feat: phone notifications through ntfy or Gotify | ta1kun | TAKE | Notification feature; generally safe |
 | 779 | feat(web): stop the running turn with Esc | ta1kun | PORTED | Ported to fork (author credited); composer Esc handling landed cleanly, fork's header layout kept |
 | 778 | feat(web): show how full the context is in every chat's header | ta1kun | TAKE | Context meter; UI improvement |
-| 775 | feat(server): tell every agent to edit with its file tool and literal paths | ta1kun | PORTED | Ported to fork (author credited); trivial import merge |
+| 775 | feat(server): tell every agent to edit with its file tool and literal paths | ta1kun | ALREADY HAS | The fork independently landed the same rule (FILE_TOOL_EDITS_RULE in prompts, fragment 774-fewer-false-approval-asks.md); nothing to port |
 | 770 | fix(opencode): run utility one-shots in a temporary session | c0d3x27 | QUEUED | Upstream and fork rewrote one-shot.ts differently (temporary sessions vs the fork's shared server); the fix's essence needs re-implementation on the fork's shared-server design |
 | 769 | feat(factory): add native Dark Factory discovery and autonomous local improvement | c0d3x27 | TAKE | Factory discovery; beneficial |
 | 768 | feat(factory): run the Software Factory natively on local Git repositories | c0d3x27 | TAKE | Factory on Git repos; beneficial |
@@ -83,7 +83,6 @@ Ported into the fork on `port/upstream-small-prs` (cherry-picked from upstream, 
 
 - #795 test: give each test run its own temp folder and remove it on exit (leonvanzyl)
 - #808 fix(server): read git's messages in English on every computer (ta1kun)
-- #775 feat(server): tell every agent to edit with its file tool and literal paths (ta1kun)
 - #779 feat(web): stop the running turn with Esc (ta1kun)
 - #804 fix(web): keep the chat visible above a phone's keyboard (ta1kun)
 
