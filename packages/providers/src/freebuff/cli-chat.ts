@@ -78,11 +78,10 @@ export class FreebuffCliChat {
   }
 
   private recentChats(): string[] {
-    return folders(this.root).flatMap((project) =>
-      folders(join(project, "chats")).filter(
-        (dir) => (statSync(dir, { throwIfNoEntry: false })?.mtimeMs ?? 0) >= this.since,
-      ),
-    );
+    // Every chat of every project: a chat's folder mtime says nothing about its file (the CLI
+    // writes in place and can keep writing into a folder it created turns ago), so only the
+    // chat-messages.json mtime inside look() decides what is new enough to read.
+    return folders(this.root).flatMap((project) => folders(join(project, "chats")));
   }
 }
 

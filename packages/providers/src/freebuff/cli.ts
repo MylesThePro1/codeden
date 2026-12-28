@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { agentEnv } from "../util/agent-env";
@@ -29,6 +29,18 @@ export function freebuffCliHome(): string {
 export function findFreebuffCli(home = freebuffCliHome()): string | null {
   const exe = join(home, process.platform === "win32" ? "freebuff.exe" : "freebuff");
   return existsSync(exe) ? exe : null;
+}
+
+/** The CLI's own version as its installer records it, or null when nothing is installed. */
+export function freebuffCliVersion(home = freebuffCliHome()): string | null {
+  try {
+    const meta = JSON.parse(readFileSync(join(home, "freebuff-metadata.json"), "utf8")) as {
+      version?: unknown;
+    };
+    return typeof meta.version === "string" && meta.version.trim() ? meta.version.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** One run of Freebuff's own CLI, in a terminal CodeDen types the message into. */

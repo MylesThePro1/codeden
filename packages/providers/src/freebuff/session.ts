@@ -183,7 +183,7 @@ export class FreebuffSession implements ProviderSession {
       `[${task}]`,
       ...(first
         ? [
-            `${this.opts.systemPrompt}\n\nYou run in Freebuff, so CodeDen's own tools named above are not available to you. Use git and gh instead, and end with a short report of what you did.${this.automatic ? " Nobody can answer questions while you work: decide yourself instead of asking." : ""}`,
+            `${this.opts.systemPrompt}\n\nYou run in Freebuff, so CodeDen's own tools named above are not available to you. Do what they would yourself, with git and gh: open pull requests with \`gh pr create\`, and when a message asks for a tool you don't have, do its equivalent. End every turn with a short report of what you did and assumed — it stands in for \`finish\`.${this.automatic ? " Nobody can answer questions while you work: decide yourself instead of asking." : ""}`,
           ]
         : []),
       input.text,

@@ -94,12 +94,14 @@ export class FreebuffTranscript {
   }
 
   private read(db: DatabaseSync): FreebuffLook | undefined {
+    // A long message can be filed as a text attachment instead of a part, so both are searched.
     const sent = db
       .prepare(
         `select seq, thread_id from messages
-         where role = 'user' and ts >= ? and instr(parts_json, ?) > 0 order by seq desc limit 1`,
+         where role = 'user' and ts >= ? and (instr(parts_json, ?) > 0 or instr(attachments_json, ?) > 0)
+         order by seq desc limit 1`,
       )
-      .get(this.since, this.task) as { seq: number; thread_id: string } | undefined;
+      .get(this.since, this.task, this.task) as { seq: number; thread_id: string } | undefined;
     if (!sent) return undefined;
     const thread = db
       .prepare(

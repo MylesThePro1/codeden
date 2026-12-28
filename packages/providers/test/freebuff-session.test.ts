@@ -20,7 +20,8 @@ beforeEach(() => {
     create table threads (id text primary key, project_path text, turn_state text,
       last_turn_outcome text, last_turn_finished_at integer, last_prompt_at integer);
     create table messages (seq integer primary key autoincrement, thread_id text, role text,
-      parts_json text, metrics_json text not null default '{}', ts integer);`);
+      parts_json text, attachments_json text not null default '[]',
+      metrics_json text not null default '{}', ts integer);`);
   events = [];
 });
 afterEach(async () => {
@@ -77,6 +78,17 @@ function add(role: string, parts: unknown[], metrics: unknown = {}): number {
       )
       .run(role, JSON.stringify(parts), JSON.stringify(metrics), Date.now()).lastInsertRowid,
   );
+}
+/** A long message the app filed as a text attachment, leaving the parts empty. */
+function personSendsAttached(text: string): void {
+  const now = Date.now();
+  db.prepare("insert or replace into threads values ('t1', ?, 'running', null, null, ?)").run(
+    home,
+    now,
+  );
+  db.prepare(
+    "insert into messages (thread_id, role, parts_json, attachments_json, ts) values ('t1', 'user', ?, ?, ?)",
+  ).run(JSON.stringify([{ kind: "text", text: "" }]), JSON.stringify([{ content: text }]), now);
 }
 function ended(outcome: string): void {
   db.prepare(
@@ -172,6 +184,17 @@ it("fails when Freebuff's turn did not complete, and warns about another folder"
   expect(items()).toContainEqual(
     expect.objectContaining({ kind: "notice", message: expect.stringContaining("elsewhere") }),
   );
+});
+
+it("follows a long message the app filed as a text attachment", async () => {
+  const s = await open();
+  await s.send({ text: "A long task", attachments: [] });
+  personSendsAttached(await toCopy());
+  add("assistant", [{ kind: "text", text: "Done anyway" }]);
+  ended("completed");
+  await vi.waitFor(() => expect(ends()).toHaveLength(1));
+  expect(ends()[0]).toMatchObject({ type: "turn.completed" });
+  expect(said().slice(1)).toEqual(["Done anyway"]);
 });
 
 it("stops waiting when the user stops the turn", async () => {
