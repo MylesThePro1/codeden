@@ -5,6 +5,7 @@ import { useClient } from "@/lib/api";
 import { useSnapshotData } from "@/lib/queries";
 import { canSearchTranscripts } from "@/lib/search";
 import { rankThreadCandidates, threadAttachBlockFor, threadSourceLink } from "@/lib/thread-attach";
+import { INIT_PROMPT } from "./init-prompt";
 import type { Suggestion } from "./suggestion-menu";
 import { detectTrigger, rankCommands, type Trigger } from "./trigger";
 
@@ -18,6 +19,12 @@ export type SuggestionSource =
   | { kind: "project"; projectId: string; provider: string | null };
 
 const THREAD_SUGGESTION_LIMIT = 8;
+
+const INIT_COMMAND: SlashCommand = {
+  name: "init",
+  description: "Draft or update AGENTS.md for this project",
+  kind: "command",
+};
 
 const LOOP_COMMAND: SlashCommand = {
   name: "loop",
@@ -114,16 +121,23 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
         resolveInsert: async () => threadAttachBlockFor(await client.getSessionSnapshot(s.id), s),
       }));
     }
-    // `/loop` is CodeDen's own, for a session that exists, and wins over a provider's.
+    // `/init` (any source with a provider) and `/loop` (a session) are CodeDen's own and win
+    // over a provider's commands of the same name.
     const list = commands.data ?? [];
-    const all =
-      source.kind === "session" ? [LOOP_COMMAND, ...list.filter((c) => c.name !== "loop")] : list;
+    const ours =
+      source.kind === "session"
+        ? [INIT_COMMAND, LOOP_COMMAND]
+        : source.provider
+          ? [INIT_COMMAND]
+          : [];
+    const names = new Set(ours.map((c) => c.name));
+    const all = [...ours, ...list.filter((c) => !names.has(c.name))];
     return rankCommands(all, trigger.query).map((c) => ({
       id: c.name,
       label: `/${c.name}`,
       description: c.description,
       icon: c.kind === "skill" ? ("skill" as const) : ("command" as const),
-      insert: `/${c.name}`,
+      insert: c.name === INIT_COMMAND.name ? INIT_PROMPT : `/${c.name}`,
     }));
   }, [
     trigger,
