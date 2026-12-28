@@ -113,6 +113,8 @@ export interface LauncherDeps extends RunnerDeps {
    * (`Settings.providers.repositoryAgentConfig`); absent means no.
    */
   repositoryAgentConfig?: () => boolean;
+  /** The paid models the owner approved (`Settings.providers.approvedPaidModels`). */
+  approvedPaidModels?: () => readonly string[];
   /** The user's home folder, when the bundled workflow skills are on; absent or null: off. */
   workflowSkillsHome?: () => string | null;
   /**
@@ -1147,6 +1149,7 @@ export class SessionLauncher {
         catalog,
         { provider: s.provider, model: s.model, effort: s.effort },
         {
+          approvedPaidModels: this.deps.approvedPaidModels?.(),
           allow: (p, m) =>
             (s.role !== "agent" ||
               s.autonomy !== "read_only" ||

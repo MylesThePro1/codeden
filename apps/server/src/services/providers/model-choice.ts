@@ -148,7 +148,10 @@ export interface FreeSessionTarget {
 export function freeSessionTarget(
   providers: readonly ProviderInfo[],
   current: { provider: string; model: string | null; effort?: ReasoningEffort | null },
-  opts: { allow?: (provider: ProviderInfo, model: ModelInfo) => boolean } = {},
+  opts: {
+    allow?: (provider: ProviderInfo, model: ModelInfo) => boolean;
+    approvedPaidModels?: ApprovedPaidModels;
+  } = {},
 ): FreeSessionTarget | { blocked: string } {
   const choice = nextFreeModel(
     providers,

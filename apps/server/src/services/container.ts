@@ -511,6 +511,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
   });
   const launcher = new SessionLauncher({
+    approvedPaidModels: () => opts.settings.get().providers.approvedPaidModels ?? [],
     workflowSkillsHome,
     decisions,
     allocated: (path) => {
