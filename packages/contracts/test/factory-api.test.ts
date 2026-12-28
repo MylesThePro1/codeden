@@ -25,6 +25,7 @@ import {
   KillSwitchRequest,
   KillSwitchResponse,
   Notice,
+  PathClaim,
   REVIEW_FOLLOW_UPS_MAX,
   REVIEW_SUMMARY_MAX,
   REVIEW_SUMMARY_TRUNCATED,
@@ -166,6 +167,39 @@ describe("factory API contracts (§10.1)", () => {
     };
     const data = FactoryScreenshots.parse([{ ...shot, path: "private.png" }]);
     expect(FactoryScreenshots.parse(JSON.parse(JSON.stringify(data)))).toEqual([shot]);
+  });
+
+  it("round-trips path claims and validates explicit claim paths", () => {
+    const request = FactoryFileIssueRequest.parse({
+      title: "Update counter",
+      summary: "Use src/counter.ts",
+      type: "feature",
+      acceptanceCriteria: ["Counter increments"],
+      explicitPaths: ["src/counter.ts", "test/counter.test.ts"],
+    });
+    expect(FactoryFileIssueRequest.parse(JSON.parse(JSON.stringify(request)))).toEqual(request);
+    expect(
+      FactoryFileIssueRequest.safeParse({ ...request, explicitPaths: ["../outside.ts"] }).success,
+    ).toBe(false);
+
+    const claim = PathClaim.parse({
+      projectId: "p1",
+      itemId: "i1",
+      sessionId: "s1",
+      path: "src/counter.ts",
+      source: "explicit",
+      claimedAt: ts,
+    });
+    expect(PathClaim.parse(JSON.parse(JSON.stringify(claim)))).toEqual(claim);
+    expect(
+      EventEnvelope.parse({
+        seq: 1,
+        sessionId: null,
+        ts,
+        type: "factory.path_claim.updated",
+        payload: { action: "claimed", claim, reason: "work_started" },
+      }),
+    ).toMatchObject({ type: "factory.path_claim.updated", payload: { action: "claimed", claim } });
   });
 
   it("round-trips items, loops and the item event", () => {

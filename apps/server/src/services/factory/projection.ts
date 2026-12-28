@@ -17,6 +17,7 @@ type FactoryEvent = EventOf<
   | "factory.lesson.updated"
   | "factory.request.recorded"
   | "factory.repository.updated"
+  | "factory.path_claim.updated"
 >;
 
 /** Project factory events (§10.1) inside the append transaction, so they can be rebuilt. */
@@ -100,5 +101,8 @@ export function applyFactoryProjection(tx: Tx, e: FactoryEvent): void {
         .run();
       return;
     }
+    // Claim events are the audit trail only. The live set is rebuilt from current items/sessions.
+    case "factory.path_claim.updated":
+      return;
   }
 }

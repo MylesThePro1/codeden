@@ -274,6 +274,7 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   globalEvent("factory.lesson.updated", FACTORY_EVENT_PAYLOADS["factory.lesson.updated"]),
   globalEvent("factory.request.recorded", FACTORY_EVENT_PAYLOADS["factory.request.recorded"]),
   globalEvent("factory.repository.updated", FACTORY_EVENT_PAYLOADS["factory.repository.updated"]),
+  globalEvent("factory.path_claim.updated", FACTORY_EVENT_PAYLOADS["factory.path_claim.updated"]),
   /** The factory tutorial moved on (§13): the whole of it, an upsert. */
   globalEvent("tutorial.updated", z.object({ tutorial: Tutorial })),
 ]);

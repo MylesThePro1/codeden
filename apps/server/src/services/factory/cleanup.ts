@@ -217,6 +217,7 @@ export interface SessionArchiverDeps {
   repo: Pick<SessionRepo, "find">;
   /** The session archive path (`WorktreeCleanup.archive`). */
   archive: (sessionId: string) => Promise<unknown>;
+  onArchived?: (sessionId: string) => void;
   log?: (message: string) => void;
 }
 
@@ -237,11 +238,12 @@ export class SessionArchiver {
         for (const id of sessionIds) {
           const s = this.deps.repo.find(id)?.session;
           if (!s || s.archivedAt || isBusy(s)) continue;
-          await this.deps
-            .archive(id)
-            .catch((error: unknown) =>
-              this.deps.log?.(`factory: archiving session ${id}: ${errorMessage(error)}`),
-            );
+          try {
+            await this.deps.archive(id);
+            this.deps.onArchived?.(id);
+          } catch (error) {
+            this.deps.log?.(`factory: archiving session ${id}: ${errorMessage(error)}`);
+          }
         }
       })
       .catch((error: unknown) => this.deps.log?.(`factory: archiving: ${errorMessage(error)}`));

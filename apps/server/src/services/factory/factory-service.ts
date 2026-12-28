@@ -39,7 +39,6 @@ import {
   type KillSwitchResponse,
   type Project,
   type RawEventEnvelope,
-  RESUME_AFTER_RESTART_NEEDS_DRAIN,
   type ReviewVerdict,
   type ScorecardDays,
   type Session,
@@ -191,10 +190,15 @@ export class FactoryService {
   private readonly factorySessions: FactorySessions;
 
   constructor(private readonly deps: FactoryServiceDeps) {
-    this.data = new FactoryStore(deps.db, deps.store);
+    this.data = new FactoryStore(deps.db, deps.store, (id) => {
+      const session = deps.repo.find(id)?.session;
+      return !!session && !session.archivedAt && session.status !== "stopped";
+    });
+    this.data.reconcilePathClaims(deps.projects.list());
     this.archiver = new SessionArchiver({
       repo: deps.repo,
       archive: deps.archiveSession,
+      onArchived: (id) => this.data.pathClaims.releaseSession(id, "session_archived"),
       log: deps.log,
     });
     this.factorySessions = new FactorySessions({
@@ -1106,7 +1110,14 @@ export class FactoryService {
         });
       } else if (e.type === "session.updated") {
         const { session } = e.payload as { session: Session };
+        if (session.archivedAt) this.data.pathClaims.releaseSession(session.id, "session_archived");
+        else if (session.status === "stopped") {
+          this.data.pathClaims.releaseSession(session.id, "session_stopped");
+        }
         if (session.projectId && isFactorySession(session)) this.soon(session.projectId);
+      } else if (e.type === "project.archived") {
+        const { projectId } = e.payload as { projectId: string };
+        this.data.pathClaims.releaseProject(projectId, "project_archived");
       } else if (e.type.startsWith("pr.")) {
         const { pr } = e.payload as { pr: { projectId: string } };
         if (this.inFactoryMode(pr.projectId)) this.soon(pr.projectId);

@@ -74,6 +74,7 @@ export async function stopWork(
     byForce: opts.again,
     onGone: (id) => ctx.store.noteGone(projectId, id),
   });
+  for (const id of stopped) ctx.store.pathClaims.releaseSession(id, "session_stopped");
   tellStillRunning(ctx, projectId, left, opts.again === true);
   const isIn = (ids: string[], id: string | null) => id !== null && ids.includes(id);
   for (const item of ctx.store.items(projectId, ["building", "verifying"])) {
