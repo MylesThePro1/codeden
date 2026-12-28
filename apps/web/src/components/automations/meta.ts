@@ -94,6 +94,13 @@ export const OVERLAP_LABEL: Record<OverlapPolicy, string> = {
   "run-anyway": "Run anyway",
 };
 
+/** The overlap policy on a list row, short enough to sit beside the trigger. */
+export const OVERLAP_SHORT: Record<OverlapPolicy, string> = {
+  "skip-if-running": "Overlap: skip",
+  queue: "Overlap: queue",
+  "run-anyway": "Overlap: run anyway",
+};
+
 export const OVERLAP_HELP: Record<OverlapPolicy, string> = {
   "skip-if-running": "A trigger while matching work runs is recorded as skipped and the PM told.",
   queue: "The new run waits and starts when the running work finishes.",
@@ -126,6 +133,21 @@ export const SKIP_REASON: Record<NonNullable<AutomationRun["skipReason"]>, strin
   conflict_skip: "Skipped on conflict",
   factory_intake: "The factory loop owns intake",
 };
+
+/**
+ * The guards that change when an automation runs, e.g. ["up to 2 at a time", "4 a day",
+ * "quiet 22:00-07:00"]. Empty when it keeps the defaults.
+ */
+export function describeGuards(guards: Automation["guards"]): string[] {
+  const parts: string[] = [];
+  if (guards.maxConcurrent > 1) parts.push(`up to ${guards.maxConcurrent} at a time`);
+  if (guards.maxPerDay != null) parts.push(`${guards.maxPerDay} a day`);
+  if (guards.quietHours) {
+    parts.push(`quiet ${guards.quietHours.start}-${guards.quietHours.end}`);
+  }
+  if (guards.catchUpMissed) parts.push("catches up missed runs");
+  return parts;
+}
 
 export const TRIGGERED_BY: Record<AutomationRun["triggeredBy"], string> = {
   cron: "Schedule",

@@ -39,14 +39,14 @@ export function AutomationSwitches({ projectId }: { projectId: string }) {
   });
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[13px]">
-      <span className="text-muted-foreground">Automations may run in</span>
+      <span className="text-muted-foreground">Automations may run</span>
       <div className="flex items-center gap-2">
         <Switch
           checked={globalOn}
           onCheckedChange={(v) => setGlobal.mutate(v)}
           aria-label="Automations on globally"
         />
-        <span>All projects</span>
+        <span>In all projects</span>
       </div>
       <div className={cn("flex items-center gap-2", !globalOn && "opacity-60")}>
         <Switch
@@ -54,7 +54,7 @@ export function AutomationSwitches({ projectId }: { projectId: string }) {
           onCheckedChange={(v) => setProject.mutate(v)}
           aria-label="Automations on for this project"
         />
-        <span>This project</span>
+        <span>In this project</span>
       </div>
       <Button
         size="xs"
