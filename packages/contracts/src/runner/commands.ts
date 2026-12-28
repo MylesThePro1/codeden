@@ -9,7 +9,7 @@ import {
 import { AppTestCommandResults, AppTestCommands } from "../app-test";
 import { BACKGROUND_MAX_TIMEOUT_MS, BackgroundCommand } from "../background";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
-import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
+import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { UnpushedWork } from "../execution";
 import { GameCheckConfig, GameMachineReport } from "../game-toolchain";
 import { HOOK_OUTPUT_LIMIT } from "../hooks";
@@ -55,6 +55,24 @@ export const DiffFileStat = z.object({
   binary: z.boolean(),
 });
 export type DiffFileStat = z.infer<typeof DiffFileStat>;
+
+/** Most commits one `git.log` result returns. */
+export const GIT_LOG_MAX_LIMIT = 100;
+
+/** One commit of a `git.log` result, newest first. */
+export const GitLogCommit = z.object({
+  /** Full commit hash. */
+  sha: z.string(),
+  /** Abbreviated commit hash as git writes it. */
+  shortSha: z.string(),
+  /** First line of the commit message. */
+  subject: z.string(),
+  /** Author name. */
+  authorName: z.string(),
+  /** Author date, UTC ISO-8601. */
+  authoredAt: Timestamp,
+});
+export type GitLogCommit = z.infer<typeof GitLogCommit>;
 
 /**
  * Commands the server sends to a runner (§4.3), discriminated on `name`.
@@ -544,6 +562,20 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     includeRemote: z.boolean().optional(),
   }),
   /**
+   * The repository's recent commits, newest first (§9 workbench git bar): up to `limit` commits,
+   * or only those not reachable from `base` (`base..HEAD`) when `base` is given. Without `base`
+   * the branch's own history is listed; a detached HEAD lists its commits too. Fails with
+   * `not_a_repo` outside git.
+   */
+  z.object({
+    name: z.literal("git.log"),
+    cwd: z.string(),
+    /** Most commits to return (newest first). Default 20; at most `GIT_LOG_MAX_LIMIT`. */
+    limit: z.int().positive().max(GIT_LOG_MAX_LIMIT).optional(),
+    /** Ref to leave out: only commits not reachable from it (`base..HEAD`), e.g. `origin/main`. */
+    base: z.string().min(1).optional(),
+  }),
+  /**
    * The paths `git merge` would conflict on between two refs, computed without touching the
    * working tree (`git merge-tree --write-tree --name-only`, exit 1 = conflicts exist). This
    * is an actual conflict enumeration, not a diff: a path changed cleanly on one side only
@@ -818,6 +850,11 @@ export const RunnerCommandResults = {
         upstream: z.string().nullable(),
       }),
     ),
+  }),
+  /** Commits newest first; `base` is the ref from the request, or null when none was passed. */
+  "git.log": z.object({
+    commits: z.array(GitLogCommit),
+    base: z.string().nullable(),
   }),
   /** Paths with merge conflicts between the two refs (empty when the merge is clean). */
   "git.conflicts": z.object({ paths: z.array(z.string()) }),
