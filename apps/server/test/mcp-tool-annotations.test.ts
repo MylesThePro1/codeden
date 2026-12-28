@@ -212,6 +212,20 @@ describe("MCP tool annotations", () => {
     });
   }
 
+  it("lists claim_paths only to agents, with honest mutation hints", () => {
+    const tool = allTools.find((t) => t.name === "claim_paths");
+    expect(tool).toBeDefined();
+    if (!tool) throw new Error("claim_paths is registered");
+    expect(tool.roles).toEqual(["agent"]);
+    expect(tool.scope).toBe("project");
+    expect(describeTool(tool).annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+  });
+
   it("declares every hint explicitly, so none falls back on MCP's defaults", () => {
     for (const tool of allTools) {
       if (!tool.annotations) continue;
