@@ -9,6 +9,8 @@ import {
   resolveTaskModel,
   Settings,
   splitQualifiedModelId,
+  TaskModelChoice,
+  TaskRoutingSettings,
 } from "../src";
 
 const router = {
@@ -61,7 +63,11 @@ describe("model providers on the router rail", () => {
       url: "https://models.dev/api.json",
       ttlHours: 24,
     });
-    expect(settings.providers.taskRouting).toEqual({ enabled: false, rules: [] });
+    expect(settings.providers.taskRouting).toEqual({
+      enabled: false,
+      rules: [],
+      source: "rules",
+    });
     expect(settings.providers.routers).toEqual([]);
   });
 
@@ -92,6 +98,42 @@ describe("model providers on the router rail", () => {
     expect(resolveTaskModel("debug", rules, 500)).toBe("strong/big");
     expect(resolveTaskModel("debug", rules, 5000)).toBeUndefined();
     expect(resolveTaskModel("format", rules)).toBeUndefined();
+  });
+
+  it("carries a routing source and an Auto model choice, and round-trips", () => {
+    const saved = Settings.parse({
+      providers: {
+        taskRouting: {
+          enabled: true,
+          source: "measured",
+          rules: [{ task: "debug", model: "strong/big" }],
+        },
+      },
+    });
+    expect(saved.providers.taskRouting).toEqual({
+      enabled: true,
+      source: "measured",
+      rules: [{ task: "debug", model: "strong/big" }],
+    });
+    expect(Settings.parse(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+    // A saved shape without a source keeps the rules-only default.
+    expect(TaskRoutingSettings.parse({ enabled: true, rules: [] })).toEqual({
+      enabled: true,
+      rules: [],
+      source: "rules",
+    });
+    // The Auto option and an explicit target are both model choices.
+    expect(TaskModelChoice.parse({ auto: true })).toEqual({ auto: true });
+    expect(TaskModelChoice.parse({ provider: "opencode", model: null })).toEqual({
+      auto: false,
+      provider: "opencode",
+      model: null,
+    });
+    expect(TaskModelChoice.parse({ provider: "opencode", model: "m" })).toEqual({
+      auto: false,
+      provider: "opencode",
+      model: "m",
+    });
   });
 
   it("qualifies model ids with their provider, keeping the model's own slashes", () => {

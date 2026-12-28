@@ -121,10 +121,12 @@ export function cacheSupportForKind(kind: ModelProviderKind): ModelProviderCache
 }
 
 /**
- * Routing by task complexity (design shape; nothing routes yet). A rule names a kind of task
- * and the full `<provider>/<model>` to run it on, so cheap work (rename, format, classify) can
- * stay on a small model and architecture or debugging go to a strong one. Any inference this
- * drives later must use an existing rail with a bounded cost, never a parallel chat.
+ * Routing by task complexity. A rule names a kind of task and the full `<provider>/<model>`
+ * to run it on, so cheap work (rename, format, classify) can stay on a small model and
+ * architecture or debugging go to a strong one. A pure resolver turns the rules and each
+ * model's measured outcomes into an ordered candidate list (the server's `task-router.ts`);
+ * nothing routes yet — no start path consults it. Any inference this drives later must use an
+ * existing rail with a bounded cost, never a parallel chat.
  */
 export const TaskRoutingTask = z.enum([
   "rename",
@@ -148,11 +150,48 @@ export const TaskRoutingRule = z.object({
 });
 export type TaskRoutingRule = z.infer<typeof TaskRoutingRule>;
 
+/**
+ * Where a routed choice comes from: `rules` consults only the explicit `taskRouting` rules;
+ * `measured` also ranks each model's own measured outcomes (the scorecard's Accepted /
+ * Sent back / Failed, 30 days) after the rules. Chosen by the user in Settings, never inferred
+ * from a provider's id — the honesty rule every other rail follows.
+ */
+export const TaskRoutingSource = z.enum(["rules", "measured"]);
+export type TaskRoutingSource = z.infer<typeof TaskRoutingSource>;
+
+/**
+ * An explicit model target: the provider id and the model on it (null: the provider's default
+ * model, the way rails store a choice left to the provider).
+ */
+export const TaskRoutingTarget = z.object({
+  auto: z.literal(false).default(false),
+  provider: z.string().min(1),
+  model: z.string().min(1).nullable().default(null),
+});
+export type TaskRoutingTarget = z.infer<typeof TaskRoutingTarget>;
+
+/**
+ * The Auto option: no model is named up front; the task router picks one from the routing
+ * source, and the resolved choice is recorded like any explicit one. The resolver is pure —
+ * it never starts an inference.
+ */
+export const TaskRoutingAuto = z.object({
+  auto: z.literal(true),
+});
+export type TaskRoutingAuto = z.infer<typeof TaskRoutingAuto>;
+
+/** A role's model choice: an explicit `<provider>/<model>` target, or Auto. */
+export const TaskModelChoice = z.union([TaskRoutingTarget, TaskRoutingAuto]);
+export type TaskModelChoice = z.infer<typeof TaskModelChoice>;
+
 export const TaskRoutingSettings = z
   .object({
     /** Off: every task runs on the session's model, as today. */
     enabled: z.boolean().default(false),
     rules: z.array(TaskRoutingRule).default([]),
+    /** What Auto resolves from when routing is on: the rules alone, or the rules and then
+     * each model's measured 30-day outcomes. */
+    source: TaskRoutingSource.default("rules"),
   })
   .prefault({});
 export type TaskRoutingSettings = z.infer<typeof TaskRoutingSettings>;

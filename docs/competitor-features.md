@@ -83,7 +83,7 @@ page slices (issues #30–#37 under the #18 umbrella).
 | Custom providers and routers | OpenCode's own provider config (upstream #585/#643); fork issue #212 | Router work only inside OpenCode's global config | The router rail is the one saved shape (`RouterConfig`, extended with wire kind and key source); direct APIs and local servers are entries of it, keys in the keychain or an env var |
 | Local model servers | OpenAI-compatible endpoints of Ollama, LM Studio, vLLM, SGLang, llama.cpp | Only through each agent's own config | Templates with bounded localhost probes and named not-running / wrong-port / auth states |
 | Prompt-cache visibility | Anthropic Messages usage (cache read/write fields), OpenAI-compatible `prompt_tokens_details.cached_tokens`, Gemini `usageMetadata.cachedContentTokenCount` | Nothing surfaced | Per-shape capability flags and the usage fields the API actually sends; no invented hit rate or TTL (design row) |
-| Routing by task complexity | No CodeDen rail today | Every task uses the session's model | Settings shape (`providers.taskRouting`) + a pure resolver; no inference is started (design row) |
+| Routing by task complexity | No CodeDen rail today | Every task uses the session's model | Settings shape (`providers.taskRouting`, with `source` and the Auto option) + a pure resolver (`routeTask`); no inference is started, and no start path consults it yet |
 
 ## 2. Ranked shortlist for Romanica
 

@@ -101,12 +101,18 @@ Detection reports signal **names** (`AWS_PROFILE`, `~/.aws`), never values.
 
 ## Design rows (not built yet)
 
-- **Model routing by task complexity.** The shape is `providers.taskRouting: { enabled, rules }`,
-  a rule naming a task (`rename`, `format`, `classify`, `summarize`, `explain`, `architecture`,
-  `debug`, `review`, `other`), an optional full `<provider>/<model>` and an optional
-  `maxInputTokens`. `resolveTaskModel` is the pure resolver. Nothing routes yet: cheap work on
-  a small model and architecture/debug on a strong one is a follow-up that must use an existing
-  rail (utility model or `classify`) with a bounded, ledger-visible cost, never a parallel chat.
+- **Model routing by task complexity.** The shape is `providers.taskRouting: { enabled, rules,
+  source }`, a rule naming a task (`rename`, `format`, `classify`, `summarize`, `explain`,
+  `architecture`, `debug`, `review`, `other`), an optional full `<provider>/<model>` and an
+  optional `maxInputTokens`. `source` is what the Auto option resolves from: the rules alone,
+  or the rules and then each model's measured 30-day outcomes. `TaskModelChoice` is a role's
+  model choice: an explicit `<provider>/<model>` target, or Auto. The pure resolver is the
+  server's `services/providers/task-router.ts` (`routeTask`): it filters candidates (the
+  project's may-train block, health benches, per-model usage limits, the role's `read_only`
+  capability) before reading any score, then orders explicit rules first, measured outcomes
+  second (small samples labelled and ranked last) and the role default last. Nothing routes
+  yet — no start path consults it. When it does, it must use an existing rail (utility model
+  or `classify`) with a bounded, ledger-visible cost, never a parallel chat.
 - **Prompt-cache visibility.** Per wire shape, from documented API fields only:
   Anthropic Messages reports cache reads and writes (`cache_read_input_tokens`,
   `cache_creation_input_tokens`) and accepts `cache_control` (5-minute default TTL); the
