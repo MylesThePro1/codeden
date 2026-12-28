@@ -1,7 +1,7 @@
 /**
  * Runner process entry. Started detached by the server:
  *   node main.js --home <dir> [--fake] [--no-builtin] [--replay <fixture.json>] [--mcp-upstream <url>]
- *     [--opencode <path to the opencode executable>] [--backend <local|docker|upstash-box>]
+ *     [--opencode <path to the opencode executable>] [--backend <local|docker|upstash-box|ssh>]
  */
 import { parseArgs } from "node:util";
 import { RunnerBackendId } from "@codeden/contracts";

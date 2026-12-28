@@ -90,7 +90,7 @@ export const projects = sqliteTable(
     /** Opt-outs from a group's shared skills/memory (#199); null: both on (fail open to the group's opt-in). */
     groupSharing: json<ProjectGroupSharing>("group_sharing"),
     /** Where new agent sessions run (`Project.execution.backend`); `local` for older projects. */
-    executionBackend: text("execution_backend", { enum: ["local", "docker", "upstash-box"] })
+    executionBackend: text("execution_backend", { enum: ["local", "docker", "upstash-box", "ssh"] })
       .notNull()
       .default("local"),
     pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),

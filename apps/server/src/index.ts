@@ -23,6 +23,7 @@ export {
   type LinkProcess,
   openExecTransport,
   spawnLinkProcess,
+  sshLink,
 } from "./runner/transport-exec";
 export { type AppType, type RunningServer, type StartServerOptions, startServer } from "./server";
 export { FILE_RESET_NOTICES, fileResetMessage } from "./services/file-reset-notice";
