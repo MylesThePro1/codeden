@@ -67,16 +67,29 @@ describe("parseProjectConfig", () => {
   });
 
   it("reads the shared build cache opt-ins, off by default", () => {
-    const { config } = parse({ sharedCargoTarget: true, gradleBuildCache: true, sccache: true });
+    const { config } = parse({
+      sharedCargoTarget: true,
+      gradleBuildCache: true,
+      sccache: true,
+      sharedTurbo: true,
+      sharedUvCache: true,
+      sharedGoCache: true,
+    });
     expect(config).toMatchObject({
       sharedCargoTarget: true,
       gradleBuildCache: true,
       sccache: true,
+      sharedTurbo: true,
+      sharedUvCache: true,
+      sharedGoCache: true,
     });
     expect(parse({}).config).toMatchObject({
       sharedCargoTarget: false,
       gradleBuildCache: false,
       sccache: false,
+      sharedTurbo: false,
+      sharedUvCache: false,
+      sharedGoCache: false,
     });
   });
 
@@ -90,6 +103,9 @@ describe("parseProjectConfig", () => {
       "sharedCargoTarget",
       "gradleBuildCache",
       "sccache",
+      "sharedTurbo",
+      "sharedUvCache",
+      "sharedGoCache",
       "hooks",
       "repoMap",
     ]) {
