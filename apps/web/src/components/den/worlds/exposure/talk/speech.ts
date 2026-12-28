@@ -21,7 +21,7 @@ export interface SpeechOptions {
 }
 
 /**
- * What the orchestrator says. Words develop like a print in its tray, a whole line at a time: a line
+ * What is said to the person. Words develop like a print in its tray, a whole line at a time: a line
  * is laid out unseen as its words arrive and appears once it is full, so centred text never jumps and
  * nothing depends on how the message will end.
  */

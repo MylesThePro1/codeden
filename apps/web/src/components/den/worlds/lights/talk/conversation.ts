@@ -188,7 +188,10 @@ export class Conversation {
 
   private append(message: DenMessage): Row {
     const element = make("div", `row ${message.from}`);
-    const who = make("span", "sr-only", message.from === "you" ? "You: " : "The orchestrator: ");
+    const { partner } = this.engine.state;
+    const name =
+      message.from === "you" ? "You" : partner.charAt(0).toUpperCase() + partner.slice(1);
+    const who = make("span", "sr-only", `${name}: `);
     const words = make("div", "words");
     element.append(who, words);
     const documents = new DocumentBlocks({

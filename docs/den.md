@@ -1,8 +1,8 @@
 # The Den
 
-The Den is a second way to use CodeDen, for people who would rather hand work over than steer it. You talk to the orchestrator, and your factories work around that one conversation, full screen. Say what you want, and you see it become a piece of work, get built, get checked and ship.
+The Den is a second way to use CodeDen, for people who would rather hand work over than steer it. You talk to your project's manager, and its factory works around that one conversation, full screen. Say what you want, and you see it become a piece of work, get built, get checked and ship.
 
-It shows your **factory** projects, all of them at once or [the one you choose](#one-factory-or-all-of-them): the ones in **Software factory** or **Dark factory** mode (see [The software factory and the dark factory](software-factory.md)). Sessions you run yourself aren't drawn in it, but you can open them, and any other page of CodeDen, [without leaving it](#everything-opens-in-the-den). Both views show the same projects and the same orchestrator, and you can switch whenever you like.
+It shows your **factory** projects, one at a time or [all of them at once](#one-project-or-all-of-them): the ones in **Software factory** or **Dark factory** mode (see [The software factory and the dark factory](software-factory.md)). Sessions you run yourself aren't drawn in it, but you can open them, and any other page of CodeDen, [without leaving it](#everything-opens-in-the-den). Both views show the same projects and the same conversations, and you can switch whenever you like.
 
 Everything that moves in the Den is something that happened: an agent used a tool, a check passed, a change merged. When nothing happens, nothing moves.
 
@@ -20,27 +20,29 @@ The first time, a short example shows you how it works: you ask for something, a
 
 ## Talk to it
 
-Just type. Your message goes to the orchestrator, the same one as in the full app, with the same history.
+Just type. Your message goes to the project manager of the project on screen, the same one as in the full app, with the same history. Every project has its own manager and its own conversation, so nothing about one ever turns up in another.
 
-- **Ask for a change:** "Add a wish list to the storefront". The orchestrator passes it to that project's manager, who files it as an issue, and the factory takes it on. What you asked for yourself gets the bigger moment when it ships.
+- **Ask for a change:** "Add a wish list". The project manager files it as an issue, and the factory takes it on. What you asked for yourself gets the bigger moment when it ships.
 - **Ask how things are:** "What are you working on?" or "Why did that one stop?".
-- **Look closer:** point at a piece of work, tap it, or reach it with **Tab**, and it says what it is and what is happening to it.
+- **Look closer:** point at a piece of work, tap it, or reach it with **Tab**, and it says what it is, which phase it is in (**Plan**, **Build**, **Review** or **Merge**) and what is happening to it.
+- **See that it is working:** from the moment you send something until you have your answer, a small board of lamps right above the field shows what is being done, in words ("Reading vision.md", "Running npm test"), and for how long. While you aren't waiting for an answer, the same line says what the agents are on.
 - **Read back:** scroll up for what was said earlier.
 
 Links to pages of CodeDen [open in the Den](#everything-opens-in-the-den), and links to your own repositories open at once. Any other address in a reply is shown to you before it opens.
 
 What it writes as a text of its own, such as a draft of your vision or a command to run, stands in a block with its title: **Show all** opens it, **Copy** takes it along.
 
-If the orchestrator can't answer, the Den says why and what helps: its agent has reached a usage limit, is signed out, or lost its connection.
+If the project manager can't answer, the Den says why and what helps: its agent has reached a usage limit, is signed out, or lost its connection. A message you send while it is busy with something else waits its turn, and the line above the field says so.
 
-## One factory, or all of them
+## One project, or all of them
 
-Move the pointer to an edge, and beside the stop and the cog stands what the Den shows. Press it for your factories, each with how it is right now, and pick one: the world, the numbers and the settings are then only about that one. Or type **switch to** and its name, and **show all factories** for everything at once.
+Move the pointer to an edge, and beside the stop and the cog stands what the Den shows. Press it for your projects, each with how it is right now, and pick one: the world, the conversation, the questions and the settings are then only about that one. Or type **switch to** and its name.
 
-- **What you ask for** is about the factory on screen, unless you name another one.
-- **Stop** and **go** are for the factory on screen, and the Den says when others carry on. **Stop everything** stops all of them.
-- **Your other factories** don't interrupt. When one of them has something for you, its name stands small and amber in the corner ("draw needs you"). Press it to go there.
-- **New project** (or type it) gives you a clear page and asks what you would like to build. Say it in your own words. The orchestrator asks what else it needs to know, writes the vision with you and sets up the factory, and the Den goes there as soon as it is on. Until then nothing about your other projects comes up. **Not now**, or any factory in the menu, takes you back.
+- **Each project is a room of its own.** You talk to its manager there, and what you were typing waits there when you go to another one.
+- **Stop** and **go** are for the project on screen, and the Den says when others carry on. **Stop everything** stops all of them.
+- **Your other projects** don't interrupt. When one of them has something for you, its name stands small and amber in the corner ("Draw needs you"). Press it to go there.
+- **All factories** (or type **show all factories**) shows everything at once. There you talk to the orchestrator, who knows all your projects.
+- **New project** (or type it) asks what you would like to build and what to call it. From then on you talk to its own project manager, who has your words: it asks what else it needs to know, writes the vision with you and switches the factory on, all in the same conversation. If you go somewhere else meanwhile, the project stands in the menu as **Being set up**. **Not now** takes you back before there is one.
 
 Each browser remembers what it showed.
 
@@ -50,7 +52,7 @@ The Den can look four ways. They show the same facts and do the same things, so 
 
 | World | What you see | Something needs you | A change ships |
 |---|---|---|---|
-| **Lights out** (the first one you see) | A huge factory hall in the dark, lit only by the work itself. Work rolls down the line towards a great door | It rolls back to you, under an amber lamp | The door opens, with its name in the light |
+| **Lights out** (the first one you see) | A huge factory hall in the dark, lit only by the work itself, and by a few warm lamps where people are part of it. Work rolls down the line towards a great door, and a blue light stays under every block an agent is working on | It rolls back to you, under an amber lamp | The door opens, with its name in the light |
 | **Exposure** | The day as one long photograph of the night sky. Every piece of work is a star that travels along its own arc: the further it is, the closer the work is to done | A star comes down to its question | The arc ends in a fixed star |
 | **The sentence** | No picture, only one sentence that says what is happening right now. Press a part of it to read more | The question takes the page | Its title stands in green, then joins the count |
 | **Strings** | An instrument with a string for every piece of work, plucked when its agent does something | A string turns amber and bends to its answers | It rings, green, and says what it was |
@@ -66,13 +68,14 @@ Change it with the cog, under **World**, or in **Settings → General → First 
 Questions, approvals, pull requests to merge and work that got stuck come into the conversation, one at a time, with their answers. Whatever waits for you is amber, and nothing else is.
 
 - **Pick an answer,** or type it. If the field says "Or in your own words", what you type is the answer. If the question is settled while you type, or another one takes its place, your words stay in the field and nothing is answered.
-- **Ask something first.** A sentence that ends in a question mark goes to the orchestrator. The reply stays until you have had time to read it, and longer when it asks you something. Then the open question comes back.
+- **Ask something first.** When an agent asks, a sentence that ends in a question mark goes to your project manager. The reply stays until you have had time to read it, and longer when it asks you something. Then the open question comes back.
+- **When your project manager asks,** it waits for exactly that, so whatever you type is the answer. For an approval, that means no, and what it should do instead.
 - **Later** puts it off for half an hour when other things wait behind it.
 - **Approvals** take the button or its exact words, never just "yes". You see exactly what would run, change or be reached, and last, in quotes, the reason that was given for it. What has no room in the conversation, such as a whole file, a plan or a pull request, opens in a window over the world, with its answers right below it. **Esc** closes it, and the question still waits.
 
 **A factory that paused by itself,** after several failures for example, waits until you resume it. The Den says which one and why, with a link to its page, which opens in the Den. One that has used up its budget for the day goes on by itself tomorrow, and the Den says that too.
 
-When one of **your own sessions** asks something, the Den tells you, with a link that opens the session right there, so you can answer it.
+When one of **your own sessions** in the project asks something, the Den tells you, with a link that opens the session right there, so you can answer it.
 
 In a dark factory, agents don't wait for you. They decide from your vision, and you find those decisions in the inbox and the daily digest. Some things still come to you, such as changes to protected areas.
 
@@ -91,7 +94,7 @@ You can stop your factories at any moment:
    - **Finish, then stop** starts nothing new and stops once the work in progress is done.
    - **Stop now** stops every agent at once. Work without a pull request goes back in the queue, and open pull requests stay open. If an agent can't be stopped, the Den says which one, with a link to it, and CodeDen keeps trying. Until it is gone nothing else starts on its work, and the Den doesn't say that everything has stopped.
 
-This stops every factory the Den shows: all of them, or only [the one you chose](#one-factory-or-all-of-them). Type **go**, or press the same control, to start again. That starts what the Den stopped, from any device. A factory you stopped in the full app, before or after, stays stopped until you start it there, and the Den says so. The same goes for the global kill switch. If you change your mind quickly, or on another device, the last thing you said counts. To stop just one, use its [kill switch](software-factory.md#the-kill-switch) on its page.
+This stops every factory the Den shows: all of them, or only [the one you chose](#one-project-or-all-of-them). Type **go**, or press the same control, to start again. That starts what the Den stopped, from any device. A factory you stopped in the full app, before or after, stays stopped until you start it there, and the Den says so. The same goes for the global kill switch. If you change your mind quickly, or on another device, the last thing you said counts. To stop just one, use its [kill switch](software-factory.md#the-kill-switch) on its page.
 
 ## Settings
 

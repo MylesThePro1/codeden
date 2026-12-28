@@ -260,11 +260,9 @@ function clock(iso: string): string {
 }
 
 const PROVIDERS = "/settings/providers";
-const CHAT = "/orchestrator";
-
-/** Why the orchestrator didn't answer, and what helps. */
-export function failedLine(error: ErrorInfo | null): Said {
-  const failed = "The orchestrator couldn't answer";
+/** Why whoever they talk to didn't answer, and what helps. `chat`: the page of that conversation. */
+export function failedLine(error: ErrorInfo | null, partner: string, chat: string): Said {
+  const failed = `${partner.charAt(0).toUpperCase()}${partner.slice(1)} couldn't answer`;
   switch (error?.kind) {
     case "usage_limit": {
       // By the clock: this stays in the conversation, where "in an hour" would soon be wrong.
@@ -293,7 +291,7 @@ export function failedLine(error: ErrorInfo | null): Said {
       return leading(
         `${failed}: this conversation has become too long for its agent. Start a fresh one from the menu of its chat.`,
         "its chat",
-        CHAT,
+        chat,
       );
     case "transient":
       return {
@@ -308,7 +306,7 @@ export function failedLine(error: ErrorInfo | null): Said {
       return leading(
         `${failed}${why ? `. The reason it gave: ${why}` : ""}. Say that once more, or look at its chat.`,
         "its chat",
-        CHAT,
+        chat,
       );
     }
   }

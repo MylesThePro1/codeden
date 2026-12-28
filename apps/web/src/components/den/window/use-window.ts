@@ -1,15 +1,15 @@
 import { useRouter } from "@tanstack/react-router";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { leftDen } from "@/lib/home-view";
-import type { LiveEngine } from "../live/engine";
 import type { DenPage, LiveNeed } from "../live/needs";
+import type { Rooms } from "../live/rooms";
 
 /** Something that is decided in the window, for the question it belongs to. */
 export interface OpenDecision {
   kind: "decision";
   page: Extract<DenPage, { kind: "request" | "spec" | "pull_request" }>;
   need: LiveNeed;
-  engine: LiveEngine;
+  engine: Rooms;
 }
 /** A page of CodeDen, by its path. */
 export interface OpenPath {
@@ -22,7 +22,7 @@ export interface DenWindowState {
   /** What is on top of what it was opened from; empty while the window is closed. */
   opened: readonly Opened[];
   openPath: (path: string) => void;
-  openPage: (page: DenPage, need: LiveNeed, engine: LiveEngine) => void;
+  openPage: (page: DenPage, need: LiveNeed, engine: Rooms) => void;
   back: () => void;
   close: () => void;
   /** Leaves the Den for the full app: only ever because the person asked for exactly that. */

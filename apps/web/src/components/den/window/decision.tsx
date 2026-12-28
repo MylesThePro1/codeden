@@ -35,7 +35,7 @@ export interface Settling {
  * and the same calls as the cards of the full app.
  */
 export function decisionParts(
-  { page, need }: OpenDecision,
+  { page, need, engine }: OpenDecision,
   { settle, isBusy }: Settling,
 ): DecisionParts {
   const deciding = { isBusy, onSettle: settle };
@@ -81,7 +81,7 @@ export function decisionParts(
     const { questions } = item;
     return {
       kind: questions.length > 1 ? `${words(questions.length, true)} questions` : "Question",
-      title: need.asker ?? "The orchestrator asks",
+      title: need.asker ?? `A question from ${engine.state.partner}`,
       body: (
         <QuestionCard
           item={item}
@@ -99,7 +99,7 @@ export function decisionParts(
   if (item.action === "plan")
     return {
       kind: "Plan",
-      title: need.asker ?? "The orchestrator's plan",
+      title: need.asker ?? `A plan from ${engine.state.partner}`,
       body: <Markdown className="text-[15px]">{plan ?? ""}</Markdown>,
       foot: (
         <Decide
@@ -122,7 +122,7 @@ export function decisionParts(
       ),
     };
   return {
-    kind: "Needs your approval",
+    kind: `Needs your approval: ${need.asker ?? engine.state.partner}`,
     title: headingOf(item),
     body: <ApprovalDetails item={item} />,
     foot: (

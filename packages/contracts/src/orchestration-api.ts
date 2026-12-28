@@ -19,10 +19,6 @@ export type RoleSessionResponse = z.infer<typeof RoleSessionResponse>;
 export const RoleMessageRequest = z.object({
   input: UserInput,
   whenBusy: z.enum(["queue", "steer", "reject"]).default("queue"),
-  /** The project the person has in front of them in the Den; the orchestrator is told with it. */
-  about: Id.optional(),
-  /** They pressed New project in the Den: it is about a project that is only being set up. */
-  newProject: z.boolean().optional(),
 });
 export type RoleMessageRequest = z.infer<typeof RoleMessageRequest>;
 export type RoleMessageRequestInit = z.input<typeof RoleMessageRequest>;

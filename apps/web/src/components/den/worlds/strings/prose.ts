@@ -4,7 +4,7 @@ import { linkedNodes } from "../../model/links";
 import { DocumentBlocks } from "../../talk/document-block";
 
 /**
- * The orchestrator's words as they arrive. Its text is Markdown written by a model, and nobody
+ * The words said to you as they arrive. Their text is Markdown written by a model, and nobody
  * knows its end while it streams: this shows paragraphs, lists, bold and code as soon as they are
  * recognised, and hands back which words are new so that only those fade in.
  */

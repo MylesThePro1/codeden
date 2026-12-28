@@ -23,6 +23,7 @@ import { useIntroduction } from "@/components/den/welcome/use-introduction";
 import { type DenWindowState, useDenWindow } from "@/components/den/window/use-window";
 import { WorkList } from "@/components/den/work-list";
 import { WorldStage } from "@/components/den/world-stage";
+import { loadWorld } from "@/components/den/worlds/registry";
 import { AgentDefaultsDialog, DenIntroduction, DenWindow } from "@/components/on-demand";
 import { useClient } from "@/lib/api";
 import { useDen } from "@/lib/den";
@@ -46,10 +47,9 @@ export function DenPage() {
 }
 
 /**
- * The Den (§13): every factory project, or the one that is chosen, full screen, around the
- * orchestrator's chat. The
- * chosen world draws it; this page gives it the data, the one settings cog and a way out, and
- * steps in when a world can't run here.
+ * The Den (§13): one project with its project manager, or all factories with the orchestrator, full
+ * screen. The chosen world draws it; this page gives it the data, the one settings cog and a way
+ * out, and steps in when a world can't run here.
  */
 function Den({
   denWindow,
@@ -64,12 +64,15 @@ function Den({
   const { data: app } = useSnapshot();
   const { data: tutorial } = useTutorialData();
   const den = useDen();
-  const shownFactory = useFactoryShown(den.data, tutorial?.status === "active");
-  const { scope, newSince, show, startNew, leaveNew, place } = shownFactory;
+  const isGuided = tutorial?.status === "active";
+  const { room, places, show, startNew, leaveNew, place } = useFactoryShown(
+    den.data,
+    app,
+    isGuided,
+  );
   const { engine, ready, error, factories, snapshot } = useLiveEngine({
     den,
-    scope,
-    newSince,
+    room,
     show,
     startNew,
     leaveNew,
@@ -91,12 +94,11 @@ function Den({
   const shown = useWorld(settings?.den.world, saveWorld);
   const { world, instead, outdated, choose, onFailed } = shown;
 
-  const newProject = () => startNew(engine.now);
   const openFullApp = () => {
     if (introduction.on) introduction.end();
     leaveFor(pageLeft());
   };
-  useDenAttention(openPath);
+  useDenAttention(openPath, show);
   const leave = useEffectEvent(openFullApp);
   const guide = useTutorial(engine, {
     openFullApp,
@@ -138,11 +140,14 @@ function Den({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Its code is there by the time everything else is.
+  useEffect(() => void loadWorld(world).catch(() => {}), [world]);
+
   // Why it isn't the chosen world, said once in the conversation that is on screen. The
   // introduction says it in its own.
   const why = instead?.why ?? null;
   const told = useRef<string | null>(null);
-  const hasWorld = factories !== 0 || guide.isHere || newSince !== null;
+  const hasWorld = factories !== 0 || guide.isHere || room.isNew || room.projectId !== null;
   const isOpen = ready && guide.ready && !introduction.on && hasWorld;
   useEffect(() => {
     if (why === null) told.current = null;
@@ -196,7 +201,7 @@ function Den({
   if (!hasWorld)
     return (
       <>
-        <NoFactory onLeave={openFullApp} onNew={newProject} onTutorial={startTutorial} />
+        <NoFactory onLeave={openFullApp} onNew={startNew} onTutorial={startTutorial} />
         <DenUpdate />
       </>
     );
@@ -229,10 +234,11 @@ function Den({
             <ProjectMenu
               into={controls}
               snapshot={snapshot}
-              projectId={scope}
-              isNew={newSince !== null}
+              places={places}
+              room={room}
+              engine={engine}
               onShow={show}
-              onNew={newProject}
+              onNew={startNew}
               onOpenChange={setMenuOpen}
             />
           )}
@@ -250,7 +256,9 @@ function Den({
               introduction.replay();
             }}
             closePanel={() => setPanelOpen(false)}
-            factory={scope}
+            factory={
+              snapshot?.projects.some((p) => p.id === room.projectId) ? room.projectId : null
+            }
           />
           <DenUpdate />
           <Arrival place={place} reduced={reduced} />

@@ -15,10 +15,12 @@ export interface QuestionsHost {
   picture: Picture;
   actions: Pick<LiveActions, "call" | "open" | "refresh">;
   now(): number;
-  /** Whether the orchestrator is in a turn. */
+  /** Whether whoever one talks to is in a turn that is for the person. */
   isInTurn(): boolean;
   /** Something changed: tell whoever renders. */
   settle(): void;
+  /** The reply on screen has been read: what waited behind it can come. */
+  read(): void;
   /** An answer didn't get through: puts back what it changed, and gives the reason to throw. */
   undone(message: DenMessage, error: unknown): Error;
 }
@@ -36,10 +38,7 @@ export class Questions {
     private readonly talk: Conversation,
     private readonly on: QuestionsHost,
   ) {
-    this.reading = new Reading(() => {
-      this.askNext();
-      on.settle();
-    });
+    this.reading = new Reading(() => on.read());
   }
 
   destroy(): void {
@@ -60,8 +59,9 @@ export class Questions {
     if (this.talk.asking("stop")) return;
     const next = this.queue.next(now);
     const open = this.talk.asking("need");
-    if (next && next.asker === null && next.id !== open?.need?.id) {
-      // The orchestrator can't go on before that is answered, whatever else waits.
+    const isDue = next && (next.asker === null || next.id === this.queue.wanted);
+    if (next && isDue && next.id !== open?.need?.id) {
+      // They can't go on before that is answered, whatever else waits; or it was asked for.
       if (open) this.talk.answered(open, ASKED_AGAIN);
       this.talk.say(next.said, next);
       return;
@@ -74,6 +74,24 @@ export class Questions {
     const said = this.talk.messages.findLast((m) => m.from === "you");
     if (isAnswering && said && now - said.at < REPLY_MS) return;
     this.talk.say(next.said, next);
+  }
+
+  /** Whether what one was told last is still being read. */
+  get isReading(): boolean {
+    return this.reading.isOn(this.talk.messages, this.on.now());
+  }
+
+  /** The person wants to see this question now, whatever else is on screen. */
+  recall(needId: string): void {
+    if (!this.queue.find(needId) || this.talk.asking("need")?.need?.id === needId) return;
+    this.queue.want(needId);
+    this.askNext();
+    this.on.settle();
+  }
+
+  /** What whoever one talks to waits for, so that nothing else said to them would be heard. */
+  get theirs(): LiveNeed | undefined {
+    return this.queue.waiting.find((n) => n.asker === null && !n.loading);
   }
 
   /** After a reply to something else, the open question is the last thing on screen again. */

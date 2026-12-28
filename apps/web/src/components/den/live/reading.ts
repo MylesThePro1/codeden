@@ -1,13 +1,14 @@
+import { pageHidden } from "@/lib/page-hidden";
 import type { DenMessage } from "../model/engine";
 
 /** About fifteen letters a second, and a moment to look up. */
 const readingMs = (text: string) => Math.min(90_000, Math.max(10_000, 4_000 + text.length * 65));
 /** A reply that asks something back waits this long for its answer. */
 const ANSWER_MS = 3 * 60_000;
-const asksBack = (text: string) => text.includes("?");
+const asksBack = (text: string) => /\?["')\]*_\s]*$/.test(text);
 
 /**
- * Whether the orchestrator's last words are still being read. A question that waits longer already
+ * Whether the last words one was told are still being read. A question that waits longer already
  * would take their place, and the person would never know what they were told or asked.
  */
 export class Reading {
@@ -24,9 +25,15 @@ export class Reading {
     this.openedAt ??= now;
     clearTimeout(this.timer);
     const message = messages.at(-1);
-    // Only what the orchestrator wrote has Markdown; the Den's own lines go with their question.
+    // Only what an agent wrote has Markdown; the Den's own lines go with their question.
     if (message?.from !== "den" || message.markdown === undefined || message.streaming)
       return false;
+    if (pageHidden()) {
+      // Nobody reads it now: its time begins when they are back.
+      this.last = null;
+      this.openedAt = Number.NEGATIVE_INFINITY;
+      return true;
+    }
     if (this.last?.id !== message.id) {
       const { id, at, text } = message;
       // What was there when the Den opened has been there since it was said.
@@ -37,12 +44,6 @@ export class Reading {
     if (left <= 0) return false;
     this.timer = setTimeout(this.over, left + 50);
     return true;
-  }
-
-  /** The person went somewhere else, so they are done with what was said before. */
-  leave(messages: readonly DenMessage[]): void {
-    const id = messages.at(-1)?.id;
-    if (id) this.last = { id, until: 0 };
   }
 
   destroy(): void {

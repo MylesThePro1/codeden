@@ -1,7 +1,7 @@
 import { unseenMarked } from "@codeden/contracts";
 import { ArrowLeft, ArrowUpRight, X } from "lucide-react";
 import { Dialog } from "radix-ui";
-import { useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Button } from "@/components/ui/button";
 import type { SettlingCall } from "../live/needs";
 import { troubleText } from "../model/trouble";
@@ -110,6 +110,13 @@ function Decision({
   const [isBusy, setBusy] = useState(false);
   const [trouble, setTrouble] = useState<string | null>(null);
   const isOpen = useSyncExternalStore(engine.subscribe, () => engine.isOpen(need.id));
+  const isThere = useRef(true);
+  useEffect(() => {
+    isThere.current = true;
+    return () => {
+      isThere.current = false;
+    };
+  }, []);
   const settle = async (call: SettlingCall, said: string) => {
     setBusy(true);
     setTrouble(null);
@@ -118,7 +125,10 @@ function Decision({
       close();
       return true;
     } catch (reason) {
-      setTrouble(troubleText("That didn't go through.", reason));
+      const trouble = troubleText("That didn't go through.", reason);
+      // Closed meanwhile: then it is said where they are.
+      if (!isThere.current) engine.note(`${trouble} You said: ${said}.`);
+      setTrouble(trouble);
       setBusy(false);
       return false;
     }

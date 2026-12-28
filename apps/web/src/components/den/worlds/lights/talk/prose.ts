@@ -3,7 +3,7 @@ import type { DenMessage } from "../../../model/engine";
 import { BARE_ADDRESS, linkElement, linkedNodes, linkTarget } from "../../../model/links";
 
 /**
- * A finished message as elements. Of Markdown only the little an orchestrator uses is set as such:
+ * A finished message as elements. Of Markdown only the little that is used here is set as such:
  * paragraphs, lists, bold, code and links. Everything else stays the text it is, and nothing is
  * ever read as HTML.
  */

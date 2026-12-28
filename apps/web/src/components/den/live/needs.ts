@@ -235,7 +235,23 @@ function approvalAsk(
     ? `I ${isPlan ? "have" : "need"} ${asks}`
     : `${asker.name} ${isPlan ? "has" : "asks for"} ${asks}`;
   const detail = allowedBy(item);
-  const base = { question: title, said, freeText: false, write: null, loading: false };
+  const respond = (decision: ApprovalDecision, message?: string): NeedCall => ({
+    do: "respond",
+    sessionId,
+    requestId: item.requestId,
+    response: { kind: "approval", decision, ...(message ? { message } : {}) },
+  });
+  // Whoever one talks to waits for this, so other words are a no with a reason: a message of its
+  // own would wait behind the very thing it is about.
+  const inWords = asker.itself && item.options.includes("deny");
+  const base = {
+    question: title,
+    said,
+    freeText: inWords,
+    ...(inWords ? { hint: "Or say what it should do instead" } : {}),
+    write: inWords ? (text: string) => (agrees(text) ? CHOOSE : respond("deny", text)) : null,
+    loading: false,
+  };
   if (detail === null) {
     // A plan that isn't known here is only in its conversation, and nobody says yes to it unread.
     const page: DenPage =
@@ -255,17 +271,7 @@ function approvalAsk(
       label: DECISIONS[d],
       ...(d === "allow_once" ? { primary: true } : {}),
     })),
-    calls: Object.fromEntries(
-      offered.map((decision) => [
-        decision,
-        {
-          do: "respond",
-          sessionId,
-          requestId: item.requestId,
-          response: { kind: "approval", decision },
-        } satisfies NeedCall,
-      ]),
-    ),
+    calls: Object.fromEntries(offered.map((decision) => [decision, respond(decision)])),
   };
 }
 
@@ -393,7 +399,7 @@ function specAsk(
     freeText: true,
     // A plain yes says nothing to change, and only the option's own words approve.
     write: (feedback) =>
-      AGREEING.some((words) => sameWords(words, feedback))
+      agrees(feedback)
         ? { problem: 'To approve it, choose "Build it". Anything else is what should change.' }
         : {
             do: "change_spec",
@@ -404,7 +410,7 @@ function specAsk(
   };
 }
 
-/** What a new project is asked first. Any words answer it, and they go to the orchestrator. */
+/** What a new project is asked first. Any words answer it, and its project manager gets them. */
 export const NEW_PROJECT: LiveNeed = {
   id: "new-project",
   kind: "question",
@@ -413,9 +419,9 @@ export const NEW_PROJECT: LiveNeed = {
   projectId: null,
   question: "What would you like to build?",
   said: "What would you like to build?",
-  detail: "A sentence or two is enough. I'll ask what else I need to know.",
+  detail: "A sentence or two is enough. Its project manager asks what else it needs to know.",
   takesAll: true,
-  hint: "For example, a game where you build with blocks",
+  hint: "A game, a website, an app",
   options: [{ id: "leave", label: "Not now" }],
   calls: {},
   freeText: true,
@@ -423,6 +429,20 @@ export const NEW_PROJECT: LiveNeed = {
   since: 0,
   loading: false,
 };
+
+/** Then what it is called; `suggested`: a name out of the person's own words. */
+export const nameNeed = (suggested: string | null): LiveNeed => ({
+  ...NEW_PROJECT,
+  id: "new-project-name",
+  question: "What shall we call it?",
+  said: "What shall we call it?",
+  detail: "Its folder gets the same name.",
+  hint: suggested ? "Or another name" : "A name for it",
+  options: [
+    ...(suggested ? [{ id: "suggested", label: suggested, primary: true }] : []),
+    { id: "leave", label: "Not now" },
+  ],
+});
 
 export const STOP_LABELS = { drain: "Finish, then stop", now: "Stop now" };
 
@@ -443,6 +463,12 @@ export function stopNeed(inFlight: number, id: string, one: OnlyOne | null = nul
 }
 
 const AGREEING = ["yes", "yeah", "yep", "ok", "okay", "sure", "approve", "approved", "go ahead"];
+const agrees = (text: string) => AGREEING.some((said) => sameWords(said, text));
+/** A plain yes approves nothing: that takes the words of the answer that does. */
+const CHOOSE = {
+  problem:
+    "To allow it, choose the answer that says so. Anything else is what it should do instead.",
+};
 
 /**
  * Short answers in a person's own words, by the option they pick. Never for an option that

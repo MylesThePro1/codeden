@@ -54,7 +54,7 @@ The project manager uses your vision to answer routine questions and records its
 
 ### One conversation, your factories around it
 
-**The Den** is a full-screen view for when you'd rather hand work over than steer it. You talk to the orchestrator, and see what you asked for being built, checked and shipped around your words. It can look four ways, from a factory hall lit only by its own work to a single sentence that is always true. [Meet the Den](docs/den.md)
+**The Den** is a full-screen view for when you'd rather hand work over than steer it. You talk to your project's manager, and see what you asked for being built, checked and shipped around your words. It can look four ways, from a factory hall lit only by its own work to a single sentence that is always true. [Meet the Den](docs/den.md)
 
 ### Try a factory
 

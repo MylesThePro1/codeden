@@ -8,7 +8,7 @@ import { greeting } from "./wording";
 const MOST = { wide: 0.38, narrow: 0.42 };
 /** A word that begins a new line waits until the lines above have made room for it. */
 const MAKE_ROOM_MS = 170;
-/** What the orchestrator says within this time of its last words belongs to them. */
+/** What is said to you within this time of the last words belongs to them. */
 const SAME_BREATH_MS = 45_000;
 /** How long the last exchange stays at full strength without anything new. */
 const DIM_AFTER_MS = 60_000;
@@ -200,7 +200,7 @@ export class Conversation {
   }
 
   /**
-   * The orchestrator's last words, with what the person said right before them. What it said just
+   * The last words said to you, with what the person said right before them. What was said just
    * before in the same breath stays too, while there is room.
    */
   private lastExchange(): DenMessage[] {

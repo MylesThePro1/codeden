@@ -1,6 +1,7 @@
 import type { DenSnapshot } from "@codeden/contracts";
 import { cn } from "cn";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import {
   DropdownMenu,
@@ -11,13 +12,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { plural } from "./model/words";
+import type { Rooms } from "./live/rooms";
+import type { Room } from "./model/room";
+import type { Place } from "./use-factory-shown";
 
-/** No factory's row is chosen, and not the one for all of them. */
+/** The rows that aren't a project. */
+const EVERYTHING = "";
 const NONE = "none";
 
 type Lamp = "needs" | "working" | "off" | "quiet";
-interface Factory {
+interface Entry {
   id: string;
   name: string;
   lamp: Lamp;
@@ -31,17 +35,28 @@ const LAMPS: Record<Lamp, string> = {
   quiet: "bg-current opacity-40",
 };
 
-/** Each factory, and how it is right now. */
-function factoriesOf({ projects, items }: DenSnapshot): Factory[] {
-  return projects.map(({ id, name, loopState, killSwitch, mergedToday }) => {
+/** Each project, and how it is right now. */
+function entriesOf(
+  places: readonly Place[],
+  { projects, items }: DenSnapshot,
+  waiting: ReadonlySet<string | null>,
+): Entry[] {
+  return places.map(({ id, name, line }): Entry => {
+    const factory = projects.find((p) => p.id === id);
+    if (!factory)
+      return waiting.has(id)
+        ? { id, name, lamp: "needs", line: `${line} · Needs you` }
+        : { id, name, lamp: "quiet", line };
+    const { loopState, killSwitch, mergedToday } = factory;
     const own = items.filter((i) => i.projectId === id);
     const working = own.filter((i) => i.working).length;
-    const needs = own.filter((i) => i.need).length;
+    // Its project manager can ask as well, which is no piece of work.
+    const needs = Math.max(own.filter((i) => i.need).length, waiting.has(id) ? 1 : 0);
     const isOff = killSwitch || loopState === "stopped";
     const facts = [
-      ...(needs > 0 ? [`${needs} ${needs === 1 ? "needs" : "need"} you`] : []),
+      ...(needs > 0 ? [needs === 1 ? "Needs you" : `${needs} things need you`] : []),
       ...(isOff && working === 0 ? ["Stopped"] : []),
-      ...(working > 0 ? [`${plural(working, "agent")} at work`] : []),
+      ...(working > 0 ? [`${working} ${working === 1 ? "agent" : "agents"} at work`] : []),
       ...(mergedToday > 0 ? [`${mergedToday} shipped today`] : []),
     ];
     return {
@@ -54,14 +69,15 @@ function factoriesOf({ projects, items }: DenSnapshot): Factory[] {
 }
 
 /**
- * Which factory the Den shows, beside its other controls and like them out of sight at rest: each
+ * Which project the Den shows, beside its other controls and like them out of sight at rest: each
  * with how it is right now, all of them at once, and the way to a new one.
  */
 export function ProjectMenu({
   into,
   snapshot,
-  projectId,
-  isNew,
+  places,
+  room,
+  engine,
   onShow,
   onNew,
   onOpenChange,
@@ -69,23 +85,27 @@ export function ProjectMenu({
   /** The element every world places where it belongs (`WorldHost.controls`). */
   into: HTMLElement;
   snapshot: DenSnapshot;
-  /** The one that is shown; null: all of them. */
-  projectId: string | null;
-  /** None of them: a new project is being set up. */
-  isNew: boolean;
+  /** The factories, and the projects that are being set up here. */
+  places: readonly Place[];
+  /** What is shown. */
+  room: Room;
+  engine: Rooms;
   onShow: (projectId: string | null) => void;
   onNew: () => void;
   onOpenChange: (open: boolean) => void;
 }) {
-  const factories = factoriesOf(snapshot);
-  const only = factories.length === 1 ? factories[0] : undefined;
-  const shown = isNew ? undefined : (only ?? factories.find((f) => f.id === projectId));
-  const name = isNew ? "New project" : (shown?.name ?? "All factories");
+  // One string, so it is drawn again only when it says something else.
+  const waiting = useSyncExternalStore(engine.subscribe, () =>
+    JSON.stringify(engine.waitingElsewhere.map((place) => place.id)),
+  );
+  const entries = entriesOf(places, snapshot, new Set(JSON.parse(waiting)));
+  const shown = entries.find((entry) => entry.id === room.projectId);
+  const name = room.isNew ? "New project" : (shown?.name ?? "All factories");
   return createPortal(
     <DropdownMenu modal={false} onOpenChange={onOpenChange}>
       <DropdownMenuTrigger
         className="inline-flex min-h-10 max-w-56 cursor-pointer items-center gap-1.5 rounded-full px-3"
-        aria-label={`Showing ${name}. Switch factory`}
+        aria-label={`Showing ${name}. Switch project`}
         data-testid="den-projects"
       >
         <span className="truncate">{name}</span>
@@ -102,16 +122,27 @@ export function ProjectMenu({
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
         <DropdownMenuRadioGroup
-          value={isNew ? NONE : (shown?.id ?? "")}
-          onValueChange={(id) => onShow(id === "" ? null : id)}
+          value={room.isNew ? NONE : (shown?.id ?? EVERYTHING)}
+          onValueChange={(id) => onShow(id === EVERYTHING ? null : id)}
         >
-          {factories.map((f) => (
-            <Row key={f.id} value={f.id} name={f.name} line={f.line} isShown={f === shown}>
-              <span aria-hidden className={cn("size-2 rounded-full", LAMPS[f.lamp])} />
+          {entries.map((entry) => (
+            <Row
+              key={entry.id}
+              value={entry.id}
+              name={entry.name}
+              line={entry.line}
+              isShown={entry === shown}
+            >
+              <span aria-hidden className={cn("size-2 rounded-full", LAMPS[entry.lamp])} />
             </Row>
           ))}
-          {!only && (
-            <Row value="" name="All factories" line="Everything at once" isShown={!shown && !isNew}>
+          {entries.length > 1 && (
+            <Row
+              value={EVERYTHING}
+              name="All factories"
+              line="Everything at once, with the orchestrator"
+              isShown={!shown && !room.isNew}
+            >
               <span aria-hidden className="grid grid-cols-2 gap-0.75">
                 {["a", "b", "c", "d"].map((dot) => (
                   <span key={dot} className="size-1 rounded-full bg-current opacity-50" />

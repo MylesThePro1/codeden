@@ -1,9 +1,10 @@
 import { DOCUMENT } from "../../model/documents";
-import type { DenMessage, DenNeed, MountWorld } from "../../model/engine";
+import type { DenMessage, DenNeed, DenWork, MountWorld } from "../../model/engine";
 import { linkedNodes } from "../../model/links";
 import { troubleText } from "../../model/trouble";
 import { describeWork } from "../../model/work-words";
 import { AnswerSet } from "../../talk/answer-set";
+import { DoingCue } from "../../talk/doing-cue";
 import { isInSight } from "../../talk/in-sight";
 import { scrollable } from "../../talk/keys";
 import { KillSwitch, meaningOf } from "../../talk/kill-switch";
@@ -17,7 +18,8 @@ const NAMES = { ask: "Stop the factory", now: "Stop now", start: "Start the fact
  * The Den without a world: the conversation, the work as sentences, and the controls. The last
  * resort when a world can't run, so it depends on nothing but the engine.
  */
-export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
+export const mount: MountWorld = (host) => {
+  const { root, engine, controls, openLink } = host;
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K, props: object = {}) =>
     Object.assign(document.createElement(tag), props);
 
@@ -36,7 +38,8 @@ export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
   nav.append(stop, carryOn, controls);
   for (const button of [stop, carryOn]) button.dataset.control = "";
   const notice = make("p", { className: "notice", role: "alert" });
-  root.append(log, offline, work, notice, form, nav);
+  const doing = new DoingCue(engine, { isStill: () => host.reduced });
+  root.append(log, doing.element, offline, work, notice, form, nav);
 
   /** The words of a message, and between them its documents as they were written. */
   const wordsOf = (message: DenMessage): Node[] => {
@@ -102,6 +105,19 @@ export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
       },
     };
   };
+  /** Work in one sentence. What waits for you and isn't asked right now can be asked here. */
+  const row = (w: DenWork) => {
+    const item = make("li", { textContent: `${describeWork(w)} ` });
+    const { need } = w;
+    const isAsked = engine.state.messages.some((m) => m.need?.id === need?.id && !m.answered);
+    if (!need || isAsked) return item;
+    const button = make("button", { type: "button", className: "instead" });
+    button.textContent = "Answer it now";
+    button.onclick = () => engine.recall(need.id);
+    item.append(button);
+    return item;
+  };
+  let listed = "";
   const lines = new Map<string, ReturnType<typeof line>>();
   const draw = () => {
     const { state } = engine;
@@ -124,7 +140,11 @@ export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
     for (const { fit } of lines.values()) fit();
     if (atEnd) log.scrollTop = log.scrollHeight;
     const live = state.works.filter((w) => w.state !== "done" && w.state !== "dropped");
-    work.replaceChildren(...live.map((w) => make("li", { textContent: describeWork(w) })));
+    const rows = live.map(row);
+    const list = rows.map((r) => r.textContent).join("\n");
+    // Only when it says something else: a button in it can have the keyboard.
+    if (list !== listed) work.replaceChildren(...rows);
+    listed = list;
     offline.hidden = !state.offline;
     const meaning = meaningOf(state);
     stop.textContent = NAMES[meaning];
@@ -180,6 +200,7 @@ export const mount: MountWorld = ({ root, engine, controls, openLink }) => {
       off();
       sizes.disconnect();
       talk.destroy();
+      doing.destroy();
       for (const { forget } of lines.values()) forget();
       root.replaceChildren();
     },
