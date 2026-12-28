@@ -3,10 +3,13 @@ import type { SessionRepo } from "./repo";
 import { clearStartStep, setStartStep, startStepText } from "./start-progress";
 
 /**
- * One start's supervision (#5, #114): a hard deadline for the whole start, a budget for each
- * step it enters, and an abort signal every await in the start races against. A start can
- * never be eternal: whichever step hangs, its timer ends the attempt, and the caller cancels
- * the runner-side work and releases the start slot.
+ * One start's supervision (#5, #114): a hard deadline for the start's real work, a budget for
+ * each timed step it enters, and an abort signal every await in the start races against. A start
+ * can never be eternal: whichever real step hangs, its timer ends the attempt, and the caller
+ * cancels the runner-side work and releases the start slot.
+ *
+ * Waiting for a start slot is not a timed step (#633): it is shown with `show`, has no timer,
+ * and the hard clock starts only when the slot is taken (`armHard`). Queue time never counts.
  *
  * The progress marker (`setStartStep`) is written as each step begins, so the UI shows the
  * real step and the stall sweep measures from the last real progress.
@@ -44,7 +47,7 @@ export type StartCancelReason = "stopped" | "superseded";
 export interface StartAttemptOptions {
   repo: SessionRepo;
   sessionId: string;
-  /** The hard wall for the whole attempt, from now. */
+  /** The hard wall for the start's real work, counted from when its slot is taken (`armHard`). */
   hardMs: number;
   log?: (message: string) => void;
   /** Called once when a step or the hard deadline runs out (the attempt is aborted). */
@@ -53,25 +56,23 @@ export interface StartAttemptOptions {
 
 export class StartAttempt {
   private readonly controller = new AbortController();
-  private readonly hardDeadline: number;
+  /** When the hard wall ends; undefined until the start slot is taken (`armHard`). */
+  private hardDeadline: number | undefined;
   private hardTimer: NodeJS.Timeout | undefined;
   private stepTimer: NodeJS.Timeout | undefined;
   private current?: {
     step: WorkspaceStartStep;
     detail?: string;
     began: number;
-    budgetMs: number;
+    /** Absent while showing an untimed step (`show`). */
+    budgetMs?: number;
   };
   private expiry?: "timeout" | StartCancelReason;
   /** What the deadline was, for the error (the step's budget or the hard wall). */
   private expiredAt?: { elapsedMs: number; budgetMs: number };
   private ended = false;
 
-  constructor(private readonly opts: StartAttemptOptions) {
-    this.hardDeadline = Date.now() + opts.hardMs;
-    this.hardTimer = setTimeout(() => this.expire("hard"), opts.hardMs);
-    this.hardTimer.unref?.();
-  }
+  constructor(private readonly opts: StartAttemptOptions) {}
 
   get signal(): AbortSignal {
     return this.controller.signal;
@@ -83,13 +84,17 @@ export class StartAttempt {
   }
 
   /**
-   * Enter a step: show it, and arm its budget (never past the start's hard deadline). A step
-   * entered after the attempt ended changes nothing.
+   * Enter a timed step: show it, and arm its budget (never past the start's hard deadline once
+   * that runs). A step entered after the attempt ended changes nothing.
    */
   begin(step: WorkspaceStartStep, detail: string | undefined, budgetMs: number): void {
     if (this.ended || this.expiry) return;
-    // Never past the hard wall: its own timer is the backstop, this keeps the step honest.
-    const budget = Math.max(1, Math.min(budgetMs, this.hardDeadline - Date.now()));
+    // Once the hard clock runs, never past the hard wall: its own timer is the backstop, this
+    // keeps the step honest. Before it (waiting for a slot, a pre-slot step), the budget stands.
+    const budget =
+      this.hardDeadline === undefined
+        ? Math.max(1, budgetMs)
+        : Math.max(1, Math.min(budgetMs, this.hardDeadline - Date.now()));
     this.current = { step, ...(detail ? { detail } : {}), began: Date.now(), budgetMs: budget };
     setStartStep(this.opts.repo, this.opts.sessionId, step, detail);
     clearTimeout(this.stepTimer);
@@ -97,9 +102,35 @@ export class StartAttempt {
     this.stepTimer.unref?.();
   }
 
-  /** What is left of the whole attempt's hard deadline (never negative). */
+  /**
+   * Show a step with no deadline (waiting for a start slot): it clears the step budget, and
+   * the step ends only when the attempt is cancelled. The hard clock does not run until
+   * `armHard`.
+   */
+  show(step: WorkspaceStartStep, detail?: string): void {
+    if (this.ended || this.expiry) return;
+    this.current = { step, ...(detail ? { detail } : {}), began: Date.now() };
+    setStartStep(this.opts.repo, this.opts.sessionId, step, detail);
+    clearTimeout(this.stepTimer);
+    this.stepTimer = undefined;
+  }
+
+  /**
+   * Start the hard wall clock: the start's slot was taken and its real work begins. Time
+   * spent waiting for a slot is never charged against it.
+   */
+  armHard(): void {
+    if (this.ended || this.expiry || this.hardDeadline !== undefined) return;
+    this.hardDeadline = Date.now() + this.opts.hardMs;
+    this.hardTimer = setTimeout(() => this.expire("hard"), this.opts.hardMs);
+    this.hardTimer.unref?.();
+  }
+
+  /** What is left of the hard deadline once armed (the whole wall before, never negative). */
   remaining(): number {
-    return Math.max(0, this.hardDeadline - Date.now());
+    return this.hardDeadline === undefined
+      ? this.opts.hardMs
+      : Math.max(0, this.hardDeadline - Date.now());
   }
 
   /**

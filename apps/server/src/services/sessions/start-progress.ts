@@ -66,13 +66,17 @@ export interface StalledStartDeps {
   log?: (message: string) => void;
   /** Ends whatever the stalled start still runs (the launcher's attempt), before it is marked. */
   cancel?: (sessionId: string) => void;
+  /** Whether a launcher start attempt owns this session right now (it may wait for a slot). */
+  live?: (sessionId: string) => boolean;
 }
 
 /**
- * Starts that made no progress for `START_STALL_MS` are marked stalled, failed, and raised
- * with an explanation in a `run_failed` item whose Retry continues the same session: the
- * start may still finish (its events then bring the session back), and Retry never opens a
- * second one (the runner refuses a session it already hosts or is opening).
+ * Starts that made no progress for `START_STALL_MS` on a real step (workspace, setup, opening)
+ * are marked stalled, failed, and raised with an explanation in a `run_failed` item whose Retry
+ * continues the same session: the start may still finish (its events then bring the session
+ * back), and Retry never opens a second one (the runner refuses a session it already hosts or
+ * is opening). A live start waiting for a free start slot is never stalled: queue time does
+ * not count. A stale waiting marker with no live attempt (left by a restart) still fails.
  */
 export function sweepStalledStarts(deps: StalledStartDeps): string[] {
   const now = (deps.now ?? Date.now)();
@@ -80,6 +84,8 @@ export function sweepStalledStarts(deps: StalledStartDeps): string[] {
   for (const session of deps.repo.starting()) {
     const starting = session.workspace?.starting;
     if (!starting || starting.stalled || session.archivedAt) continue;
+    // Waiting for a start slot has no deadline while its start is alive (#633).
+    if (starting.step === "waiting" && deps.live?.(session.id)) continue;
     if (now - Date.parse(starting.since) < START_STALL_MS) continue;
     const detail = startTimeoutDetail({
       step: starting.step,
