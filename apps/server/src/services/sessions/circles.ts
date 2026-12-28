@@ -6,60 +6,96 @@
  * and a mis-tuned guard that fires on honest work costs more than the loops it saves.
  */
 
-/**
- * Consecutive failed runs of one command (its own runs; other commands may sit between them)
- * before the turn counts as a command circle. Three failures is the smallest streak a
- * change-then-rerun loop produces; two is a normal edit-test cycle.
- */
+import { matchesGlob } from "@codeden/contracts";
+
 export const CIRCLE_FAILURES = 3;
 
-/**
- * Edits touching one file inside a single turn before the turn counts as churn. Real work
- * edits a file a handful of times; six in one turn is almost always a write-check-rewrite
- * spiral the agent isn't stepping out of.
- */
 export const CHURN_EDITS = 6;
 
-/** How many redirect messages CodeDen sends in a row before it only cards the pattern. */
 export const MAX_CONSECUTIVE_NUDGES = 3;
 
-/** Collapse whitespace and trim: the same command spelled with different spacing is the same. */
 export function normalizeCommand(command: string): string {
   return command.replace(/\s+/g, " ").trim();
 }
 
 export interface CircleVerdict {
   kind: "circle";
-  /** The normalized command that kept failing. */
   command: string;
-  /** Failed runs of it in this turn (at least `CIRCLE_FAILURES`). */
   failures: number;
 }
 
 export interface ChurnVerdict {
   kind: "churn";
-  /** The file being edited over and over. */
   path: string;
-  /** Edits touching it in this turn (at least `CHURN_EDITS`). */
   edits: number;
 }
 
-export type Verdict = CircleVerdict | ChurnVerdict;
+export interface DriftVerdict {
+  kind: "drift";
+  /** The expected path patterns (globs) the work should stay inside. */
+  expected: string[];
+  /** The edited paths that matched none of the expected patterns. */
+  edited: string[];
+}
 
-/**
- * One turn's tool-call outcomes. Feed every completed `command` and `file_edit` call of the
- * turn; each method answers with the verdict that fired on this call, or undefined. A verdict
- * fires once per command or file per turn, whatever comes later.
- */
+export type Verdict = CircleVerdict | ChurnVerdict | DriftVerdict;
+
+const URL = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
+const PATH = /[\w.*?@-]+(?:\/[\w.*?@-]+)*\/?/g;
+const FILE_NAME = /^[\w@-][\w.@-]*\.[a-z][a-z0-9]{0,7}$/i;
+const VERSION = /^v?\d+(\.\d+){1,2}$/i;
+
+/** Glob-aware named-path extraction for text. */
+export function namedPaths(text: string): string[] {
+  return extractPaths(text);
+}
+
+export function extractPaths(text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.replace(URL, " ").matchAll(PATH)) {
+    let path = match[0]
+      .replace(/^(\.{1,2}\/)+/, "")
+      .replace(/\.+$/, "")
+      .replace(/\/+$/, "");
+    if (!path) continue;
+    if (VERSION.test(path)) continue;
+    const isGlob = path.includes("*") || path.includes("?");
+    const segments = path.split("/").filter(Boolean).length;
+    if (!(segments >= 2 || FILE_NAME.test(path) || isGlob)) continue;
+    found.add(path);
+  }
+  return [...found];
+}
+
+/** Normalize an edited path to a forward-slash path relative to the session worktree. */
+export function normalizeEditedPath(
+  path: string,
+  roots: Array<string | null | undefined> = [],
+): string {
+  let p = path.replace(/\\/g, "/");
+  for (const root of roots) {
+    if (!root) continue;
+    const r = root.replace(/\\/g, "/").replace(/\/+$/, "");
+    if (!r) continue;
+    if (p === r) {
+      p = "";
+      break;
+    }
+    if (p.startsWith(`${r}/`)) {
+      p = p.slice(r.length + 1);
+      break;
+    }
+  }
+  return p;
+}
+
 export class TurnTracker {
-  /** Consecutive failed runs per normalized command — the "in a row" count. */
   private readonly streaks = new Map<string, number>();
-  /** Edits per file path. */
   private readonly edits = new Map<string, number>();
-  /** Verdicts already fired, by key (`circle:<cmd>`, `churn:<path>`), in fire order. */
   private readonly fired = new Map<string, Verdict>();
+  /** Expected path patterns (globs) for drift detection. */
+  public expected: string[] = [];
 
-  /** A run of `command` failed: answers the circle verdict when one fires. */
   circle(command: string): CircleVerdict | undefined {
     const key = normalizeCommand(command);
     const streak = (this.streaks.get(key) ?? 0) + 1;
@@ -71,12 +107,10 @@ export class TurnTracker {
     return verdict;
   }
 
-  /** A run of `command` passed: its failure streak starts over. */
   passed(command: string): void {
     this.streaks.set(normalizeCommand(command), 0);
   }
 
-  /** An edit touching `path` landed: answers the churn verdict when one fires. */
   edited(path: string): ChurnVerdict | undefined {
     const count = (this.edits.get(path) ?? 0) + 1;
     this.edits.set(path, count);
@@ -87,43 +121,54 @@ export class TurnTracker {
     return verdict;
   }
 
-  /** Every verdict this turn has fired so far, in the order they fired. */
+  /** Evaluate scope drift at turn end. */
+  drift(): DriftVerdict | undefined {
+    if (this.expected.length === 0) return undefined;
+    const edited = [...this.edits.keys()];
+    if (edited.length === 0) return undefined;
+    const anyMatch = edited.some((ep) => this.expected.some((pat) => matchesGlob(ep, pat)));
+    if (anyMatch) return undefined;
+    const key = "drift";
+    if (this.fired.has(key)) return undefined;
+    const verdict: DriftVerdict = {
+      kind: "drift",
+      expected: [...this.expected],
+      edited,
+    };
+    this.fired.set(key, verdict);
+    return verdict;
+  }
+
   verdicts(): Verdict[] {
     return [...this.fired.values()];
   }
 
-  /** Whether anything fired in this turn. */
   get firedAnything(): boolean {
     return this.fired.size > 0;
   }
 }
 
-/** The card's message for a turn's verdicts, or null when none fired. */
 export function circlesMessage(verdicts: Verdict[]): string | null {
   if (verdicts.length === 0) return null;
   const lines: string[] = [];
   for (const v of verdicts) {
     if (v.kind === "circle") {
       lines.push(`\`${v.command}\` failed ${v.failures} times in a row without a passing run.`);
-    } else {
+    } else if (v.kind === "churn") {
       lines.push(`\`${v.path}\` was edited ${v.edits} times in this turn without settling.`);
+    } else {
+      lines.push(
+        `Scope drift: edited ${v.edited.map((p) => `\`${p}\``).join(", ")} but expected ${v.expected.map((p) => `\`${p}\``).join(", ")}.`,
+      );
     }
   }
   return lines.join(" ");
 }
 
-/**
- * The redirect message CodeDen sends when a turn circles, as its own `codeden` message: the
- * turn is over by then (completed, or stopped by the guard).
- */
 export function redirectMessage(verdicts: Verdict[]): string {
   return redirectBody(verdicts, "CodeDen stopped this turn: you were going in circles.");
 }
 
-/**
- * The redirect as a mid-turn steer on a provider that supports steering: the turn keeps
- * running, so the message says CodeDen stepped into it, not that it stopped it.
- */
 export function steerMessage(verdicts: Verdict[]): string {
   return redirectBody(verdicts, "CodeDen stepped into this turn: you were going in circles.");
 }
@@ -134,8 +179,14 @@ function redirectBody(verdicts: Verdict[], lead: string): string {
     parts.push(
       v.kind === "circle"
         ? `- \`${v.command}\` failed ${v.failures} times in a row without a passing run.`
-        : `- \`${v.path}\` was edited ${v.edits} times in this turn without settling.`,
+        : v.kind === "churn"
+          ? `- \`${v.path}\` was edited ${v.edits} times in this turn without settling.`
+          : `- Scope drift: edited ${v.edited.map((p) => `\`${p}\``).join(", ")} but expected ${v.expected.map((p) => `\`${p}\``).join(", ")}.`,
     );
+  }
+  // drift-specific guidance
+  if (verdicts.some((v) => v.kind === "drift")) {
+    parts.push("Stay inside the named paths, or explain the scope change before editing further.");
   }
   parts.push(
     "Don't rerun the same thing and hope for a different result. Instead:",

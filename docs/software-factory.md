@@ -599,6 +599,7 @@ Settings are **enforced by the server**, never left to agent judgement. Open the
 | `maxIssuesPerRound` | The scout: Issues per round | `3` |
 | `builderProvider` / `builderModel` / `builderEffort` | Agents: Builder provider / Builder model / Builder effort (feature and bug builds, and docs builds unless a docs builder is chosen) | `auto` (**Automatic**: the project's provider, else the agent role's) / `null` (the provider's default) / `null` (the model's default) |
 | `docsBuilderProvider` / `docsBuilderModel` / `docsBuilderEffort` | Agents: Docs builder provider / Docs builder model / Docs builder effort (builds of docs items) | `null` (**Same as builders**) / `null` (the provider's default) / `null` (the model's default) |
+| `specProvider` / `specModel` / `specEffort` | Agents: Specs by (the feature item's Analyze step) | `auto` (**Automatic**: the builder's provider, else the agent role's) / `null` (the provider's default) / `null` (the model's default) |
 | `splitIssues` / `splitGuidance` | Basics: Split mixed issues / Agents: When to split mixed issues | `propose` (confirm in the inbox before anything is filed) / empty (the planner's judgement alone) |
 | `builderLabelRules` | Agents: Builder for a label (ordered rules, first match wins) | none |
 | `labelClassifiers` | Agents: Labels the factory applies | none |
