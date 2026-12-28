@@ -13,7 +13,9 @@
  * Model makers and services (Anthropic, OpenAI, DeepSeek, Kilo, OpenRouter, …): their monochrome
  * marks from @lobehub/icons-static-svg 1.107.0 (`icons/<name>.svg`), path data only. Reflection AI
  * and Subquadratic: models.dev (`logos/reflection.svg`, `logos/subq.svg`), MIT, scaled to 24. freecode,
- * DeepAI Code and Freepi: their own app icons, shipped as small PNGs.
+ * DeepAI Code and Freepi: their own app icons, shipped as small PNGs. Capy, Freebuff and Particle:
+ * simple monochrome marks drawn for this file (a capybara in profile, a buffalo head, a particle
+ * in orbit), because there is no public mark to bundle.
  *
  * @license MIT
  * Copyright (c) 2023 LobeHub
@@ -59,6 +61,14 @@ const cursorPath =
 
 const antigravityPath =
   "M21.751 22.607c1.34 1.005 3.35.335 1.508-1.508C17.73 15.74 18.904 1 12.037 1 5.17 1 6.342 15.74.815 21.1c-2.01 2.009.167 2.511 1.507 1.506 5.192-3.517 4.857-9.714 9.715-9.714 4.857 0 4.522 6.197 9.714 9.715z";
+
+/** A capybara in profile (ear, eye, blunt snout), drawn for this file. */
+const capyPath =
+  "M4.5 8.2C6 7.2 8.8 6.7 11.6 6.5C12.4 6.4 12.9 6 13 5.4C13.1 4.8 13.8 4.6 14.3 5C14.8 5.4 14.9 6.1 14.4 6.5C16 6.7 17.6 7.4 18.8 8.6C19.7 9.5 20.1 10.8 19.9 12C19.7 13.1 18.9 13.8 17.7 14C16.5 14.2 15.6 14 15 14.3C14.2 15.1 13.7 16.2 13.4 17.2C10.4 17.9 7 17.6 5.2 16.4C4 15.6 3.6 14.3 3.9 12.9C4.1 11.2 4.2 9.6 4.5 8.2ZM15.95 9.2a0.85 0.85 0 1 0 1.7 0a0.85 0.85 0 1 0-1.7 0";
+
+/** A buffalo head with horns, drawn for this file. */
+const freebuffPath =
+  "M3.2 7.4C3.4 8.3 3.8 9 4.6 9.2C3.7 10.8 3.8 12.4 4.4 13.9C5.4 15.6 8 16.6 12 16.6C16 16.6 18.6 15.6 19.6 13.9C20.2 12.4 20.3 10.8 19.4 9.2C20.2 9 20.6 8.3 20.8 7.4C20.4 7 19.8 6.8 19.2 6.9C17.5 4.6 15 3.6 12 3.6C9 3.6 6.5 4.6 4.8 6.9C4.2 6.8 3.6 7 3.2 7.4ZM8.6 10.2a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0-1.6 0M13.8 10.2a0.8 0.8 0 1 0 1.6 0a0.8 0.8 0 1 0-1.6 0";
 
 /** The Claude mark in its brand orange, which reads on both light and dark surfaces. */
 export function ClaudeLogo({ className }: LogoProps) {
@@ -171,6 +181,16 @@ export function KiroLogo({ className }: LogoProps) {
   return <MonoMark provider="kiro" d={kiroPath} className={className} />;
 }
 
+/** The Capy mark. Monochrome, like Codex's: it follows the theme's text colour. */
+export function CapyLogo({ className }: LogoProps) {
+  return <MonoMark provider="capy" d={capyPath} className={className} />;
+}
+
+/** The Freebuff mark. Monochrome, like Codex's: it follows the theme's text colour. */
+export function FreebuffLogo({ className }: LogoProps) {
+  return <MonoMark provider="freebuff" d={freebuffPath} className={className} />;
+}
+
 /*
  * Model makers and services, from the same pack (`icons/<name>.svg`): their monochrome marks,
  * path data only. Makers without a mark here get a letter tile.
@@ -210,6 +230,8 @@ const brandPaths: Readonly<Record<string, string>> = {
   reflection:
     "M5.759 7.391C8.281 7.391 10.332 9.443 10.332 11.964C10.332 14.486 8.281 16.537 5.759 16.537C3.238 16.537 1.187 14.486 1.187 11.964C1.187 9.443 3.238 7.391 5.759 7.391ZM5.759 6.269C2.614 6.269 0.064 8.818 0.064 11.964C0.064 15.11 2.614 17.66 5.759 17.66C8.905 17.66 11.455 15.11 11.455 11.964C11.455 8.818 8.905 6.269 5.759 6.269ZM18.273 6.269C15.127 6.269 12.577 8.818 12.577 11.964C12.577 15.11 15.127 17.66 18.273 17.66C21.418 17.66 23.968 15.11 23.968 11.964C23.968 8.818 21.418 6.269 18.273 6.269Z",
   subquadratic: "M0 0h8v8h-8zM8 8h8v8h-8zM16 0h8v8h-8zM0 16h8v8h-8zM16 16h8v8h-8z",
+  particle:
+    "M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16M12 6.6a5.4 5.4 0 1 0 0 10.8a5.4 5.4 0 1 0 0-10.8M10.4 12a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0",
 };
 
 const providerLogos: Readonly<Record<string, ComponentType<LogoProps>>> = {
@@ -224,6 +246,8 @@ const providerLogos: Readonly<Record<string, ComponentType<LogoProps>>> = {
   freecode: FreecodeLogo,
   deepai: DeepAILogo,
   freepi: FreepiLogo,
+  capy: CapyLogo,
+  freebuff: FreebuffLogo,
 };
 
 /**
@@ -252,6 +276,8 @@ const providerMarks: Readonly<Record<string, readonly MarkPath[]>> = {
   pi: [{ d: piPath, fill: null, evenOdd: true }],
   grok: [{ d: grokPath, fill: null, evenOdd: true }],
   kiro: [{ d: kiroPath, fill: null, evenOdd: true }],
+  capy: [{ d: capyPath, fill: null, evenOdd: true }],
+  freebuff: [{ d: freebuffPath, fill: null, evenOdd: true }],
 };
 
 /**
@@ -290,6 +316,8 @@ const providerTones: Readonly<Record<string, Tone>> = {
   freecode: { l: 0.72, c: 0.11, h: 160 },
   deepai: { l: 0.7, c: 0.12, h: 260 },
   freepi: { l: 0.7, c: 0.1, h: 30 },
+  capy: { l: 0.62, c: 0.09, h: 50 },
+  freebuff: { l: 0.52, c: 0.1, h: 28 },
 };
 
 /**
