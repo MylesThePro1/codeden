@@ -415,17 +415,35 @@ export const FactoryItem = z.object({
 });
 export type FactoryItem = z.infer<typeof FactoryItem>;
 
-/** One path currently owned by a live factory work session. */
+/**
+ * One path in the live in-memory claim set: a factory item's derived or explicit path, or a
+ * project agent's own path from `claim_paths` (`itemId: null`, `source: "agent"`). Claim events
+ * are audit history, not startup state.
+ */
 export const PathClaim = z.object({
   projectId: Id,
-  itemId: Id,
+  /** The factory item that owns the path, or null for an agent's own claim. */
+  itemId: Id.nullable().default(null),
   sessionId: Id,
   /** Canonical repository-relative path, with `/` separators. */
   path: FactoryClaimPath,
-  source: z.enum(["inferred", "explicit"]),
+  source: z.enum(["inferred", "explicit", "agent"]),
   claimedAt: Timestamp,
 });
 export type PathClaim = z.infer<typeof PathClaim>;
+
+/** `claim_paths`: an agent claims or releases its own repository-relative paths. */
+export const ClaimPathsRequest = z.object({
+  action: z
+    .enum(["claim", "release"])
+    .describe("claim adds the paths to this session's agent-owned claims; release drops them"),
+  paths: z
+    .array(FactoryClaimPath)
+    .min(1)
+    .max(50)
+    .describe("Repository-relative paths, normalized and deduplicated"),
+});
+export type ClaimPathsRequest = z.infer<typeof ClaimPathsRequest>;
 
 /** Why a claim was added to or removed from the in-memory live set. */
 export const PathClaimReason = z.enum([
@@ -437,6 +455,7 @@ export const PathClaimReason = z.enum([
   "pr_merged",
   "project_archived",
   "restart_reconciled",
+  "agent_updated",
 ]);
 export type PathClaimReason = z.infer<typeof PathClaimReason>;
 

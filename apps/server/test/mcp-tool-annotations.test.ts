@@ -198,6 +198,20 @@ const AUDIT: Record<string, { does: string; hints: ToolAnnotations }> = {
 const seenBy = (role: "pm" | "orchestrator") => allTools.filter((t) => t.roles.includes(role));
 
 describe("MCP tool annotations", () => {
+  it("lists claim_paths only to project-scoped agents with honest mutation hints", () => {
+    const tool = allTools.find((t) => t.name === "claim_paths");
+    expect(tool).toBeDefined();
+    if (!tool) throw new Error("claim_paths is registered");
+    expect(tool.roles).toEqual(["agent"]);
+    expect(tool.scope).toBe("project");
+    expect(describeTool(tool).annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+  });
+
   it("audits every tool a PM or the orchestrator sees, and no other", () => {
     const names = [...new Set([...seenBy("pm"), ...seenBy("orchestrator")].map((t) => t.name))];
     expect(names.sort()).toEqual(Object.keys(AUDIT).sort());

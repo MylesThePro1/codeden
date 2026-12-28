@@ -6,11 +6,17 @@ import {
   pathKey,
 } from "@codeden/contracts";
 import type { EventStore } from "../../events/store";
+import { ServiceError } from "../errors";
 import { itemPaths } from "./item-paths";
 
 export interface PathClaimSyncOptions {
   claimReason?: PathClaimReason;
   releaseReason?: PathClaimReason;
+}
+
+export interface SessionPathClaimUpdate {
+  paths: string[];
+  claims: PathClaim[];
 }
 
 /** Live path ownership. Events are audit history; only current items/sessions rebuild this set. */
@@ -26,8 +32,9 @@ export class PathClaims {
         (a, b) =>
           a.projectId.localeCompare(b.projectId) ||
           a.path.localeCompare(b.path) ||
-          a.itemId.localeCompare(b.itemId) ||
-          a.sessionId.localeCompare(b.sessionId),
+          (a.itemId ?? "").localeCompare(b.itemId ?? "") ||
+          a.sessionId.localeCompare(b.sessionId) ||
+          a.source.localeCompare(b.source),
       );
   }
 
@@ -76,16 +83,61 @@ export class PathClaims {
     }
   }
 
+  /** Claim paths explicitly for one agent session, separate from factory item claims. */
+  claimSessionPaths(
+    projectId: string,
+    sessionId: string,
+    paths: readonly string[],
+  ): SessionPathClaimUpdate {
+    const normalized = normalizeClaimPaths(paths);
+    for (const path of normalized) {
+      this.claim(
+        {
+          projectId,
+          itemId: null,
+          sessionId,
+          path,
+          source: "agent",
+          claimedAt: new Date().toISOString(),
+        },
+        "agent_updated",
+      );
+    }
+    return { paths: normalized, claims: this.agentClaims(projectId, sessionId) };
+  }
+
+  /** Release one agent session's matching agent-owned claims; factory claims stay intact. */
+  releaseSessionPaths(
+    projectId: string,
+    sessionId: string,
+    paths: readonly string[],
+  ): SessionPathClaimUpdate {
+    const normalized = normalizeClaimPaths(paths);
+    const wanted = new Set(normalized.map(claimPathKey));
+    for (const claim of this.list(projectId)) {
+      if (claim.sessionId !== sessionId || claim.source !== "agent") continue;
+      if (wanted.has(claimPathKey(claim.path))) this.release(claim, "agent_updated");
+    }
+    return { paths: normalized, claims: this.agentClaims(projectId, sessionId) };
+  }
+
   releaseSession(sessionId: string, reason: PathClaimReason): void {
     for (const claim of this.list()) if (claim.sessionId === sessionId) this.release(claim, reason);
   }
 
   releaseItem(itemId: string, reason: PathClaimReason): void {
-    for (const claim of this.list()) if (claim.itemId === itemId) this.release(claim, reason);
+    for (const claim of this.list())
+      if (claim.itemId === itemId && claim.source !== "agent") this.release(claim, reason);
   }
 
   releaseProject(projectId: string, reason: PathClaimReason): void {
     for (const claim of this.list(projectId)) this.release(claim, reason);
+  }
+
+  private agentClaims(projectId: string, sessionId: string): PathClaim[] {
+    return this.list(projectId).filter(
+      (claim) => claim.sessionId === sessionId && claim.source === "agent",
+    );
   }
 
   private claim(claim: PathClaim, reason: PathClaimReason): void {
@@ -112,6 +164,26 @@ export class PathClaims {
       },
     ]);
   }
+}
+
+/** Validate, normalize and deduplicate repository-relative claim paths, preserving order. */
+export function normalizeClaimPaths(paths: readonly string[]): string[] {
+  const normalized = new Map<string, string>();
+  for (const candidate of paths) {
+    const parsed = FactoryClaimPath.safeParse(candidate);
+    if (!parsed.success) {
+      throw new ServiceError(
+        400,
+        "invalid_claim_path",
+        parsed.error.issues[0]?.message ?? "Expected a relative repository path",
+      );
+    }
+    const path = FactoryClaimPath.parse(
+      pathKey(parsed.data, { platform: "linux", foldCase: false }),
+    );
+    normalized.set(claimPathKey(path), path);
+  }
+  return [...normalized.values()];
 }
 
 /** Explicit paths take precedence when they repeat a path inferred from issue text. */
@@ -141,5 +213,5 @@ function claimPathKey(path: string): string {
 }
 
 function claimKey(claim: PathClaim): string {
-  return `${claim.projectId}\0${claim.itemId}\0${claim.sessionId}\0${claimPathKey(claim.path)}`;
+  return `${claim.projectId}\0${claim.itemId ?? ""}\0${claim.sessionId}\0${claimPathKey(claim.path)}`;
 }

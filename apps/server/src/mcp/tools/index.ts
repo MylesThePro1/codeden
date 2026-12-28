@@ -18,6 +18,7 @@ import { browserScreenshot } from "./browser-screenshot";
 import { browserSelect } from "./browser-select";
 import { browserHover, browserTabs } from "./browser-tabs";
 import { browserUpload } from "./browser-upload";
+import { claimPaths } from "./claim-paths";
 import { delegateChildren, getDelegateChildren, listDelegateChildren } from "./delegate-children";
 import { delegateTask } from "./delegate-task";
 import { endLoop } from "./end-loop";
@@ -70,6 +71,7 @@ export const allTools: AnyServerTool[] = [
   browserEvaluate,
   browserOpenDevServer,
   browserRunAppTest,
+  claimPaths,
   generateImage,
   readGroupMemory,
   updateGroupMemory,

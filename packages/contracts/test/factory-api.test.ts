@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ClaimPathsRequest,
   DRAIN_LIMIT_MAX_MIN,
   drainText,
   EventEnvelope,
@@ -191,6 +192,16 @@ describe("factory API contracts (§10.1)", () => {
       claimedAt: ts,
     });
     expect(PathClaim.parse(JSON.parse(JSON.stringify(claim)))).toEqual(claim);
+    const agentClaim = PathClaim.parse({
+      projectId: "p1",
+      itemId: null,
+      sessionId: "s1",
+      path: "src/agent.ts",
+      source: "agent",
+      claimedAt: ts,
+    });
+    expect(PathClaim.parse(JSON.parse(JSON.stringify(agentClaim)))).toEqual(agentClaim);
+    expect(PathClaim.parse({ ...agentClaim, itemId: undefined }).itemId).toBeNull();
     expect(
       EventEnvelope.parse({
         seq: 1,
@@ -200,6 +211,12 @@ describe("factory API contracts (§10.1)", () => {
         payload: { action: "claimed", claim, reason: "work_started" },
       }),
     ).toMatchObject({ type: "factory.path_claim.updated", payload: { action: "claimed", claim } });
+    const claimRequest = ClaimPathsRequest.parse({ action: "claim", paths: ["src/agent.ts"] });
+    expect(ClaimPathsRequest.parse(JSON.parse(JSON.stringify(claimRequest)))).toEqual(claimRequest);
+    expect(ClaimPathsRequest.safeParse({ action: "claim", paths: ["../outside.ts"] }).success).toBe(
+      false,
+    );
+    expect(ClaimPathsRequest.safeParse({ action: "claim", paths: [] }).success).toBe(false);
   });
 
   it("round-trips items, loops and the item event", () => {
@@ -471,9 +488,11 @@ describe("factory API contracts (§10.1)", () => {
     expect(FactoryTuningPatch.safeParse({ reviewerEffort: "turbo" }).success).toBe(false);
   });
 
-
   it("accepts Automatic (measured) builder and reviewer providers (#575)", () => {
-    const tuned = FactoryTuning.parse({ builderProvider: "measured", reviewerProvider: "measured" });
+    const tuned = FactoryTuning.parse({
+      builderProvider: "measured",
+      reviewerProvider: "measured",
+    });
     expect(tuned.builderProvider).toBe("measured");
     expect(tuned.reviewerProvider).toBe("measured");
     // Old values still parse.
