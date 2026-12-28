@@ -412,6 +412,13 @@ export const AGENT_ALLOW_LIST_NOTICE = "agent_allow_list";
 /** NoticeItem.code when a session's process was suspended while idle (#99) and resumed for the turn it sits in. */
 export const PROVIDER_SUSPENDED_NOTICE = "provider_suspended";
 
+/**
+ * `NoticeItem.code` of the circles guard's card: the harness detected the session going in
+ * circles — the same failing command rerun without a passing attempt, or one file edited over
+ * and over without settling — and stopped and redirected the turn (docs/harness-roadmap.md).
+ */
+export const CIRCLES_NOTICE = "circles";
+
 /** The suspension notice's text, shown in the first turn after a resume (#99). */
 export const PROVIDER_SUSPENDED_MESSAGE = "Suspended while idle; resumed on your next message.";
 
