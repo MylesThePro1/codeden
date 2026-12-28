@@ -18,7 +18,11 @@ afterEach(() => rm(dir, { recursive: true, force: true, maxRetries: 5 }));
 
 it("opens nothing when the app is not installed", () => {
   const launched: string[] = [];
-  const app = new FreecodeApp({ path: join(dir, "missing.exe"), lock, launch: (p) => launched.push(p) });
+  const app = new FreecodeApp({
+    path: join(dir, "missing.exe"),
+    lock,
+    launch: (p) => launched.push(p),
+  });
   expect(app.open()).toBe(false);
   expect(launched).toEqual([]);
 });
