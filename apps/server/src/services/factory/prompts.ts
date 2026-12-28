@@ -193,7 +193,7 @@ export const PLAIN_TOOLS_RULE =
 
 /** A plain reply's json block, as the brief asks for it (kept on one line to stay readable). */
 const plainBlock = (tool: string, args: string) =>
-  ['```json', `{"tool": "${tool}", "args": ${args}}`, "```"].join("\n");
+  ["```json", `{"tool": "${tool}", "args": ${args}}`, "```"].join("\n");
 
 function reproduceStep(plain: boolean): string {
   return [
