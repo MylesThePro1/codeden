@@ -9,7 +9,7 @@ import {
 import { AppTestCommandResults, AppTestCommands } from "../app-test";
 import { BACKGROUND_MAX_TIMEOUT_MS, BackgroundCommand } from "../background";
 import { CHECK_OUTPUT_LIMIT } from "../checks";
-import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort } from "../common";
+import { AutonomyLevel, Id, ModelSpeed, ProviderId, ReasoningEffort, Timestamp } from "../common";
 import { UnpushedWork } from "../execution";
 import { GameCheckConfig, GameMachineReport } from "../game-toolchain";
 import { HOOK_OUTPUT_LIMIT } from "../hooks";
@@ -55,6 +55,23 @@ export const DiffFileStat = z.object({
   binary: z.boolean(),
 });
 export type DiffFileStat = z.infer<typeof DiffFileStat>;
+
+/** One stash entry in a `git.stash` result: `index` is the `stash@{n}` number. */
+export const GitStashEntry = z.object({
+  index: z.int().nonnegative(),
+  sha: z.string(),
+  message: z.string(),
+  createdAt: Timestamp,
+});
+export type GitStashEntry = z.infer<typeof GitStashEntry>;
+
+/** The stash list a `git.stash` action returns: the resulting list for every action. */
+export const GitStashList = z.object({
+  stashes: z.array(GitStashEntry),
+  /** `push` found no working-tree changes to stash. */
+  nothingToStash: z.boolean().optional(),
+});
+export type GitStashList = z.infer<typeof GitStashList>;
 
 /**
  * Commands the server sends to a runner (§4.3), discriminated on `name`.
@@ -578,6 +595,17 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     /** The credential for this push only (§9.2); a local runner uses the user's own git setup. */
     credential: GitCredential.optional(),
   }),
+  /**
+   * Stash for the session's folder: list, push (an optional message) and pop, apply or drop a
+   * stash by index (`stash@{n}`). Every action returns the resulting stash list.
+   */
+  z.object({
+    name: z.literal("git.stash"),
+    cwd: z.string(),
+    action: z.enum(["list", "push", "pop", "apply", "drop"]),
+    index: z.int().nonnegative().optional(),
+    message: z.string().min(1).max(2000).optional(),
+  }),
   z.object({
     name: z.literal("checkpoint.list"),
     cwd: z.string(),
@@ -824,6 +852,7 @@ export const RunnerCommandResults = {
   /** `commit` is null when there was nothing to commit. */
   "git.commit": z.object({ commit: z.string().nullable() }),
   "git.push": z.object({ remote: z.string(), branch: z.string() }),
+  "git.stash": GitStashList,
   "checkpoint.list": z.object({
     checkpoints: z.array(
       z.object({

@@ -96,6 +96,8 @@ type WorkbenchApi = Pick<
   | "gitStatus"
   | "gitCommit"
   | "gitPush"
+  | "gitStashes"
+  | "gitStash"
   | "speechSummary"
   | "listFiles"
   | "readFile"
@@ -882,6 +884,8 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
       }),
     gitCommit: () => delay({ commit: "4f2a91c" }, 400),
     gitPush: () => delay({ remote: "origin", branch: "codeden/fix-checkout-flake" }, 600),
+    gitStashes: () => delay({ stashes: [] }, 120),
+    gitStash: (_sessionId, _req) => delay({ stashes: [] }, 120),
     speechSummary: (text) =>
       delay({
         text: speechExcerpt(text, READ_ALOUD_SUMMARY_MAX_CHARS, 2),

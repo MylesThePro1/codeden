@@ -6,6 +6,8 @@ import type {
   GitCommitResponse,
   GitPushRequest,
   GitPushResponse,
+  GitStashList,
+  GitStashRequest,
   GitStatusResponse,
   Project,
   RestoreFilesRequest,
@@ -248,6 +250,22 @@ export class WorkbenchService {
         },
         GIT_TIMEOUT_MS,
       )
+      .catch(rethrow);
+  }
+
+  /** The session's stashes (`GET /api/sessions/:id/git/stashes`). */
+  async stashes(sessionId: string): Promise<GitStashList> {
+    const session = this.deps.repo.get(sessionId);
+    return this.runner(sessionId)
+      .request({ name: "git.stash", cwd: workdir(session), action: "list" }, GIT_TIMEOUT_MS)
+      .catch(rethrow);
+  }
+
+  /** Push, pop, apply or drop a stash; the answer is the resulting stash list. */
+  async stash(sessionId: string, req: GitStashRequest): Promise<GitStashList> {
+    const session = this.deps.repo.get(sessionId);
+    return this.runner(sessionId)
+      .request({ name: "git.stash", cwd: workdir(session), ...req }, GIT_TIMEOUT_MS)
       .catch(rethrow);
   }
 }

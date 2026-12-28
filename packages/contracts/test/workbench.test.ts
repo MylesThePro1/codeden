@@ -5,6 +5,8 @@ import {
   EditQueuedMessageRequest,
   EventEnvelope,
   GitPushRequest,
+  GitStashList,
+  GitStashRequest,
   QueuedMessage,
   QueuedMessageList,
   RestoreFilesRequest,
@@ -129,6 +131,20 @@ describe("workbench contracts", () => {
     for (const remote of ["--receive-pack=calc", "-o", "-"]) {
       expect([remote, GitPushRequest.safeParse({ remote }).success]).toEqual([remote, false]);
     }
+  });
+
+  it("round-trips the git stash request and result", () => {
+    roundTrip(GitStashRequest, { action: "push", message: "my stash" });
+    roundTrip(GitStashRequest, { action: "pop", index: 0 });
+    for (const action of ["list", "push", "drop", "apply"]) {
+      expect(GitStashRequest.safeParse({ action }).success).toBe(action !== "list");
+    }
+    expect(GitStashRequest.safeParse({ action: "pop", index: -1 }).success).toBe(false);
+    roundTrip(GitStashList, {
+      stashes: [{ index: 0, sha: "abc", message: "On main: x", createdAt: ts }],
+    });
+    const nothing = GitStashList.parse({ stashes: [], nothingToStash: true });
+    expect(nothing.nothingToStash).toBe(true);
   });
 
   it("carries runner exit reasons and the oneShot command", () => {
