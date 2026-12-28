@@ -352,7 +352,7 @@ function isHere(ctx: FactoryContext, projectId: string | undefined, provider: st
 export function builderFor(
   ctx: FactoryContext,
   project: Project | null,
-  item: Pick<FactoryItem, "type"> & { id?: string },
+  item: Pick<FactoryItem, "type"> & { id?: string; investigation?: FactoryItem["investigation"] },
   tuning: FactoryTuning,
   labels: readonly string[] = [],
 ): AgentWanted {
@@ -372,7 +372,7 @@ export function builderFor(
  * chosen, the rest on the builder.
  */
 export function builderWanted(
-  item: Pick<FactoryItem, "type"> & { id?: string },
+  item: Pick<FactoryItem, "type"> & { id?: string; investigation?: FactoryItem["investigation"] },
   tuning: Pick<
     FactoryTuning,
     | "builderProvider"
@@ -385,6 +385,10 @@ export function builderWanted(
     | "docsBuilderEffort"
     | "docsBuilderSpeed"
     | "builderLabelRules"
+    | "specProvider"
+    | "specModel"
+    | "specSpeed"
+    | "specEffort"
   >,
   labels: readonly string[] = [],
 ): AgentWanted {
@@ -404,6 +408,24 @@ export function builderWanted(
       model: tuning.docsBuilderModel,
       effort: tuning.docsBuilderEffort,
       speed: tuning.docsBuilderSpeed,
+    };
+  }
+  // Feature item at the Analyze step (no investigation yet): when 'Specs by' is configured,
+  // the analyze step runs on the spec agent (provider/model/effort/speed) instead of the
+  // builder's. Unset ('auto') keeps the builder-agent behavior.
+  if (
+    item.type === "feature" &&
+    !item.investigation &&
+    tuning.specProvider &&
+    tuning.specProvider !== "auto"
+  ) {
+    return {
+      provider: tuning.specProvider,
+      model: tuning.specModel,
+      effort: tuning.specEffort,
+      speed: tuning.specSpeed,
+      turn: item.id ? turnOf(item.id) : undefined,
+      own: true,
     };
   }
   return {
