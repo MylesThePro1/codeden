@@ -9,6 +9,17 @@ import {
 
 const parse = (value: unknown) => parseProjectConfig(JSON.stringify(value));
 
+describe("BuildCacheEnv", () => {
+  it("keeps the shared Go cache flag over a JSON round trip", () => {
+    const env = BuildCacheEnv.parse({ projectId: "p1", go: true });
+    expect(JSON.parse(JSON.stringify(env))).toEqual({ projectId: "p1", go: true });
+  });
+
+  it("rejects a Go cache flag that is not a boolean", () => {
+    expect(BuildCacheEnv.safeParse({ projectId: "p1", go: "yes" }).success).toBe(false);
+  });
+});
+
 describe("parseProjectConfig", () => {
   it("reads a valid file without problems", () => {
     const { config, problems } = parse({

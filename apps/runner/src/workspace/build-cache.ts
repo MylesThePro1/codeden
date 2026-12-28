@@ -20,6 +20,15 @@ export function buildCacheProcessEnv(
     mkdirSync(target, { recursive: true });
     added.CARGO_TARGET_DIR = target;
   }
+  if (cache.go) {
+    const projectCache = join(home, "cache", cache.projectId);
+    const build = join(projectCache, "gocache");
+    const modules = join(projectCache, "gomodcache");
+    mkdirSync(build, { recursive: true });
+    mkdirSync(modules, { recursive: true });
+    added.GOCACHE = build;
+    added.GOMODCACHE = modules;
+  }
   if (cache.gradle) {
     // A system property Gradle reads as its `org.gradle.caching`; the user's own options stay.
     const flag = "-Dorg.gradle.caching=true";

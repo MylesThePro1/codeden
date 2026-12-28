@@ -29,6 +29,7 @@ export function buildCacheEnv(
   const cache: BuildCacheEnv = {
     projectId: project.id,
     ...(config.sharedCargoTarget ? { cargo: true } : {}),
+    ...(config.sharedGoCache ? { go: true } : {}),
     ...(config.gradleBuildCache && !gradleCacheDisabled(project.path) ? { gradle: true } : {}),
     ...(config.sccache ? { sccache: true } : {}),
     ...(config.sharedTurbo ? { turbo: true } : {}),

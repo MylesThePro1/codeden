@@ -252,6 +252,7 @@ describe("keep going until checks pass (#371)", () => {
         sharedCargoTarget: true,
         gradleBuildCache: true,
         sharedTurbo: true,
+        sharedGoCache: true,
       }),
     );
     const id = c.newSession();
@@ -259,7 +260,7 @@ describe("keep going until checks pass (#371)", () => {
     await until(() => c.calls.some((r) => r.name === "check.run"));
     const run = c.calls.find((r) => r.name === "check.run");
     expect(run).toMatchObject({
-      buildCache: { projectId: project.id, cargo: true, gradle: true, turbo: true },
+      buildCache: { projectId: project.id, cargo: true, gradle: true, turbo: true, go: true },
     });
   });
 
