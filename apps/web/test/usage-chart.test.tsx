@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { BreakdownTable } from "@/components/usage/breakdown";
-import { DailyChart } from "@/components/usage/daily-chart";
+import { DailyChart, dayUsage } from "@/components/usage/daily-chart";
 import { modelIdentity } from "@/lib/model-names";
 
 const series = (key: string, tokens: number, costUsd = 0) => ({
@@ -49,4 +49,16 @@ it("draws one day as a bar whose parts open their sessions", () => {
 it("says why the cost chart is empty", () => {
   render(<DailyChart report={free} dimension="model" metric="cost" />);
   expect(screen.getByText(/every model used here was free/)).toBeTruthy();
+});
+
+it("lists only what ran that day, biggest first, with Other opened up", () => {
+  const other = {
+    ...series("__other", 9),
+    members: [
+      { label: "quiet", dailyCostUsd: [0], dailyTokens: [0] },
+      { label: "busy", dailyCostUsd: [0], dailyTokens: [90] },
+    ],
+  };
+  const rows = dayUsage([series(small, 25), series("unused", 0), other] as never, 0, "tokens");
+  expect(rows.map((r) => r.label)).toEqual(["busy", small]);
 });

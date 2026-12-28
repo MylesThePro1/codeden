@@ -293,6 +293,11 @@ export function* seriesOf(
       sessions: sum(rest.map((s) => s.sessions)),
       dailyCostUsd: days.map((_, i) => sum(rest.map((s) => s.dailyCostUsd[i] ?? 0))),
       dailyTokens: days.map((_, i) => sum(rest.map((s) => s.dailyTokens[i] ?? 0))),
+      members: rest.map((s) => ({
+        label: s.label,
+        dailyTokens: s.dailyTokens,
+        dailyCostUsd: s.dailyCostUsd.map((n) => Math.max(0, round(n))),
+      })),
     });
   }
   return kept.map((s) => ({

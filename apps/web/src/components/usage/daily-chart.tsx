@@ -1,6 +1,6 @@
-import type { UsageDimension, UsageReport } from "@codeden/contracts";
+import type { UsageDimension, UsageReport, UsageSeries } from "@codeden/contracts";
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { modelIdentity } from "@/lib/model-names";
 import { useResolvedTheme } from "@/stores/theme";
 import { axisMoney, longDay, money, shortDay, tokens } from "./format";
@@ -70,6 +70,18 @@ function DayBar({
       </div>
     </div>
   );
+}
+
+const DAY_ROWS = 15;
+
+/** What ran on one day, biggest first: "Other" is opened up, and anything unused is left out. */
+export function dayUsage(series: UsageSeries[], i: number, metric: ChartMetric) {
+  const at = (s: { dailyCostUsd: number[]; dailyTokens: number[] }) =>
+    (metric === "cost" ? s.dailyCostUsd[i] : s.dailyTokens[i]) ?? 0;
+  return series
+    .flatMap((s) => (s.members ?? [s]).map((m) => ({ label: m.label, key: s.key, value: at(m) })))
+    .filter((row) => row.value > 0)
+    .sort((a, b) => b.value - a.value);
 }
 
 /**
@@ -145,28 +157,33 @@ export function DailyChart({
         />
         <ChartTooltip
           cursor={{ fillOpacity: 0.5 }}
-          content={
-            <ChartTooltipContent
-              labelFormatter={(_, payload) => {
-                const day = (payload?.[0]?.payload as Row | undefined)?.day;
-                return day ? longDay(day) : "";
-              }}
-              formatter={(value, name, item) => (
-                <div className="flex w-full items-center gap-2">
-                  <span
-                    className="size-2.5 shrink-0 rounded-[3px]"
-                    style={{ background: item.color }}
-                  />
-                  <span className="text-muted-foreground">
-                    {nameOf(dimension, String(config[String(name)]?.label ?? name))}
-                  </span>
-                  <span className="ml-auto font-mono font-medium text-foreground tabular-nums">
-                    {format(Number(value))}
-                  </span>
-                </div>
-              )}
-            />
-          }
+          content={({ active, payload }) => {
+            const day = (payload?.[0]?.payload as Row | undefined)?.day;
+            if (!active || !day) return null;
+            const used = dayUsage(series, report.days.indexOf(day), metric);
+            const hidden = used.length - DAY_ROWS;
+            return (
+              <div className="grid min-w-52 gap-1.5 rounded-lg border border-border bg-popover px-2.5 py-1.5 text-xs shadow-xl">
+                <div className="font-medium">{longDay(day)}</div>
+                {used.length === 0 && <div className="text-muted-foreground">No usage</div>}
+                {used.slice(0, DAY_ROWS).map((row) => (
+                  <div key={`${row.key}:${row.label}`} className="flex w-full items-center gap-2">
+                    <span
+                      className="size-2.5 shrink-0 rounded-[3px]"
+                      style={{
+                        background: `var(--color-${seriesVar(series.findIndex((s) => s.key === row.key))})`,
+                      }}
+                    />
+                    <span className="text-muted-foreground">{nameOf(dimension, row.label)}</span>
+                    <span className="ml-auto pl-3 font-mono font-medium text-foreground tabular-nums">
+                      {format(row.value)}
+                    </span>
+                  </div>
+                ))}
+                {hidden > 0 && <div className="text-muted-foreground">and {hidden} more</div>}
+              </div>
+            );
+          }}
         />
         {series.map((s, j) => (
           <Bar

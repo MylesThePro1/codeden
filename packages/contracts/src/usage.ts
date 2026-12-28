@@ -171,6 +171,16 @@ export const UsageSeries = z.object({
   sessions: z.int().nonnegative(),
   dailyCostUsd: z.array(z.number().nonnegative()),
   dailyTokens: z.array(z.int().nonnegative()),
+  /** Only on the "Other" series: what it folds, so a day can name what ran that day. */
+  members: z
+    .array(
+      z.object({
+        label: z.string(),
+        dailyCostUsd: z.array(z.number().nonnegative()),
+        dailyTokens: z.array(z.int().nonnegative()),
+      }),
+    )
+    .optional(),
 });
 export type UsageSeries = z.infer<typeof UsageSeries>;
 
