@@ -1,9 +1,10 @@
-import type { Usage } from "@codeden/contracts";
+import type { Item, Usage } from "@codeden/contracts";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
-import { turns } from "../../db/schema";
+import { items, turns } from "../../db/schema";
 import { usageLedger } from "../../db/schema-usage";
+import { estimateTokens, itemText } from "./estimate";
 import { attribution, ledgerTokens, reportedCost } from "./ledger";
 
 const ADDITIVE = [
@@ -124,6 +125,108 @@ export function backfillUsageLedger(db: Db): number {
         added++;
       }
       return added;
+    }),
+  );
+}
+
+/**
+ * One-time backfill of estimated tokens: ledger turns that reported no token usage or cost
+ * get a tokenizer-style estimate from their transcript (prompt, context resent, output and
+ * tool results), flagged as estimated. Returns the number of turns updated.
+ */
+export function backfillEstimatedTokens(db: Db): number {
+  const candidates = db
+    .select({
+      sessionId: usageLedger.sessionId,
+      turnId: usageLedger.turnId,
+      updatedAt: usageLedger.updatedAt,
+    })
+    .from(usageLedger)
+    .where(
+      and(
+        eq(usageLedger.inputTokens, 0),
+        eq(usageLedger.outputTokens, 0),
+        eq(usageLedger.cacheReadTokens, 0),
+        eq(usageLedger.cacheWriteTokens, 0),
+        isNull(usageLedger.reportedCostUsd),
+        eq(usageLedger.tokensEstimated, false),
+      ),
+    )
+    .all();
+  if (candidates.length === 0) return 0;
+  const bySession = new Map<string, Map<string, string>>();
+  for (const c of candidates) {
+    const turnsOfSession = bySession.get(c.sessionId) ?? new Map<string, string>();
+    turnsOfSession.set(c.turnId, c.updatedAt);
+    bySession.set(c.sessionId, turnsOfSession);
+  }
+  return retryOnDatabaseBusy(() =>
+    db.transaction((tx) => {
+      let updated = 0;
+      for (const [sessionId, targets] of bySession) {
+        const rows = tx
+          .select({
+            turnId: turns.id,
+            threadId: turns.threadId,
+            startedAt: turns.startedAt,
+            data: items.data,
+          })
+          .from(turns)
+          .leftJoin(items, and(eq(items.sessionId, turns.sessionId), eq(items.turnId, turns.id)))
+          .where(eq(turns.sessionId, sessionId))
+          .orderBy(asc(turns.startedAt), asc(items.position), asc(items.id))
+          .all();
+        const contextByThread = new Map<string, number>();
+        let current:
+          | {
+              turnId: string;
+              threadId: string;
+              context: number;
+              output: number;
+              reasoning: number;
+            }
+          | undefined;
+        const finish = () => {
+          if (!current) return;
+          const { turnId, threadId, context, output, reasoning } = current;
+          const before = contextByThread.get(threadId) ?? 0;
+          contextByThread.set(threadId, before + context);
+          const updatedAt = targets.get(turnId);
+          if (updatedAt === undefined || (output === 0 && context === 0)) return;
+          tx.update(usageLedger)
+            .set({
+              inputTokens: before + context,
+              outputTokens: output,
+              reasoningTokens: reasoning,
+              tokensEstimated: true,
+              reportedCostUsd: null,
+              uncosted: null,
+              updatedAt,
+            })
+            .where(and(eq(usageLedger.sessionId, sessionId), eq(usageLedger.turnId, turnId)))
+            .run();
+          updated++;
+        };
+        for (const row of rows) {
+          if (current?.turnId !== row.turnId) {
+            finish();
+            current = {
+              turnId: row.turnId,
+              threadId: row.threadId,
+              context: 0,
+              output: 0,
+              reasoning: 0,
+            };
+          }
+          if (!row.data) continue;
+          const text = itemText(row.data as Item);
+          current.context += estimateTokens(text.context);
+          current.output += estimateTokens(text.output);
+          current.reasoning += estimateTokens(text.reasoning);
+        }
+        finish();
+      }
+      return updated;
     }),
   );
 }

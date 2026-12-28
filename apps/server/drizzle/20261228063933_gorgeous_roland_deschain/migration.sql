@@ -1,0 +1,1 @@
+ALTER TABLE `usage_ledger` ADD `tokens_estimated` integer DEFAULT false NOT NULL;

@@ -18,7 +18,7 @@ These integrations use the services’ own applications, accounts, credentials a
 
 ### Usage reporting
 
-The **Usage** page records usage reported by CodeDen sessions. Freepi sessions run through Pi and appear under Freepi; Freebuff reports token usage when its chat provides it. CodeDen also reads freecode and DeepAI Code usage from their local app databases, in read-only mode, and avoids duplicating turns already in CodeDen’s ledger. Those local reads cover the activity available in those app databases; they are not provider billing statements. The current Capy adapter does not emit usage events, so its sessions do not provide usage amounts to the report. Estimated or API-equivalent prices shown for free models are estimates, not charges.
+The **Usage** page records usage reported by CodeDen sessions. Freepi sessions run through Pi and appear under Freepi; Freebuff reports token usage when its chat provides it. Freecode reads its tokens from the app's own message store (read-only) and DeepAI Code reports the token total its CLI includes with the result. Capy and Freebuff turns whose provider reports no token usage get a tokenizer-style estimate from their transcript, marked "estimated" in the report; the same estimate covers past turns with no reported usage. CodeDen also reads freecode and DeepAI Code usage from their local app databases for chats it did not start, in read-only mode, and skips turns already in CodeDen’s ledger. Those local reads cover the activity available in those app databases; they are not provider billing statements. Estimated or API-equivalent prices shown for free models are estimates, not charges.
 
 ## Build and run this fork
 

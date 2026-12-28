@@ -97,7 +97,21 @@ export function TopSessionsTable({
               {s.turns}
             </TableCell>
             <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
-              {allUnreported(s) ? "Not reported" : tokens(s.tokens)}
+              {allUnreported(s) ? (
+                "Not reported"
+              ) : (
+                <>
+                  {tokens(s.tokens)}
+                  {s.estimatedTokenTurns > 0 && (
+                    <span
+                      className="ml-1 text-2xs opacity-70"
+                      title="Estimated from the transcript: the provider reports no token usage"
+                    >
+                      estimated
+                    </span>
+                  )}
+                </>
+              )}
             </TableCell>
             <TableCell className="py-2 text-right font-mono font-medium tabular-nums">
               {allUnreported(s) ? "Not reported" : money(s.costUsd, s.estimated)}

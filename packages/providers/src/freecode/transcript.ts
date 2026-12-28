@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import type { Item } from "@codeden/contracts";
+import type { Item, Usage } from "@codeden/contracts";
 import { contentText, diffsOf, type ToolState, toolCallItem } from "../opencode/items";
 import type { OcToolContent } from "../opencode/protocol";
 
@@ -75,6 +75,64 @@ export class FreecodeTranscript {
         this.close();
       }
       return [];
+    }
+  }
+
+  /**
+   * The turn's tokens from the app's assistant messages in this chat: the same per-call counts
+   * OpenCode reports, summed across the turn. Null when none of them carries token counts.
+   */
+  usage(): Usage | null {
+    if (this.broken) return null;
+    try {
+      this.db ??= new DatabaseSync(this.path, { readOnly: true, timeout: 200 });
+      this.at ??= this.find(this.db);
+      if (!this.at) return null;
+      const rows = this.db
+        .prepare(
+          `select data from session_message
+           where session_id = ? and type = 'assistant' and id >= ? order by id`,
+        )
+        .all(this.at.session, this.at.message) as { data: string }[];
+      let input = 0;
+      let output = 0;
+      let reasoning = 0;
+      let cacheRead = 0;
+      let cacheWrite = 0;
+      let cost = 0;
+      let found = false;
+      for (const row of rows) {
+        const data = JSON.parse(row.data) as {
+          tokens?: {
+            input?: unknown;
+            output?: unknown;
+            reasoning?: unknown;
+            cache?: { read?: unknown; write?: unknown };
+          };
+          cost?: unknown;
+        };
+        const tokens = data.tokens;
+        if (!tokens) continue;
+        found = true;
+        input += count(tokens.input);
+        output += count(tokens.output);
+        reasoning += count(tokens.reasoning);
+        cacheRead += count(tokens.cache?.read);
+        cacheWrite += count(tokens.cache?.write);
+        if (typeof data.cost === "number" && Number.isFinite(data.cost))
+          cost += Math.max(0, data.cost);
+      }
+      if (!found) return null;
+      return {
+        inputTokens: input,
+        outputTokens: output + reasoning,
+        cachedInputTokens: cacheRead,
+        cacheWriteTokens: cacheWrite,
+        reasoningTokens: reasoning,
+        ...(cost > 0 ? { costUsd: Math.round(cost * 1e8) / 1e8 } : {}),
+      };
+    } catch {
+      return null;
     }
   }
 
@@ -177,4 +235,9 @@ export class FreecodeTranscript {
     const item = toolCallItem(state, { cwd: this.cwd, mcpServers: [] });
     return item ? { key, done: ended, item } : undefined;
   }
+}
+
+/** A token count from the app's JSON, or zero when absent or not a number. */
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }

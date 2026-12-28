@@ -121,8 +121,8 @@ export function UsageTotals({ report }: { report: UsageReport }) {
 
 /** Notes under the totals when some turns could not be priced or reported no usage. */
 export function UnpricedNote({ report, className }: { report: UsageReport; className?: string }) {
-  const { unpricedTurns, unreportedTurns } = report.totals;
-  if (unpricedTurns === 0 && unreportedTurns === 0) return null;
+  const { unpricedTurns, unreportedTurns, estimatedTokenTurns } = report.totals;
+  if (unpricedTurns === 0 && unreportedTurns === 0 && estimatedTokenTurns === 0) return null;
   return (
     <div className={cn("space-y-1 text-2xs text-muted-foreground", className)}>
       {unpricedTurns > 0 && (
@@ -135,6 +135,12 @@ export function UnpricedNote({ report, className }: { report: UsageReport; class
         <p>
           {unreportedTurns} turns reported no token usage or cost from their provider; they count in
           turns and sessions only.
+        </p>
+      )}
+      {estimatedTokenTurns > 0 && (
+        <p>
+          {estimatedTokenTurns} turns' tokens are estimated from their transcript: their provider
+          reports no token usage.
         </p>
       )}
     </div>

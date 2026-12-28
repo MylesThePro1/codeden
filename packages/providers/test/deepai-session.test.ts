@@ -115,6 +115,28 @@ it("shows the work and the answer, then continues the same thread", async () => 
   await session.close();
 });
 
+it("reports the token usage the CLI's result line carries", async () => {
+  const session = await (
+    await adapter([
+      { type: "message_delta", messageId: "m1", text: "Done." },
+      {
+        type: "result",
+        status: "completed",
+        threadId: "thread-9",
+        usage: { inputTokens: 1200, outputTokens: 300 },
+      },
+    ])
+  ).openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Go"));
+  const seen = await untilEnd(events);
+  expect(seen.filter((e) => e.type === "usage.updated")).toMatchObject([
+    { type: "usage.updated", usage: { inputTokens: 1200, outputTokens: 300 } },
+  ]);
+  expect(seen.at(-1)?.type).toBe("turn.completed");
+  await session.close();
+});
+
 it("goes on with its folder's chat after a run that was cut off before it gave its id", async () => {
   const cutOff = await adapter([{ type: "start", threadId: null }], "process.exit(1);");
   const session = await cutOff.openSession(options());

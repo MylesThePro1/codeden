@@ -127,7 +127,21 @@ export function BreakdownTable({
                 </TableCell>
               )}
               <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
-                {notReported ? "Not reported" : tokens(s.tokens)}
+                {notReported ? (
+                  "Not reported"
+                ) : (
+                  <>
+                    {tokens(s.tokens)}
+                    {s.estimatedTokenTurns > 0 && (
+                      <span
+                        className="ml-1 text-2xs opacity-70"
+                        title="Estimated from the transcript: the provider reports no token usage"
+                      >
+                        estimated
+                      </span>
+                    )}
+                  </>
+                )}
               </TableCell>
               <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
                 {s.turns.toLocaleString("en-US")}

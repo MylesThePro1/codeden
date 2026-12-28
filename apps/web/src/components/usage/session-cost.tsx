@@ -112,6 +112,8 @@ export function SessionCostChip({
         <div className="tabular-nums">
           {t.turns} turns
           {!allUnreported(t) && ` · cache hit rate ${percent(t.cacheHitRate)}`}
+          {t.estimatedTokenTurns > 0 &&
+            ` · ${t.estimatedTokenTurns} turns estimated from transcript`}
         </div>
         <div className="max-w-64 opacity-70">
           {allUnreported(t)
@@ -138,5 +140,5 @@ export function useTurnCostText(sessionId: string, turnId: string): string | nul
     turn.costSource === "unpriced" && total > 0
       ? NOT_PRICED
       : `${money(turn.costUsd, turn.costSource === "estimated")}${turn.unpriced ? ", part not priced" : ""}`;
-  return `${cost} · ${tokens(total)} tokens`;
+  return `${cost} · ${tokens(total)} tokens${turn.tokensEstimated ? " (estimated)" : ""}`;
 }

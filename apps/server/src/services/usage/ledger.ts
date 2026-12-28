@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { automationRuns, projects, sessions, turns } from "../../db/schema";
 import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
 import type { Tx } from "../../events/projection-db";
+import { estimateStoredTurn } from "./estimate";
 
 /** Who started a session, in report terms. Software- and dark-factory work is `factory`. */
 export function sourceOf(
@@ -125,6 +126,50 @@ export function applyTurnLedger(
 }
 
 /**
+ * Estimates a turn's tokens from its transcript when the turn ended without any reported
+ * usage (providers that report none), and marks the ledger row as estimated. A turn whose
+ * provider reported token counts or a cost is left alone.
+ */
+export function applyEstimatedUsage(
+  tx: Tx,
+  turn: { sessionId: string; threadId: string; turnId: string; ts: string },
+): void {
+  const row = tx
+    .select({
+      inputTokens: usageLedger.inputTokens,
+      outputTokens: usageLedger.outputTokens,
+      cacheReadTokens: usageLedger.cacheReadTokens,
+      cacheWriteTokens: usageLedger.cacheWriteTokens,
+      reportedCostUsd: usageLedger.reportedCostUsd,
+    })
+    .from(usageLedger)
+    .where(and(eq(usageLedger.sessionId, turn.sessionId), eq(usageLedger.turnId, turn.turnId)))
+    .get();
+  if (
+    row &&
+    (row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens > 0 ||
+      row.reportedCostUsd !== null)
+  ) {
+    return;
+  }
+  const estimate = estimateStoredTurn(tx, turn.sessionId, turn.turnId);
+  if (!estimate) return;
+  if (!row) applyTurnLedger(tx, turn);
+  tx.update(usageLedger)
+    .set({
+      inputTokens: estimate.inputTokens,
+      outputTokens: estimate.outputTokens,
+      reasoningTokens: estimate.reasoningTokens,
+      tokensEstimated: true,
+      reportedCostUsd: null,
+      uncosted: null,
+      updatedAt: turn.ts,
+    })
+    .where(and(eq(usageLedger.sessionId, turn.sessionId), eq(usageLedger.turnId, turn.turnId)))
+    .run();
+}
+
+/**
  * Ledger projection for one `usage.updated` (§12.6), run inside the append transaction. A
  * report with a turn id upserts that turn's row with the turn's usage so far (providers
  * report per-turn figures); rate-limit windows are kept per window id as their latest reading,
@@ -141,6 +186,8 @@ export function applyUsageReport(tx: Tx, report: UsageReport): void {
         threadId: report.threadId,
         ...who,
         ...ledgerTokens(usage),
+        // A provider report replaces any estimate the turn had from its transcript.
+        tokensEstimated: false,
         reportedCostUsd: reportedCost(usage),
         uncosted: usage.uncosted?.length ? usage.uncosted : null,
         ts: report.ts,

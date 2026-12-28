@@ -344,6 +344,55 @@ describe("Pi sessions", () => {
     });
   });
 
+  it("keeps usage Pi sends on message_update or turn_end when a message has none on its end", async () => {
+    const { reader } = await open([
+      { event: { type: "message_start", message: { role: "assistant", content: [] } } },
+      {
+        event: {
+          type: "message_update",
+          usage: { input: 72, output: 9, cacheRead: 0, cacheWrite: 0 },
+          assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "Ok." },
+        },
+      },
+      {
+        event: {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            provider: "anthropic",
+            model: "claude-sonnet-4-20250514",
+            content: [{ type: "text", text: "Ok." }],
+            stopReason: "stop",
+          },
+        },
+      },
+      { settle: true },
+    ]);
+    const events = await reader.turn("Hi");
+    expect(events.filter((e) => e.type === "usage.updated").at(-1)).toMatchObject({
+      usage: { inputTokens: 72, outputTokens: 9 },
+    });
+
+    const turnEnd = await open([
+      { event: { type: "message_start", message: { role: "assistant", content: [] } } },
+      {
+        event: {
+          type: "turn_end",
+          message: {
+            role: "assistant",
+            content: [],
+            usage: { input: 30, output: 4, cacheRead: 0, cacheWrite: 0 },
+          },
+        },
+      },
+      { settle: true },
+    ]);
+    const second = await turnEnd.reader.turn("Hi again");
+    expect(second.filter((e) => e.type === "usage.updated").at(-1)).toMatchObject({
+      usage: { inputTokens: 30, outputTokens: 4 },
+    });
+  });
+
   it("streams text, thinking and tool activity into items", async () => {
     const { reader } = await open([
       { event: { type: "message_start", message: { role: "assistant", content: [] } } },

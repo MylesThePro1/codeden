@@ -346,6 +346,68 @@ it("shows each step the agent takes in the app, and hides the helper's own calls
   db.close();
 }, 20_000);
 
+it("reports the turn's tokens from the app's assistant messages", async () => {
+  const folder = join(home, "native", "data", "opencode");
+  await mkdir(folder, { recursive: true });
+  const db = new DatabaseSync(join(folder, "opencode.db"));
+  db.exec(`create table session_message (id text primary key, session_id text, type text, data text);
+    create table session_part (message_id text, session_id text, ordinal integer, type text,
+      time_created integer, time_updated integer, data text, primary key (message_id, ordinal));`);
+  const tokens = (input: number, output: number, reasoning: number) =>
+    JSON.stringify({
+      time: { completed: Date.now() },
+      tokens: { input, output, reasoning, cache: { read: 300, write: 50 } },
+      cost: 0,
+    });
+  const session = await adapter().openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  const waiting = agent("wait", "helium");
+  await session.send(input("Fix the title"));
+  const shown = await waiting;
+  const id = idOf(shown);
+  const now = Date.now();
+  let count = 0;
+  const say = (message: string) =>
+    db
+      .prepare("insert into session_message values (?, 'chat', 'assistant', ?)")
+      .run(`m${++count}`, message);
+  say(tokens(1000, 100, 20));
+  db.prepare("insert into session_part values ('m1', 'chat', 0, 'tool', ?, ?, ?)").run(
+    now,
+    now,
+    JSON.stringify({
+      type: "tool",
+      name: "shell",
+      state: {
+        status: "completed",
+        input: { command: "wait" },
+        content: [{ type: "text", text: shown }],
+      },
+    }),
+  );
+  await agent("say", id, "Looking.");
+  say(tokens(500, 50, 10));
+  db.prepare("insert into session_part values ('m2', 'chat', 0, 'text', ?, ?, ?)").run(
+    now,
+    now,
+    JSON.stringify({ type: "text", text: "Looking." }),
+  );
+  await agent("done", id, "All set.");
+  const seen = await untilEnd(events);
+  expect(seen.at(-1)?.type).toBe("turn.completed");
+  expect(seen.filter((e) => e.type === "usage.updated").at(-1)).toMatchObject({
+    usage: {
+      inputTokens: 1500,
+      outputTokens: 180,
+      cachedInputTokens: 600,
+      cacheWriteTokens: 100,
+      reasoningTokens: 30,
+    },
+  });
+  await session.close();
+  db.close();
+}, 20_000);
+
 it("counts the chats listening for a model", async () => {
   const waits = [agent("wait", "helium", "a"), agent("wait", "helium", "b")];
   await Promise.all(waits);

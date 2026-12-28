@@ -19,6 +19,7 @@ import type {
   PiSessionEvent,
   PiStreamEvent,
   PiToolResult,
+  PiUsage,
 } from "./protocol";
 import { failureOf, stopReasonOf } from "./text";
 import { PiTurnUsage } from "./usage";
@@ -126,10 +127,17 @@ export class PiEventMapper {
         this.onMessageStart(event.message);
         return;
       case "message_update":
-        this.onMessageUpdate(event.assistantMessageEvent);
+        this.onMessageUpdate(event.assistantMessageEvent, event.usage);
         return;
       case "message_end":
         this.onMessageEnd(event.message);
+        return;
+      case "turn_end":
+        // Some Pi providers report usage on the turn's final message even without a message_end
+        // usage (or only on message_update): keep what it gives so the turn is never left bare.
+        if (event.message?.role === "assistant" && event.message.usage) {
+          this.usage.set(this.messageIndex, event.message.usage);
+        }
         return;
       case "tool_execution_start":
         this.onToolStart(event.toolCallId, event.toolName, event.args ?? {});
@@ -251,7 +259,8 @@ export class PiEventMapper {
     return item;
   }
 
-  private onMessageUpdate(update: PiStreamEvent | undefined): void {
+  private onMessageUpdate(update: PiStreamEvent | undefined, usage?: PiUsage): void {
+    if (this.turnId && usage) this.usage.set(this.messageIndex, usage);
     const ctx = this.ctx();
     if (!ctx || !update) return;
     switch (update.type) {

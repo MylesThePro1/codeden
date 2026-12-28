@@ -180,6 +180,15 @@ export class FreecodeSession implements ProviderSession {
     try {
       return await this.follow(turn, job, model, transcript, said);
     } finally {
+      const usage = transcript.usage();
+      if (usage) {
+        this.events.push({
+          type: "usage.updated",
+          threadId: this.threadId,
+          turnId: turn.id,
+          usage,
+        });
+      }
       transcript.close();
     }
   }

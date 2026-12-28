@@ -16,7 +16,7 @@ import { ingestRunnerEvents } from "../src/events/ingest-batch";
 import { applyProjection } from "../src/events/projector";
 import { EventStore } from "../src/events/store";
 import { dayStart } from "../src/services/usage/aggregate";
-import { backfillUsageLedger } from "../src/services/usage/backfill";
+import { backfillEstimatedTokens, backfillUsageLedger } from "../src/services/usage/backfill";
 import { findPrice } from "../src/services/usage/prices";
 import { UsageService } from "../src/services/usage/usage-service";
 import { sampleSession } from "./helpers";
@@ -587,6 +587,96 @@ describe("a provider that reports no usage", () => {
       { turnId: "u1", inputTokens: M, costUsd: 1, unreported: false },
     ]);
     expect(usage.turnsOf(new Set(["s1"]))).toHaveLength(1);
+  });
+});
+
+describe("estimated tokens from the transcript", () => {
+  const userText = (id: string, text: string): AgentEvent => ({
+    type: "item.completed",
+    threadId: "t",
+    turnId: id,
+    item: {
+      id: `u-${id}`,
+      kind: "user_message",
+      status: "completed",
+      input: { text, attachments: [] },
+    },
+  });
+  const assistantText = (id: string, text: string): AgentEvent => ({
+    type: "item.completed",
+    threadId: "t",
+    turnId: id,
+    item: { id: `a-${id}`, kind: "assistant_message", status: "completed", text },
+  });
+
+  it("records a provider's unreported turn tokens, flagged estimated, in the totals", async () => {
+    const { usage, emit, report } = setup();
+    emit(
+      { type: "turn.started", threadId: "t", turnId: "u1" },
+      userText("u1", "Please fix the login bug in checkout."),
+      assistantText("u1", "I fixed the login bug and added a regression test for it."),
+      { type: "turn.completed", threadId: "t", turnId: "u1", stopReason: "end_turn" },
+    );
+    const day = usage.today();
+    const totals = (await usage.report({ from: day, to: day } as UsageQuery)).totals;
+    expect(totals).toMatchObject({ turns: 1, unreportedTurns: 0, estimatedTokenTurns: 1 });
+    expect(totals.inputTokens).toBeGreaterThan(0);
+    expect(totals.outputTokens).toBeGreaterThan(0);
+    const session = await usage.sessionUsage("s1");
+    expect(session.turns).toMatchObject([{ turnId: "u1", tokensEstimated: true }]);
+
+    // A second turn re-reads the conversation, so its input counts the context again.
+    emit(
+      { type: "turn.started", threadId: "t", turnId: "u2" },
+      userText("u2", "Thanks, now check the tests."),
+      assistantText("u2", "All tests pass."),
+      { type: "turn.completed", threadId: "t", turnId: "u2", stopReason: "end_turn" },
+    );
+    const both = (await usage.sessionUsage("s1")).turns;
+    expect(both[1]?.inputTokens ?? 0).toBeGreaterThan(both[0]?.inputTokens ?? 0);
+
+    // A provider's own report replaces the estimate.
+    report("u1", { inputTokens: 100, outputTokens: 20 });
+    const after = await usage.sessionUsage("s1");
+    expect(after.turns.find((t) => t.turnId === "u1")).toMatchObject({
+      inputTokens: 100,
+      outputTokens: 20,
+    });
+    expect(after.turns.find((t) => t.turnId === "u1")?.tokensEstimated).toBeUndefined();
+    expect(after.totals.estimatedTokenTurns).toBe(1);
+  });
+
+  it("backfills estimated tokens for past turns in the ledger", () => {
+    const database = openDatabase(":memory:");
+    open.push(database);
+    const store = new EventStore(database.db);
+    const session = { ...sampleSession, provider: "capy", model: "particle/particle-1" };
+    store.append([{ type: "session.created", sessionId: "s1", payload: { session } }]);
+    const emit = (...events: AgentEvent[]) =>
+      store.append(events.map((e) => agentEventToNewEvent("s1", e)));
+    emit(
+      { type: "thread.started", thread: { id: "t" } },
+      { type: "turn.started", threadId: "t", turnId: "u1" },
+      userText("u1", "Do the thing please"),
+      assistantText("u1", "Done and verified."),
+      { type: "turn.completed", threadId: "t", turnId: "u1", stopReason: "end_turn" },
+    );
+    // A row as written before estimates existed.
+    database.client
+      .prepare(
+        "UPDATE usage_ledger SET input_tokens = 0, output_tokens = 0, reasoning_tokens = 0, tokens_estimated = 0",
+      )
+      .run();
+    expect(backfillEstimatedTokens(database.db)).toBe(1);
+    expect(backfillEstimatedTokens(database.db)).toBe(0);
+    const row = database.client
+      .prepare(
+        "SELECT input_tokens, output_tokens, tokens_estimated FROM usage_ledger WHERE turn_id = 'u1'",
+      )
+      .get() as { input_tokens: number; output_tokens: number; tokens_estimated: number };
+    expect(row.tokens_estimated).toBe(1);
+    expect(row.input_tokens).toBeGreaterThan(0);
+    expect(row.output_tokens).toBeGreaterThan(0);
   });
 });
 
