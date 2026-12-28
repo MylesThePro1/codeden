@@ -447,6 +447,16 @@ export const SessionStartMeta = z.object({
     .optional(),
   /** Worktree setup commands (`.codeden/project.json`) and their output, in order. */
   setup: z.array(SetupStep).optional(),
+  /** How "auto" model routing resolved this start (#574). */
+  modelRoute: z
+    .object({
+      task: z.string(),
+      source: z.enum(["rule", "measured", "default"]),
+      reason: z.string(),
+      provider: ProviderId,
+      model: z.string().nullable(),
+    })
+    .optional(),
 });
 export type SessionStartMeta = z.infer<typeof SessionStartMeta>;
 

@@ -5,6 +5,7 @@ import {
   messageFrom,
   type Project,
   ProviderId,
+  projectBlocksTraining,
   ReasoningEffort,
   SessionStatus,
   StartedBy,
@@ -13,7 +14,14 @@ import {
   WorkKey,
 } from "@codeden/contracts";
 import { z } from "zod";
+import type { AppServices } from "../../../services/container";
 import { errorMessage } from "../../../services/errors";
+import { modelTrainingOf } from "../../../services/providers/model-data-policy";
+import {
+  resolveTaskRoute,
+  type TaskRouteCandidate,
+  type TaskRouteOutcome,
+} from "../../../services/providers/task-router";
 import { defineTool, ToolError } from "../../define";
 import { agentSessionOf, compactSession, compactWork, projectFor } from "../shared/helpers";
 import { describeProviderParam, fallbackProvider } from "../shared/provider-choices";
@@ -25,6 +33,76 @@ const issueUrl = (project: Project, number: number) =>
   project.kind === "github"
     ? `https://github.com/${project.github.owner}/${project.github.repo}/issues/${number}`
     : localWorkUrl(project.id, number);
+
+async function resolveAutoModel(
+  services: AppServices,
+  project: Project,
+  opts: {
+    roleDefault: { provider: string; model: string | null } | null;
+    provider?: string;
+  },
+): Promise<{
+  provider: string;
+  model: string | null;
+  source: "rule" | "measured" | "default";
+  reason: string;
+  task: string;
+} | null> {
+  // Kept local to the PM start path; no inference, no network.
+  const task = "feature";
+  const routing = services.settings.get().providers.taskRouting;
+  const candidates: TaskRouteCandidate[] = [];
+  for (const info of services.runner.providers()) {
+    if (opts.provider && info.id !== opts.provider) continue;
+    for (const m of info.models) {
+      if (m.id === "default") continue;
+      const unavailable = services.factory.modelUnavailable(info.id, m.id);
+      const reason = (unavailable?.reason ?? "").toLowerCase();
+      const benched = reason.includes("bench");
+      candidates.push({
+        provider: info.id,
+        model: m.id,
+        mayTrain: modelTrainingOf(info, m.id) === "may-train",
+        benched,
+        limited: Boolean(unavailable) && !benched,
+        supportsReadOnly: info.capabilities.readOnly === true,
+      });
+    }
+  }
+
+  let outcomes: TaskRouteOutcome[] = [];
+  try {
+    const sc = await services.factory.scorecard(project.id, 30);
+    outcomes = sc.builders.flatMap((r) =>
+      r.builder
+        ? [
+            {
+              provider: r.builder.provider,
+              model: r.builder.model,
+              finished: r.finished,
+              merged: r.merged,
+              failed: r.failed,
+              firstPass: r.firstPass,
+              reverted: r.reverted,
+            },
+          ]
+        : [],
+    );
+  } catch {
+    // No scorecard data: resolver falls through to rules/default.
+  }
+
+  const result = resolveTaskRoute({
+    task,
+    settings: routing,
+    candidates,
+    outcomes,
+    roleDefault: opts.roleDefault,
+    blocksTraining: projectBlocksTraining(project),
+    requireReadOnly: false,
+  });
+  return result ? { ...result, task } : null;
+}
 
 /** `list_sessions` (§8.4, always loaded): the project's agent sessions. */
 export const listSessions = defineTool({
@@ -93,7 +171,13 @@ export const startSession = defineTool({
     title: z.string().trim().min(1).max(200).optional(),
     issueNumber: z.int().positive().optional(),
     provider: ProviderId.optional(),
-    model: z.string().min(1).optional(),
+    model: z
+      .string()
+      .min(1)
+      .optional()
+      .describe(
+        'Model id, or "auto" to resolve through task routing (rules/measured/default) without starting inference',
+      ),
     effort: ReasoningEffort.optional(),
     largeContext: z
       .boolean()
@@ -117,8 +201,41 @@ export const startSession = defineTool({
     const named = input.provider === "auto" ? undefined : input.provider;
     const startsNothing =
       input.conflict?.resolution === "join" || input.conflict?.resolution === "skip";
-    const provider =
-      named ?? (startsNothing ? undefined : await fallbackProvider(services, project));
+    let provider = named ?? (startsNothing ? undefined : await fallbackProvider(services, project));
+    let model = input.model;
+    let modelRoute:
+      | {
+          task: string;
+          source: "rule" | "measured" | "default";
+          reason: string;
+          provider: string;
+          model: string | null;
+        }
+      | undefined;
+
+    // model:"auto" resolves through the task-routing resolver (no inference/network). The
+    // resolved provider/model is recorded on start meta and the reason is returned as a notice.
+    if (model === "auto" && !startsNothing) {
+      const resolved = await resolveAutoModel(services, project, {
+        roleDefault: provider ? { provider, model: null } : null,
+        provider: named,
+      });
+      if (resolved) {
+        provider = resolved.provider;
+        model = resolved.model ?? undefined;
+        modelRoute = {
+          task: resolved.task,
+          source: resolved.source,
+          reason: resolved.reason,
+          provider: resolved.provider,
+          model: resolved.model,
+        };
+      } else {
+        // No eligible route: fall back to the normal default-provider start (no model pinned).
+        model = undefined;
+      }
+    }
+
     const issue =
       input.issueNumber && tracksWork(project)
         ? { number: input.issueNumber, url: issueUrl(project, input.issueNumber) }
@@ -127,7 +244,7 @@ export const startSession = defineTool({
       projectId,
       role: "agent",
       provider,
-      model: input.model,
+      model,
       effort: input.effort,
       largeContext: input.largeContext,
       purpose: input.purpose,
@@ -143,6 +260,19 @@ export const startSession = defineTool({
       conflict: input.conflict,
     });
     const result = await services.sessions.start(req);
+    if (modelRoute && "sessionId" in result) {
+      services.sessionRepo.setStartMeta(result.sessionId, (meta) => ({
+        ...(meta ?? {
+          workspaceMode: "worktree" as const,
+          workspaceFallback: null,
+          forced: null,
+          queuedBehind: [],
+        }),
+        modelRoute,
+      }));
+      const notice = `Auto (measured): ${modelRoute.reason}`;
+      return { ...result, modelRoute, notice };
+    }
     switch (result.status) {
       case "started":
         return { status: "started", sessionId: result.sessionId };
