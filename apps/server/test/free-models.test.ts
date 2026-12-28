@@ -179,6 +179,23 @@ describe("free-models-only enforcement", () => {
     ).toEqual({ provider: "fake", model: "free-2", effort: null });
   });
 
+  it("role fallback keeps a named approved paid model, and never picks it unnamed", () => {
+    const provider = catalog("pi");
+    provider.models = [
+      { ...provider.models[0], id: "opencode-go/glm-5.3", free: false, isDefault: true },
+    ] as ProviderInfo["models"];
+    const glm = { provider: "pi", model: "opencode-go/glm-5.3" };
+    const opts = {
+      providers: [provider],
+      ready: null,
+      limited: {},
+      now: Date.now(),
+      approvedPaidModels: [glm.model],
+    };
+    expect(pickTarget({ ...opts, preferred: [glm] })).toMatchObject(glm);
+    expect(pickTarget({ ...opts, preferred: [] })).toBeNull();
+  });
+
   it("saved default: a paid default is refused, a free one saved as its full id", () => {
     const providers = [catalog()];
     expect(() =>

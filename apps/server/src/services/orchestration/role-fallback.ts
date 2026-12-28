@@ -155,9 +155,11 @@ export function pickTarget(opts: {
    * skipped, so a large conversation never moves to a model it can't fit in.
    */
   minContext?: number;
+  /** The paid models the owner approved: allowed for a named (preferred) target only. */
+  approvedPaidModels?: readonly string[];
 }): ModelTarget | null {
   const loaded = new Map(opts.providers.map((p) => [p.id, p]));
-  const usable = (target: ModelTarget): ModelTarget | null => {
+  const usable = (target: ModelTarget, approved?: readonly string[]): ModelTarget | null => {
     const provider = loaded.get(target.provider);
     if (!provider) return null;
     if (opts.readOnly && provider.capabilities.readOnly !== true) return null;
@@ -179,7 +181,7 @@ export function pickTarget(opts: {
           provider.models.find((m) => m.isDefault) ??
           provider.models[0])
         : undefined;
-    if (provider.models.length > 0 && freeModelBlockReason(entry, provider.id) !== null)
+    if (provider.models.length > 0 && freeModelBlockReason(entry, provider.id, approved) !== null)
       return null;
     // Free but unable to run now (its service is signed out, nobody answers for it).
     if (entry?.unavailable) return null;
@@ -189,7 +191,7 @@ export function pickTarget(opts: {
     return { provider: target.provider, model: target.model, effort: target.effort ?? null };
   };
   for (const target of opts.preferred) {
-    const found = usable(target);
+    const found = usable(target, opts.approvedPaidModels);
     if (found) return found;
   }
   if (opts.strictPreferred) return null;
