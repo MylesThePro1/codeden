@@ -75,11 +75,12 @@ export class SessionLifecycle {
 
   /** The armed queue drain (at the earliest retry time, or 30 s at most). */
   private admissionTimer?: NodeJS.Timeout;
-  /** The 30 s sweep of starts that made no progress (#5), separate from the queue drain. */
+  /** The 30 s sweep of starts that made no progress on a real step (#5), separate from the queue drain. */
   private sweepTimer?: NodeJS.Timeout;
   start(): void {
-    // A start that made no progress for 10 minutes explains itself and offers Retry (#5), and
-    // a queued message whose nudge was lost is reconciled instead of waiting forever.
+    // A start that made no progress for 10 minutes on a real step explains itself and offers
+    // Retry (#5; a live wait for a start slot never counts, #633), and a queued message whose
+    // nudge was lost is reconciled instead of waiting forever.
     this.sweepTimer = setInterval(() => {
       this.deps.sessions.sweepStalledStarts();
       void this.deps.sessions.reconcileQueued().catch(() => undefined);

@@ -728,13 +728,15 @@ export class SessionService {
   }
 
   /**
-   * A start that made no progress for 10 minutes explains itself, fails, and gets a Retry
-   * item (#5); Retry continues the same session, never a second one.
+   * A start that made no progress for 10 minutes on a real step (workspace, setup, opening)
+   * explains itself, fails, and gets a Retry item (#5); Retry continues the same session,
+   * never a second one. A live start waiting for a free start slot is left alone (#633).
    */
   sweepStalledStarts(): void {
     sweepStarts({
       repo: this.deps.repo,
       inbox: this.deps.inbox,
+      live: (id) => this.deps.launcher.isStarting?.(id) === true,
       cancel: (id) => void this.deps.launcher.cancel?.(id, "superseded"),
     });
   }

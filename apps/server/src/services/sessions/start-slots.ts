@@ -21,9 +21,9 @@ export interface AcquireStartSlot {
   /** Told how many starts are ahead, once, when this one ends up waiting. */
   onWait?: (ahead: number) => void;
   /**
-   * Ends the wait: a start whose session was stopped, or that ran out of its deadline, must
-   * leave the line instead of taking a slot later and opening then. A slot granted in the
-   * same instant is passed on, never leaked.
+   * Ends the wait: a start whose session was stopped, archived or superseded must leave the
+   * line instead of taking a slot later and opening then. A slot granted in the same instant
+   * is passed on, never leaked.
    */
   signal?: AbortSignal;
 }

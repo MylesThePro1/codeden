@@ -5,13 +5,16 @@ import { McpTokenStore } from "../src/mcp/tokens";
 import type { ProjectService } from "../src/services/projects/project-service";
 import type { RunnerPort } from "../src/services/runner-port";
 import { type LauncherDeps, SessionLauncher } from "../src/services/sessions/launcher";
+import { sweepStalledStarts } from "../src/services/sessions/start-progress";
 import { StartSlots } from "../src/services/sessions/start-slots";
 import { createGithubEnv, type GithubEnv } from "./support/github-env";
 
 /**
- * A start can never be eternal (#5): a step that hangs hits its budget, the slot is released,
- * the session fails once with a clear reason, a second start of the same session never runs,
- * Retry starts the same session again, and the queue serves projects in order.
+ * A start's real steps can never be eternal (#5): a step that hangs hits its budget, the slot is
+ * released, the session fails once with a clear reason, a second start of the same session never
+ * runs, Retry starts the same session again, and the queue serves projects in order. Waiting for
+ * a start slot has no deadline (#633): queued starts stay queued past every timeout and start as
+ * slots free.
  */
 
 type Command = RunnerCommandOf<RunnerCommandName>;
@@ -95,10 +98,7 @@ describe("a start's deadline (#5)", () => {
         return {};
       },
     });
-    const launcher = launcherWith(runner, {
-      startHardTimeoutMs: 100,
-      startQueueTimeoutMs: 50,
-    });
+    const launcher = launcherWith(runner, { startHardTimeoutMs: 100 });
     const session = env.addSession({ status: "starting" });
     void launcher.launch(session.id, { workspace: { mode: "worktree" } });
     await vi.advanceTimersByTimeAsync(0);
@@ -125,27 +125,117 @@ describe("a start's deadline (#5)", () => {
     expect(calls).not.toContain("session.start");
   });
 
-  it("bounds the wait for a slot, and a cancelled wait never opens later", async () => {
+  it("keeps a start waiting for a slot past every timeout, then starts it when the slot frees", async () => {
     vi.useFakeTimers();
     const held = await slots.acquire("r1");
     const { runner, calls } = fakeRunner();
-    const launcher = launcherWith(runner, {
-      startQueueTimeoutMs: 100,
-      startHardTimeoutMs: 10_000,
-    });
+    const launcher = launcherWith(runner, { startHardTimeoutMs: 10_000 });
     const session = env.addSession({ status: "starting" });
-    void launcher.launch(session.id, { workspace: { mode: "worktree" } });
+    const launching = launcher.launch(session.id, { workspace: { mode: "worktree" } });
     await vi.advanceTimersByTimeAsync(0);
     expect(env.repo.get(session.id).workspace?.starting?.step).toBe("waiting");
     expect(slots.waitingFor("r1")).toBe(1);
 
-    await vi.advanceTimersByTimeAsync(100);
-    expect(env.repo.get(session.id).status).toBe("failed");
-    // It left the line: the slot it would have taken goes to the next start.
+    // Past the old queue budget (5-15 min), the no-progress window (10 min) and the hard wall
+    // (30 min): the wait still never fails the start, and the queue still holds it.
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    expect(env.repo.get(session.id).status).toBe("starting");
+    expect(env.repo.get(session.id).workspace?.starting).toMatchObject({ step: "waiting" });
+    expect(env.inbox.list({ sessionId: session.id })).toHaveLength(0);
+    expect(slots.waitingFor("r1")).toBe(1);
+
+    held();
+    await launching;
+    expect(env.repo.get(session.id).status).toBe("idle");
+    expect(env.repo.get(session.id).workspace?.starting).toBeUndefined();
+    expect(calls).toContain("workspace.prepare");
+    expect(calls).toContain("session.start");
+  });
+
+  it("takes a stopped queued start out of the line, and it never opens", async () => {
+    vi.useFakeTimers();
+    const held = await slots.acquire("r1");
+    const { runner, calls } = fakeRunner();
+    const launcher = launcherWith(runner);
+    const session = env.addSession({ status: "starting" });
+    const launching = launcher.launch(session.id, { workspace: { mode: "worktree" } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slots.waitingFor("r1")).toBe(1);
+
+    // Stop cancels the attempt: the wait ends, it leaves the line, and nothing opens.
+    expect(launcher.cancel(session.id, "stopped")).toBe(true);
+    await launching;
     expect(slots.waitingFor("r1")).toBe(0);
     held();
     expect(slots.busy("r1")).toBe(false);
     expect(calls).not.toContain("workspace.prepare");
+    expect(calls).not.toContain("session.start");
+    expect(env.inbox.list({ sessionId: session.id })).toHaveLength(0);
+  });
+
+  it("keeps more queued starts than slots queued past every timeout, and opens them in order", async () => {
+    vi.useFakeTimers();
+    const held = await slots.acquire("r1");
+    const order: string[] = [];
+    const { runner } = fakeRunner({
+      "session.start": (command) => {
+        if (command.name !== "session.start") return Promise.resolve({});
+        order.push(command.sessionId);
+        return Promise.resolve({ resumeToken: `resume-${command.sessionId}` });
+      },
+    });
+    // Default hard wall (30 min): each start's hard clock counts from its slot, so the ones
+    // queued behind the held slot outlast it while they wait.
+    const launcher = launcherWith(runner);
+    const first = env.addSession({ status: "starting" });
+    const second = env.addSession({ status: "starting" });
+    const third = env.addSession({ status: "starting" });
+    const fourth = env.addSession({ status: "starting" });
+    const sessions = [first, second, third, fourth];
+    const launches = sessions.map((s) =>
+      launcher.launch(s.id, { workspace: { mode: "worktree" } }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(slots.waitingFor("r1")).toBe(4);
+    expect(env.repo.get(first.id).workspace?.starting).toMatchObject({ step: "waiting" });
+    expect(env.repo.get(fourth.id).workspace?.starting).toMatchObject({
+      step: "waiting",
+      detail: "3 starts ahead",
+    });
+
+    // Past the old queue budget (15 min), the no-progress window (10 min) and the hard wall
+    // (30 min): every queued start is still in line and the sweep leaves them all alone.
+    await vi.advanceTimersByTimeAsync(31 * 60_000);
+    expect(
+      sweepStalledStarts({
+        repo: env.repo,
+        inbox: env.inbox,
+        live: (id) => launcher.isStarting(id),
+        cancel: (id) => void launcher.cancel(id, "superseded"),
+      }),
+    ).toEqual([]);
+    for (const s of sessions) {
+      const current = env.repo.get(s.id);
+      expect(current.status).toBe("starting");
+      expect(current.workspace?.starting).toMatchObject({ step: "waiting" });
+      expect(current.workspace?.starting?.stalled).toBeUndefined();
+      expect(env.inbox.list({ sessionId: s.id })).toHaveLength(0);
+      expect(launcher.isStarting(s.id)).toBe(true);
+    }
+    expect(slots.waitingFor("r1")).toBe(4);
+
+    // Slots free one at a time: each queued start opens in order.
+    held();
+    await Promise.all(launches);
+    expect(order).toEqual(sessions.map((s) => s.id));
+    for (const s of sessions) {
+      const current = env.repo.get(s.id);
+      expect(current.status).toBe("idle");
+      expect(current.workspace?.starting).toBeUndefined();
+      expect(launcher.isStarting(s.id)).toBe(false);
+    }
+    expect(slots.busy("r1")).toBe(false);
+    expect(slots.waitingFor("r1")).toBe(0);
   });
 
   it("runs one start per session, and Retry starts it again", async () => {
@@ -205,10 +295,7 @@ describe("a start's deadline (#5)", () => {
         return gate.promise;
       },
     });
-    const launcher = launcherWith(runner, {
-      startQueueTimeoutMs: 10_000,
-      startHardTimeoutMs: 20_000,
-    });
+    const launcher = launcherWith(runner, { startHardTimeoutMs: 20_000 });
     const a = env.addSession({ status: "starting", projectId: env.githubProject.id });
     const b = env.addSession({ status: "starting", projectId: env.localProject.id });
     const c = env.addSession({ status: "starting", projectId: env.githubProject.id });
