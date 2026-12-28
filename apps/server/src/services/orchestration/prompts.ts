@@ -19,6 +19,15 @@ const USER_DECISIONS =
 export const CODEDEN_HOME_RULE =
   "Never read or list CodeDen's own home or database; use the CodeDen MCP tools for CodeDen state.";
 
+/**
+ * A command that writes through an inline script or a variable path can't be told apart from a
+ * risky one (what it touches is only known when it runs), so it stops for the user's approval at
+ * every level (#774). Every prompt that carries `CODEDEN_HOME_RULE` also carries this: the
+ * classifier stays as it is, and the agent stops producing the commands that ask.
+ */
+export const FILE_TOOL_EDITS_RULE =
+  'Edit files with your file-editing tool, not with inline scripts or shell edits (`python3 - <<EOF ... open(p, "w")`, `sed -i`, `perl -pi`), and use literal paths (no variables, no `cd $var`) in shell commands that write, move or delete files: those commands stop to ask the user, while file-tool edits inside your worktree are already approved.';
+
 const SHARED = `## How CodeDen keeps you informed
 
 - Every message you receive starts with a \`<codeden_status>\` block: a fresh digest of running and queued work (work key, purpose, status, progress, age), the next scheduled automation runs, open inbox items and recent finishes and failures. Trust it; you do not need a tool call to learn the current state.
@@ -27,6 +36,7 @@ const SHARED = `## How CodeDen keeps you informed
 - Everything after the last of these blocks is what the sender actually wrote.
 - You have no write access to project code. You act only through CodeDen tools on the \`codeden\` MCP server; reading files and read-only git commands are fine.
 - ${CODEDEN_HOME_RULE}
+- ${FILE_TOOL_EDITS_RULE}
 - Never start work that duplicates running or queued work. Check the digest first; starting tools return \`conflict\` with the existing work instead of starting. Then choose one resolution yourself and say why: \`wait\` (queue behind it), \`skip\`, \`join\` (send your request to the existing session as a follow-up) or \`force\` (only with a concrete reason, which is recorded).
 - To follow up later, schedule it with \`schedule_wakeup\`; never promise a follow-up you haven't scheduled.`;
 
