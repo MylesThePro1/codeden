@@ -184,18 +184,21 @@ export async function detectPi(opts: PiDetectOptions = {}): Promise<ProviderStat
   const helpText = `${help.stdout}\n${help.stderr}`;
   // On an overloaded computer it can be cut off before it prints anything.
   const silent = help.code !== 0 && helpText.trim() === "";
-  if (help.timedOut || help.error || silent) {
-    const why = silent
-      ? "it ended without an answer"
-      : (help.error?.message ??
-        `did not answer \`--help\` within ${Math.round(timeoutMs / 1000)}s`);
+  const advertised = /--mode\b/.test(helpText) && /--extension\b/.test(helpText);
+  // A failed run whose output lacks the flags was cut off, not an old Pi.
+  if (help.timedOut || help.error || silent || (help.code !== 0 && !advertised)) {
+    const why =
+      silent || help.code !== 0
+        ? "it ended without an answer"
+        : (help.error?.message ??
+          `did not answer \`--help\` within ${Math.round(timeoutMs / 1000)}s`);
     issues.push({
       code: "detect_failed",
       message: `Pi could not be checked (${why}). It may be busy; CodeDen checks again.`,
     });
     return { ...found, incomplete: true, issues };
   }
-  if (help.code !== 0 || !/--mode\b/.test(helpText) || !/--extension\b/.test(helpText)) {
+  if (help.code !== 0 || !advertised) {
     issues.push({
       code: "version_unsupported",
       message: PI_RPC_MISSING_MESSAGE,
