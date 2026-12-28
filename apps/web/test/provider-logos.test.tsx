@@ -4,7 +4,7 @@ import { BrandMark, ProviderMark } from "../src/components/common/bits";
 import { providerLogo, providerMark } from "../src/components/common/provider-logos";
 
 describe("provider logos", () => {
-  it.each(["pi", "grok", "kiro"])(
+  it.each(["pi", "grok", "kiro", "capy", "freebuff"])(
     "draws the real %s mark, in the app and on the factory floor",
     (id) => {
       const Logo = providerLogo(id);
@@ -30,7 +30,7 @@ describe("provider logos", () => {
     },
   );
 
-  it.each(["reflection", "subquadratic"])("draws %s's own mark", (id) => {
+  it.each(["reflection", "subquadratic", "particle"])("draws %s's own mark", (id) => {
     const { container } = render(<BrandMark brand={id} label={id} />);
     expect(container.querySelector(`svg[data-brand-logo="${id}"] path`)).not.toBeNull();
   });

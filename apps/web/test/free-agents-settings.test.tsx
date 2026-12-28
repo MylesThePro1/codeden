@@ -53,3 +53,14 @@ it("turns automatic sending on for one agent, off until then", async () => {
     expect(update).toHaveBeenCalledWith({ providers: { automaticSend: ["freebuff"] } }),
   );
 });
+
+it("labels Freebuff and Capy honestly and shows their logos, without a fake app chats section", async () => {
+  await open();
+  const freebuff = await screen.findByTestId("free-agent-freebuff");
+  expect(within(freebuff).getByText(/you send each message in the Freebuff app/i)).toBeTruthy();
+  expect(freebuff.querySelector('svg[data-provider-logo="freebuff"]')).not.toBeNull();
+  const capy = await screen.findByTestId("free-agent-capy");
+  expect(within(capy).getByText(/Particle-1 runs by itself through Capy's API/i)).toBeTruthy();
+  expect(capy.querySelector('svg[data-provider-logo="capy"]')).not.toBeNull();
+  expect(screen.queryByText(/app chats/i)).toBeNull();
+});
