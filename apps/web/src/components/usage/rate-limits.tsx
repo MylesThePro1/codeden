@@ -36,7 +36,7 @@ const STATUS_TEXT: Record<RateLimitWindow["status"], string> = {
 };
 
 function headline(w: RateLimitWindow, tone: Tone): string {
-  if (tone === "stale") return "reset since";
+  if (tone === "stale") return "Stale · reset since";
   if (w.usedPercent === null) return STATUS_TEXT[w.status];
   return tone === "limited" ? "Limit reached" : `${usedText(w.usedPercent)} used`;
 }
@@ -101,48 +101,80 @@ function WindowMeter({ w, warnPercent }: { w: RateLimitWindow; warnPercent: numb
 export function RateLimitMeters({ data }: { data: RateLimitsResponse | undefined }) {
   const windows = data?.windows ?? [];
   const providers = [...new Set(windows.map((w) => w.provider))];
-  if (!data || providers.length === 0) {
-    return (
-      <div className="flex items-start gap-3 rounded-xl border border-dashed border-border p-4 text-xs text-muted-foreground">
-        <Gauge className="mt-0.5 size-4 shrink-0" />
-        <p>
-          No limit readings yet. Claude reports its 5-hour and weekly windows while it runs, and
-          Codex sends a snapshot with each turn. OpenCode Go's 5-hour, weekly and monthly windows
-          are estimated from CodeDen's own usage records: they count only usage recorded here and
-          can read lower than the provider's dashboard. Capy, Freebuff, freecode, DeepAI and Freepi
-          appear only when their tool reports a limit locally; otherwise they have no reading. API
-          keys pay per token and have no such windows.
-        </p>
-      </div>
-    );
-  }
+  const statusline = data?.claudeStatusline
+    ? JSON.stringify(
+        {
+          statusLine: {
+            type: "command",
+            command: data.claudeStatusline.command,
+          },
+        },
+        null,
+        2,
+      )
+    : null;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2">
-      {providers.map((provider) => {
-        const billing = data.billing[provider];
-        const group = windows.filter((w) => w.provider === provider);
-        const allEstimated = group.length > 0 && group.every((w) => w.estimated === true);
-        return (
-          <div key={provider} className="space-y-4 rounded-xl border border-border bg-card p-4">
-            <div className="flex items-center gap-2">
-              <ProviderMark provider={provider} className="size-5 text-[10px]" />
-              <span className="text-sm font-medium">{PROVIDER_NAMES[provider] ?? provider}</span>
-              <span className="ml-auto text-2xs text-muted-foreground">
-                {allEstimated
-                  ? "Estimate from CodeDen's own records"
-                  : billing === "subscription"
-                    ? "Subscription login"
-                    : billing === "api"
-                      ? "API key"
-                      : "Login type unknown"}
-              </span>
-            </div>
-            {group.map((w) => (
-              <WindowMeter key={w.windowId} w={w} warnPercent={data.warnPercent} />
-            ))}
-          </div>
-        );
-      })}
-    </div>
+    <>
+      {!data || providers.length === 0 ? (
+        <div className="flex items-start gap-3 rounded-xl border border-dashed border-border p-4 text-xs text-muted-foreground">
+          <Gauge className="mt-0.5 size-4 shrink-0" />
+          <p>
+            No limit readings yet. Claude reports its 5-hour and weekly windows while it runs, and
+            Codex sends a snapshot with each turn. OpenCode Go's 5-hour, weekly and monthly windows
+            are estimated from CodeDen's own usage records: they count only usage recorded here and
+            can read lower than the provider's dashboard. Capy, Freebuff, freecode, DeepAI and
+            Freepi appear only when their tool reports a limit locally; otherwise they have no
+            reading. API keys pay per token and have no such windows.
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-2">
+          {providers.map((provider) => {
+            const billing = data.billing[provider];
+            const group = windows.filter((w) => w.provider === provider);
+            const allEstimated = group.length > 0 && group.every((w) => w.estimated === true);
+            return (
+              <div key={provider} className="space-y-4 rounded-xl border border-border bg-card p-4">
+                <div className="flex items-center gap-2">
+                  <ProviderMark provider={provider} className="size-5 text-[10px]" />
+                  <span className="text-sm font-medium">
+                    {PROVIDER_NAMES[provider] ?? provider}
+                  </span>
+                  <span className="ml-auto text-2xs text-muted-foreground">
+                    {allEstimated
+                      ? "Estimate from CodeDen's own records"
+                      : billing === "subscription"
+                        ? "Subscription login"
+                        : billing === "api"
+                          ? "API key"
+                          : "Login type unknown"}
+                  </span>
+                </div>
+                {group.map((w) => (
+                  <WindowMeter key={w.windowId} w={w} warnPercent={data.warnPercent} />
+                ))}
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {statusline && (
+        <details
+          className="rounded-xl border border-border bg-card px-4 py-3 text-xs"
+          data-testid="claude-statusline"
+        >
+          <summary className="cursor-pointer text-muted-foreground">
+            Show Claude's 5-hour and weekly windows while Claude is off here
+          </summary>
+          <p className="mt-2 text-muted-foreground">
+            Add this to <code>~/.claude/settings.json</code>; CodeDen does not change your Claude
+            settings. Claude Code runs the command as its status line, and the{" "}
+            <code>rate_limits</code> it reports there are saved for this page with the time they
+            were read.
+          </p>
+          <pre className="mt-2 overflow-x-auto rounded-md bg-muted p-2 text-2xs">{statusline}</pre>
+        </details>
+      )}
+    </>
   );
 }

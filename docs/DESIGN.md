@@ -1047,7 +1047,7 @@ Detailed, trustworthy reports on spend and usage across every provider, project 
   - **API-key users** see actual spend.
   - **Subscription users** (a claude.ai or ChatGPT login) see an **"API-equivalent cost"**, clearly labelled as such, so they know what the same work would cost on API credits.
   - **OpenCode** model ids such as `anthropic/<model>` and `openai/<model>` are priced from the Claude and Codex tables when OpenCode reports no cost.
-- **Rate limits.** CodeDen records each provider's limit status as it reports it: Claude's 5-hour and weekly windows, and Codex rate-limit snapshots from `app-server`. It shows how much of each window is used and when it resets, and can warn before a limit is reached.
+- **Rate limits.** CodeDen records each provider's limit status as it reports it: Claude's 5-hour and weekly windows, and Codex rate-limit snapshots from `app-server`. It shows how much of each window is used and when it resets, and can warn before a limit is reached. Claude's windows also show while Claude is turned off in CodeDen: CodeDen offers a status line command for Claude Code whose `rate_limits` reading is saved in the CodeDen home (the user adds the command to their Claude settings; CodeDen never edits them), and the page shows the time it was read and marks it stale once its reset has passed.
 - **Reports screen:**
   - a time range (today, 7 or 30 days, custom) and a total
   - stacked charts by day for provider, model, project and role
