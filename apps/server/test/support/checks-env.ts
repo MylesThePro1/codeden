@@ -27,6 +27,7 @@ import {
   resolveBuildLanes,
 } from "../../src/services/sessions/build-lanes";
 import { ChecksLoop } from "../../src/services/sessions/checks-loop";
+import type { MachinePressure } from "../../src/services/sessions/machine-pressure";
 import { Outbox } from "../../src/services/sessions/outbox";
 import {
   SessionService,
@@ -130,6 +131,7 @@ export interface ChecksEnv {
   ) => { item: ItemOf<"notice">; data: CheckRunData } | undefined;
   ended: (sessionId: string, turnId: string) => () => boolean;
   checkRuns: () => string[];
+  lanes: BuildLanes;
   sends: () => UserInput[];
   close: () => Promise<void>;
 }
@@ -138,6 +140,8 @@ export function createChecksEnv(
   opts: {
     settings?: () => Settings;
     autoCompact?: Pick<AutoCompactDeps, "idleMs" | "recheckMs" | "now">;
+    pressure?: () => MachinePressure | null;
+    onPressureChange?: (listener: () => void) => () => void;
   } = {},
 ): ChecksEnv {
   const env = createGithubEnv();
@@ -238,6 +242,15 @@ export function createChecksEnv(
   } as unknown as SessionServiceDeps);
   const send = (id: string, input: UserInput) =>
     sessions.send(id, { input, whenBusy: "queue" }, "codeden");
+  const lanes = new BuildLanes(
+    (id) => {
+      const project = id === env.localProject.id ? env.localProject : env.githubProject;
+      return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
+    },
+    () => resolveBuildLanes(settings().limits.buildLanes),
+    opts.pressure,
+    opts.onPressureChange,
+  );
   const loop = new ChecksLoop({
     db: env.db.db,
     store: env.store,
@@ -248,13 +261,7 @@ export function createChecksEnv(
     send,
     hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
     // The project's own limit, read where sessions read it: from its folder, never a worktree.
-    lanes: new BuildLanes(
-      (id) => {
-        const project = id === env.localProject.id ? env.localProject : env.githubProject;
-        return readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT;
-      },
-      () => resolveBuildLanes(settings().limits.buildLanes),
-    ),
+    lanes,
   });
   sessions.setCheckRuns(loop);
   const autoRetry = new AutoRetry({
@@ -314,6 +321,7 @@ export function createChecksEnv(
           ? [c.command ?? (c.minecraft ? checkLabel({ minecraft: c.minecraft }) : "")]
           : [],
       ),
+    lanes,
     sends: () => calls.flatMap((c) => (c.name === "session.send" ? [c.input] : [])),
     close: async () => {
       for (const release of releases.values()) release();

@@ -246,6 +246,19 @@ describe("project checks contracts", () => {
       waiting: 2,
       globalWaiting: { ahead: 3, lanes: 2 },
     });
+    const pressure = {
+      ...waiting,
+      pressure: {
+        reason: "cpu_memory",
+        cpuPercent: 94.2,
+        availableBytes: 512 * 1024 ** 2,
+        totalBytes: 16 * 1024 ** 3,
+      },
+    };
+    expect(roundTrip(CheckRunData, pressure).pressure).toEqual(pressure.pressure);
+    expect(CheckRunData.safeParse({ ...waiting, pressure: { reason: "other" } }).success).toBe(
+      false,
+    );
     expect(CheckRunData.safeParse({ ...data, waiting: 0 }).success).toBe(false);
     expect(
       CheckRunData.safeParse({ ...data, globalWaiting: { ahead: -1, lanes: 2 } }).success,

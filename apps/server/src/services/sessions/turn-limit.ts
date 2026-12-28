@@ -6,6 +6,7 @@ import {
   subProviderOf,
 } from "@codeden/contracts";
 import { ServiceError } from "../errors";
+import { type MachinePressure, machinePressureMessage } from "./machine-pressure";
 
 /**
  * Memory kept free before another turn starts, in bytes: the OS, CodeDen itself and the
@@ -72,6 +73,10 @@ export interface SharedTurnLimitDeps {
   settings: TurnLimitSettings;
   /** Free memory and cores when the cached reading is old; the System panel's sampler by default. */
   machine?: () => Promise<TurnMachine>;
+  /** Cached machine pressure; admission reads this synchronously and never probes. */
+  pressure?: () => MachinePressure | null;
+  /** Wakes the queue when pressure enters or clears; pressure does not interrupt holders. */
+  onPressureChange?: (listener: () => void) => () => void;
   /** Turns the session's model can run at once now, when its provider reports that (freecode). */
   parallelTurns?: (session: Session) => number | undefined;
   /** A waiting turn may start now: start it (admission is checked again on the way). */
@@ -120,9 +125,14 @@ export class SharedTurnLimit {
   private machine: TurnMachine = { freeBytes: os.freemem(), cores: os.cpus().length };
   private timer?: NodeJS.Timeout;
   private pumping = false;
+  private unsubscribePressure?: () => void;
 
   constructor(private readonly deps: SharedTurnLimitDeps) {
     this.restore();
+    this.unsubscribePressure = deps.onPressureChange?.(() => {
+      this.rewriteReasons();
+      this.pump();
+    });
   }
 
   /** Read the machine once and then retry waiting turns every `retryMs`. */
@@ -139,6 +149,8 @@ export class SharedTurnLimit {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
+    this.unsubscribePressure?.();
+    this.unsubscribePressure = undefined;
   }
 
   /** Read free memory and cores now (the System panel's sampler, or a test's fixed machine). */
@@ -171,6 +183,11 @@ export class SharedTurnLimit {
     // A sign-in is the real reason it waits: leave that wait alone.
     if (session.workspace?.waiting?.login && !this.waiting.has(session.id)) return false;
     const holders = this.holders();
+    // Pressure holds only a new turn, not a session already in a turn or a resumed slot.
+    if (this.deps.pressure?.() && !holders.has(session.id)) {
+      this.wait(session);
+      return false;
+    }
     // Its own turn is already running (a resume after a restart): it holds its slot.
     if (holders.has(session.id)) {
       this.waiting.delete(session.id);
@@ -227,6 +244,10 @@ export class SharedTurnLimit {
     this.pumping = true;
     try {
       this.prune();
+      if (this.deps.pressure?.()) {
+        this.rewriteReasons();
+        return;
+      }
       for (const id of [...this.waiting.keys()]) {
         if (!this.waiting.has(id)) continue;
         const session = this.deps.repo.find(id)?.session;
@@ -277,11 +298,14 @@ export class SharedTurnLimit {
 
   /** Whether anyone waits ahead of a new turn: a turn its own service holds back doesn't count. */
   private lineFor(session: Session, holders: Holders): boolean {
-    return [...this.waiting.keys()].some((id) => {
+    for (const id of this.waiting.keys()) {
+      // This session is already in its rightful place: only earlier waiters can keep it back.
+      if (id === session.id) return false;
       const waiter = this.deps.repo.find(id)?.session;
       if (!waiter || this.serviceHasRoom(waiter, holders)) return true;
-      return serviceOf(waiter) === serviceOf(session);
-    });
+      if (serviceOf(waiter) === serviceOf(session)) return true;
+    }
+    return false;
   }
 
   /** Whether the session may take a slot now, by limit, service, memory and project fairness. */
@@ -342,10 +366,13 @@ export class SharedTurnLimit {
     const max = this.serviceMax(session);
     const full = max !== undefined && !this.serviceHasRoom(session, this.holders());
     const name = SERVICE_NAMES[serviceOf(session) ?? ""] ?? "freecode chat";
-    const reason = full
-      ? `Waiting for a free ${name} (${max} at a time). Other agents can go first.`
-      : `Waiting for a turn slot (${limit} at a time${automatic ? ", Automatic" : ""}): ` +
-        `place ${place} of ${this.waiting.size}.`;
+    const pressure = this.deps.pressure?.();
+    const reason = pressure
+      ? `Waiting for machine capacity: ${machinePressureMessage(pressure)}. Place ${place} of ${this.waiting.size}.`
+      : full
+        ? `Waiting for a free ${name} (${max} at a time). Other agents can go first.`
+        : `Waiting for a turn slot (${limit} at a time${automatic ? ", Automatic" : ""}): ` +
+          `place ${place} of ${this.waiting.size}.`;
     if (waiter.reason === reason && session.workspace?.waiting?.kind === "turn") return;
     waiter.reason = reason;
     this.deps.repo.update(session.id, (s) => ({

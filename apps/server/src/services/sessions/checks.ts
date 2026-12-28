@@ -16,6 +16,7 @@ import {
   type UserInput,
 } from "@codeden/contracts";
 import { readProjectConfig } from "../projects/project-config";
+import { machinePressureMessage } from "./machine-pressure";
 
 /**
  * Project checks (§9 Project checks): what a session freezes when it is created, how the loop
@@ -172,6 +173,17 @@ export function cardMessage(data: CheckRunData, outcome?: CheckRunOutcome): stri
   const noun = total === 1 ? "check" : "checks";
   switch (outcome) {
     case undefined: {
+      const position = data.globalWaiting
+        ? data.globalWaiting.ahead === 0
+          ? `next in line, ${data.globalWaiting.lanes} machine-wide lane${data.globalWaiting.lanes === 1 ? "" : "s"}`
+          : `${data.globalWaiting.ahead} ahead, ${data.globalWaiting.lanes} machine-wide lane${data.globalWaiting.lanes === 1 ? "" : "s"}`
+        : data.waiting === undefined
+          ? null
+          : data.waiting === 1
+            ? "next in project line"
+            : `${data.waiting} in project line`;
+      if (position && data.pressure)
+        return `Waiting for a build slot (${position}); ${machinePressureMessage(data.pressure)}`;
       if (data.globalWaiting) {
         const { ahead, lanes } = data.globalWaiting;
         const lane = `${lanes} lane${lanes === 1 ? "" : "s"}`;

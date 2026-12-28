@@ -123,6 +123,31 @@ describe("factory modes and vision", () => {
 });
 
 describe("factory loop state machine (§10.1)", () => {
+  it("explains machine pressure while a factory builder waits for its turn", async () => {
+    env = createFactoryEnv();
+    enable();
+    const work = backlogItem("Under pressure");
+    await tick();
+    const builderId = item(work.id).builderSessionId as string;
+    env.repo.update(builderId, (session) => ({
+      ...session,
+      status: "queued",
+      workspace: {
+        ...session.workspace,
+        waiting: {
+          kind: "turn",
+          reason:
+            "Waiting for machine capacity: CPU and memory pressure; work starts automatically when the machine recovers. Place 1 of 1.",
+          retryAt: new Date(Date.now() + 30_000).toISOString(),
+          since: new Date().toISOString(),
+        },
+      },
+    }));
+    await tick();
+    expect(item(work.id).note).toContain("CPU and memory pressure");
+    expect(item(work.id).note).toContain("Place 1 of 1");
+  });
+
   it("respects maxMergesPerDay and maxConcurrentSessions when starting builders", async () => {
     env = createFactoryEnv();
     enable("software_factory", { maxMergesPerDay: 1 });

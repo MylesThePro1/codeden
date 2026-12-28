@@ -12,6 +12,8 @@ import {
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import { readProjectConfig } from "../projects/project-config";
+import type { MachinePressure } from "../sessions/machine-pressure";
+import { machinePressureMessage } from "../sessions/machine-pressure";
 import type { FactoryContext } from "./context";
 
 /**
@@ -37,6 +39,7 @@ export interface ProjectChecksGate {
 interface Running {
   running: true;
   place: number | null;
+  pressure?: MachinePressure;
 }
 
 /** Results per item and head commit (in memory: a restart runs them again). */
@@ -125,7 +128,7 @@ export function projectChecksGate(
       waiting:
         entry.place === null
           ? "Project checks are running"
-          : `Waiting for a build slot (${entry.place === 1 ? "next in line" : `${entry.place} in line`})`,
+          : `Waiting for a build slot (${entry.place === 1 ? "next in line" : `${entry.place} in line`})${entry.pressure ? `; ${machinePressureMessage(entry.pressure)}` : ""}`,
     };
   return { mode, commands, result: entry, waiting: null };
 }
@@ -144,10 +147,12 @@ async function runFrozenChecks(
 ): Promise<{ ok: boolean; detail: string } | null> {
   const ticket = ctx.lanes.take(project.id, (place) => {
     running.place = place.project;
+    running.pressure = place.pressure;
   });
   try {
     if (!(await ticket.granted)) return null;
     running.place = null;
+    running.pressure = undefined;
     for (const check of frozen) {
       const label = checkLabel(check);
       const result: RunnerCommandResult<"check.run"> | null =

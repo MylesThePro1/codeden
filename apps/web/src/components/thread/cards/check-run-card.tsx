@@ -107,7 +107,9 @@ export function CheckRunCard({
     >
       <div className="flex items-center gap-2 px-1.5 pb-0.5 text-2xs text-muted-foreground">
         <ListChecks className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">{item.message}</span>
+        <span className="min-w-0 flex-1 break-words" title={item.message}>
+          {item.message}
+        </span>
         {data.round > 0 && (
           <span className="shrink-0 tabular-nums">
             Round {data.round} of {data.maxRounds}

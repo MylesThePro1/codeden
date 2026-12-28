@@ -364,6 +364,7 @@ async function startOwnedServer(
   // Find out early whether `generate_image` can be offered to agents.
   void services.images.refresh();
   services.lifecycle.start();
+  services.machinePressure.start();
   services.turnLimit.start();
   services.orchestration.start();
   services.github.start({ sync: opts.github?.sync ?? process.env.CODEDEN_GITHUB_SYNC !== "0" });
@@ -574,6 +575,8 @@ async function startOwnedServer(
   async function close(closeOpts: { stopRunner?: boolean } = {}): Promise<void> {
     closing ??= (async () => {
       services.lifecycle.stop();
+      services.buildLanes.stop();
+      services.machinePressure.stop();
       services.turnLimit.stop();
       services.orchestration.stop();
       services.github.stop();

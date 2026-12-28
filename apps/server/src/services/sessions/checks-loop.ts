@@ -182,12 +182,14 @@ export class ChecksLoop {
           run.data.globalWaiting = place.global
             ? { ahead: place.ahead, lanes: place.lanes }
             : undefined;
+          run.data.pressure = place.pressure;
           this.card(sessionId, run);
         });
         run.ticket = ticket;
         const granted = await ticket.granted;
         run.data.waiting = undefined;
         run.data.globalWaiting = undefined;
+        run.data.pressure = undefined;
         if (!granted || run.outcome) return;
       }
       for (const [index, check] of commands.entries()) {
@@ -306,6 +308,7 @@ export class ChecksLoop {
       run.ticket = undefined;
       run.data.waiting = undefined;
       run.data.globalWaiting = undefined;
+      run.data.pressure = undefined;
     }
     run.data.checks = run.data.checks.map((c) =>
       c.status === "pending" || c.status === "running"
