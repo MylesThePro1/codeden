@@ -22,6 +22,8 @@ interface ResultLine {
   status: string;
   threadId?: string | null;
   error?: string;
+  /** The turn's total tokens, as the CLI reports them in its result line. */
+  usage?: { inputTokens?: number; outputTokens?: number };
 }
 type Line = { type: "message_delta"; messageId: string; text: string } | ToolLine | ResultLine;
 const LINE_TYPES = new Set(["message_delta", "tool_start", "tool_end", "result"]);
@@ -190,6 +192,17 @@ export class DeepaiSession implements ProviderSession {
       this.token = result.threadId;
       this.events.push({ type: "session.updated", resumeToken: this.token });
     }
+    if (result?.usage) {
+      const inputTokens = tokenCount(result.usage.inputTokens);
+      const outputTokens = tokenCount(result.usage.outputTokens);
+      if (inputTokens + outputTokens > 0) {
+        this.events.push({
+          type: "usage.updated",
+          ...at,
+          usage: { inputTokens, outputTokens },
+        });
+      }
+    }
     if (turn.stopped) return { type: "turn.interrupted", ...at, reason: "user" };
     if (result?.status === "completed") {
       return { type: "turn.completed", ...at, stopReason: "end_turn" };
@@ -256,6 +269,10 @@ function toolItem(
     };
   }
   return { ...base, toolKind: "other", title: line.subject || line.tool };
+}
+
+function tokenCount(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
 
 function parse(raw: string): Line | undefined {

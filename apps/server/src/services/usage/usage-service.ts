@@ -35,7 +35,7 @@ import {
   totalsOf,
 } from "./aggregate";
 import { periodStart, toWindow } from "./alerts";
-import { backfillUsageLedger } from "./backfill";
+import { backfillEstimatedTokens, backfillUsageLedger } from "./backfill";
 import { BudgetWatch } from "./budget-watch";
 import {
   CLAUDE_LIMITS_FILE,
@@ -102,6 +102,8 @@ export class UsageService {
   start(): void {
     const added = backfillUsageLedger(this.opts.db);
     if (added > 0) this.opts.log?.(`usage: backfilled ${added} turns into the ledger`);
+    const estimated = backfillEstimatedTokens(this.opts.db);
+    if (estimated > 0) this.opts.log?.(`usage: estimated tokens for ${estimated} turns`);
     ensureClaudeStatuslineScript(this.home());
     this.watch.start();
     // Read ahead, once start-up is over, so the Usage page has the other apps when it opens.
@@ -208,6 +210,7 @@ export class UsageService {
         costSource: r.costSource,
         ...(r.unpriced ? { unpriced: true } : {}),
         ...(r.unreported ? { unreported: true } : {}),
+        ...(r.tokensEstimated ? { tokensEstimated: true } : {}),
       })),
       // Display only: what each subagent cost, for its card (§7.3); never part of the totals.
       subagents: session ? subagentCosts(this.opts.db, sessionId, session, prices) : [],

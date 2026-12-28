@@ -40,6 +40,8 @@ export interface PricedRow {
   unpriced: boolean;
   /** The turn reported no token usage or cost at all (its provider reports none). */
   unreported: boolean;
+  /** The turn's token counts are estimated from its transcript. */
+  tokensEstimated: boolean;
   ts: string;
   /** Local day (YYYY-MM-DD) in the report timezone. */
   day: string;
@@ -205,6 +207,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
   const turns = new TurnCount();
   const unpriced = new TurnCount();
   const unreported = new TurnCount();
+  const estimated = new TurnCount();
   const sessions = new Set<string>();
   yield* each(rows, (r) => {
     t.inputTokens += r.inputTokens;
@@ -218,6 +221,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
     turns.add(r);
     if (r.unpriced) unpriced.add(r);
     if (r.unreported) unreported.add(r);
+    if (r.tokensEstimated) estimated.add(r);
     sessions.add(r.sessionId);
   });
   for (const key of Object.keys(t) as (keyof typeof t)[]) t[key] = Math.max(0, t[key]);
@@ -230,6 +234,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
     turns: turns.value,
     unpricedTurns: unpriced.value,
     unreportedTurns: unreported.value,
+    estimatedTokenTurns: estimated.value,
     sessions: sessions.size,
     cacheHitRate: prompt > 0 ? t.cacheReadTokens / prompt : null,
   };
@@ -265,7 +270,12 @@ export function* seriesOf(
   const index = new Map(days.map((d, i) => [d, i]));
   const byKey = new Map<
     string,
-    UsageSeries & { sessionSet: Set<string>; count: TurnCount; unreported: TurnCount }
+    UsageSeries & {
+      sessionSet: Set<string>;
+      count: TurnCount;
+      unreported: TurnCount;
+      estimated: TurnCount;
+    }
   >();
   yield* each(rows, (r) => {
     const key = keyOf(r, dim);
@@ -279,12 +289,14 @@ export function* seriesOf(
         tokens: 0,
         turns: 0,
         unreportedTurns: 0,
+        estimatedTokenTurns: 0,
         sessions: 0,
         dailyCostUsd: days.map(() => 0),
         dailyTokens: days.map(() => 0),
         sessionSet: new Set(),
         count: new TurnCount(),
         unreported: new TurnCount(),
+        estimated: new TurnCount(),
       };
       byKey.set(key, s);
     }
@@ -295,6 +307,7 @@ export function* seriesOf(
     s.tokens += tokens;
     s.count.add(r);
     if (r.unreported) s.unreported.add(r);
+    if (r.tokensEstimated) s.estimated.add(r);
     s.sessionSet.add(r.sessionId);
     if (i !== undefined) {
       s.dailyCostUsd[i] = (s.dailyCostUsd[i] ?? 0) + r.costUsd;
@@ -302,11 +315,12 @@ export function* seriesOf(
     }
   });
   const all = [...byKey.values()]
-    .map(({ sessionSet, count, unreported, ...s }) => ({
+    .map(({ sessionSet, count, unreported, estimated, ...s }) => ({
       ...s,
       tokens: Math.max(0, s.tokens),
       turns: count.value,
       unreportedTurns: unreported.value,
+      estimatedTokenTurns: estimated.value,
       sessions: sessionSet.size,
       dailyTokens: s.dailyTokens.map((n) => Math.max(0, n)),
     }))
@@ -322,6 +336,7 @@ export function* seriesOf(
       tokens: sum(rest.map((s) => s.tokens)),
       turns: sum(rest.map((s) => s.turns)),
       unreportedTurns: sum(rest.map((s) => s.unreportedTurns)),
+      estimatedTokenTurns: sum(rest.map((s) => s.estimatedTokenTurns)),
       sessions: sum(rest.map((s) => s.sessions)),
       dailyCostUsd: days.map((_, i) => sum(rest.map((s) => s.dailyCostUsd[i] ?? 0))),
       dailyTokens: days.map((_, i) => sum(rest.map((s) => s.dailyTokens[i] ?? 0))),
@@ -351,6 +366,7 @@ export interface SessionTotals {
   tokens: number;
   turns: number;
   unreportedTurns: number;
+  estimatedTokenTurns: number;
   lastAt: string;
   first: PricedRow;
 }
@@ -359,7 +375,11 @@ export interface SessionTotals {
 export function* sessionTotals(rows: PricedRow[]): Job<SessionTotals[]> {
   const map = new Map<
     string,
-    Omit<SessionTotals, "turns" | "unreportedTurns"> & { count: TurnCount; unreported: TurnCount }
+    Omit<SessionTotals, "turns" | "unreportedTurns" | "estimatedTokenTurns"> & {
+      count: TurnCount;
+      unreported: TurnCount;
+      estimatedTokens: TurnCount;
+    }
   >();
   yield* each(rows, (r) => {
     const s = map.get(r.sessionId) ?? {
@@ -369,6 +389,7 @@ export function* sessionTotals(rows: PricedRow[]): Job<SessionTotals[]> {
       tokens: 0,
       count: new TurnCount(),
       unreported: new TurnCount(),
+      estimatedTokens: new TurnCount(),
       lastAt: r.ts,
       first: r,
     };
@@ -377,16 +398,18 @@ export function* sessionTotals(rows: PricedRow[]): Job<SessionTotals[]> {
     s.tokens += tokensOf(r);
     s.count.add(r);
     if (r.unreported) s.unreported.add(r);
+    if (r.tokensEstimated) s.estimatedTokens.add(r);
     if (r.ts > s.lastAt) s.lastAt = r.ts;
     map.set(r.sessionId, s);
   });
   return [...map.values()]
-    .map(({ count, unreported, ...s }) => ({
+    .map(({ count, unreported, estimatedTokens, ...s }) => ({
       ...s,
       costUsd: Math.max(0, round(s.costUsd)),
       tokens: Math.max(0, s.tokens),
       turns: count.value,
       unreportedTurns: unreported.value,
+      estimatedTokenTurns: estimatedTokens.value,
     }))
     .sort((a, b) => b.costUsd - a.costUsd);
 }

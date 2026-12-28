@@ -66,7 +66,13 @@ export async function readFreecode(
       const token = String(row.session_id);
       const mapped = linked.get(token);
       const turnId = `freecode:${String(row.id)}`;
-      if (mapped && codeden.hasTurn(mapped.sessionId, turnId)) continue;
+      const at = new Date(completed).toISOString();
+      if (
+        mapped &&
+        (codeden.hasTurn(mapped.sessionId, turnId) || codeden.hasTurnAt?.(mapped.sessionId, at))
+      ) {
+        continue;
+      }
       const sessionId = mapped?.sessionId ?? `freecode:${token}`;
       if (!mapped) names[sessionId] = `freecode: ${folders.get(token) ?? token.slice(0, 8)}`;
       turns.push({
@@ -121,7 +127,13 @@ export function readDeepai(
       if (!usage || Number.isNaN(ts)) continue;
       const thread = String(row.thread);
       const mapped = linked.get(thread);
-      if (mapped && codeden.hasTurn(mapped.sessionId, `deepai:${String(row.id)}`)) continue;
+      if (
+        mapped &&
+        (codeden.hasTurn(mapped.sessionId, `deepai:${String(row.id)}`) ||
+          codeden.hasTurnAt?.(mapped.sessionId, new Date(ts).toISOString()))
+      ) {
+        continue;
+      }
       const sessionId = mapped?.sessionId ?? `deepai:${thread}`;
       if (!mapped) names[sessionId] = `DeepAI Code: ${titles.get(thread) || thread.slice(0, 8)}`;
       const cached = count(usage.cachedInputTokens);

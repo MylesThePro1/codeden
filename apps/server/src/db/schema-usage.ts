@@ -30,6 +30,8 @@ export const usageLedger = sqliteTable(
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
     cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
     reasoningTokens: integer("reasoning_tokens").notNull().default(0),
+    /** The token counts were estimated from the turn's transcript (the provider reports none). */
+    tokensEstimated: integer("tokens_estimated", { mode: "boolean" }).notNull().default(false),
     /** USD the provider reported for this turn; null when it reports none. */
     reportedCostUsd: real("reported_cost_usd"),
     /** The tokens `reportedCostUsd` doesn't cover, by model (`Usage.uncosted`), while there are any. */

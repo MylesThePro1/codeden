@@ -6,6 +6,8 @@ export interface CodeDenLink {
   sessions(): Map<string, { sessionId: string; projectId: string | null }>;
   /** Whether CodeDen's ledger already has this turn. */
   hasTurn(sessionId: string, turnId: string): boolean;
+  /** Whether CodeDen's ledger has a turn of this session running at the instant (ISO time). */
+  hasTurnAt?(sessionId: string, at: string): boolean;
 }
 
 /** One turn of another app, with the tokens it used and the cost it reported. */
@@ -57,6 +59,7 @@ export function groupTurns(turns: Turn[]): LedgerRow[] {
       cacheReadTokens: t.cacheRead,
       cacheWriteTokens: t.cacheWrite,
       reasoningTokens: t.reasoning,
+      tokensEstimated: false,
       reportedCostUsd: t.costUsd,
       ts: hour,
     });

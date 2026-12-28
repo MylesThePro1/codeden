@@ -29,7 +29,7 @@ import { applyLocalWorkProjection } from "../services/local-work/projection";
 import { applyOrchestrationProjection } from "../services/orchestration/projection";
 import { indexUnfinishedItems } from "../services/search/index-writer";
 import { applyTechDebtProjection, resetTechDebtProjection } from "../services/tech-debt/projection";
-import { applyTurnLedger, applyUsageReport } from "../services/usage/ledger";
+import { applyEstimatedUsage, applyTurnLedger, applyUsageReport } from "../services/usage/ledger";
 import { applyMutations, DbProjectionReader, derivedEvents, type Tx } from "./projection-db";
 import { reduceAgentEvent } from "./reducer/agent";
 import { applyRunnerProjection } from "./runner-projection";
@@ -234,6 +234,14 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
       if (e.payload.type === "turn.started") {
         const { threadId, turnId } = e.payload;
         applyTurnLedger(tx, { sessionId: e.sessionId, threadId, turnId, ts: e.ts });
+      }
+      if (
+        e.payload.type === "turn.completed" ||
+        e.payload.type === "turn.failed" ||
+        e.payload.type === "turn.interrupted"
+      ) {
+        const { threadId, turnId } = e.payload;
+        applyEstimatedUsage(tx, { sessionId: e.sessionId, threadId, turnId, ts: e.ts });
       }
       if (e.payload.type === "usage.updated") {
         const { threadId, turnId, usage } = e.payload;

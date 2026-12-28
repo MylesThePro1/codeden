@@ -152,6 +152,8 @@ export const UsageTotals = z.object({
   turns: z.int().nonnegative(),
   /** Part of `turns` whose provider reported no token usage or cost at all. */
   unreportedTurns: z.int().nonnegative().default(0),
+  /** Part of `turns` whose token counts were estimated from the transcript. */
+  estimatedTokenTurns: z.int().nonnegative().default(0),
   sessions: z.int().nonnegative(),
   /** Cache reads / (cache reads + cache writes + uncached input); null with no input. */
   cacheHitRate: z.number().min(0).max(1).nullable(),
@@ -172,6 +174,8 @@ export const UsageSeries = z.object({
   turns: z.int().nonnegative(),
   /** Part of `turns` whose provider reported no token usage or cost at all. */
   unreportedTurns: z.int().nonnegative().default(0),
+  /** Part of `turns` whose token counts were estimated from the transcript. */
+  estimatedTokenTurns: z.int().nonnegative().default(0),
   sessions: z.int().nonnegative(),
   dailyCostUsd: z.array(z.number().nonnegative()),
   dailyTokens: z.array(z.int().nonnegative()),
@@ -204,6 +208,8 @@ export const UsageSessionRow = z.object({
   turns: z.int().nonnegative(),
   /** Part of `turns` whose provider reported no token usage or cost at all. */
   unreportedTurns: z.int().nonnegative().default(0),
+  /** Part of `turns` whose token counts were estimated from the transcript. */
+  estimatedTokenTurns: z.int().nonnegative().default(0),
   lastAt: Timestamp,
   pr: GitHubPrRef.nullable(),
 });
@@ -256,6 +262,8 @@ export const TurnUsage = z.object({
   unpriced: z.boolean().optional(),
   /** The provider reported no token usage or cost for this turn. */
   unreported: z.boolean().optional(),
+  /** The token counts were estimated from the turn's transcript. */
+  tokensEstimated: z.boolean().optional(),
 });
 export type TurnUsage = z.infer<typeof TurnUsage>;
 

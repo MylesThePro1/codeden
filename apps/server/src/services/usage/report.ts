@@ -122,6 +122,7 @@ export function* buildReport(
       tokens: s.tokens,
       turns: s.turns,
       unreportedTurns: s.unreportedTurns,
+      estimatedTokenTurns: s.estimatedTokenTurns,
       lastAt: s.lastAt,
       pr: info?.pr ?? null,
     };
