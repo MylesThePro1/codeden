@@ -20,7 +20,10 @@ export interface WorkspaceFs {
   /** True when the files are on another runner's disk, never read with `node:fs`. */
   readonly remote: boolean;
   /** The file tree for the files panel (rules of `DiskWorkspace.list`). */
-  list(maxEntries?: number): Promise<{ entries: SessionFileEntry[]; truncated: boolean }>;
+  list(
+    maxEntries?: number,
+    path?: string,
+  ): Promise<{ entries: SessionFileEntry[]; truncated: boolean }>;
   /** What `path` is, by its real path. */
   stat(path: string): Promise<DiskStat>;
   /** Up to `length` bytes (at most 4 MiB) of a file from `offset`. */

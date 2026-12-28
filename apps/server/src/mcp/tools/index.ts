@@ -29,6 +29,7 @@ import { githubTools } from "./github";
 import { readGroupMemory, updateGroupMemory } from "./group-memory";
 import { orchestratorTools } from "./orchestrator";
 import { pmTools } from "./pm";
+import { repoMap } from "./repo-map";
 import { reportProgress } from "./report-progress";
 import { backgroundPoll, backgroundStop, runBackground } from "./run-background";
 import { shareToChat } from "./share-to-chat";
@@ -72,6 +73,7 @@ export const allTools: AnyServerTool[] = [
   generateImage,
   readGroupMemory,
   updateGroupMemory,
+  repoMap,
   ...orchestratorTools,
   ...pmTools,
   ...wakeupTools,

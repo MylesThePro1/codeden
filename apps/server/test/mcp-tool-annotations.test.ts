@@ -138,6 +138,12 @@ const AUDIT: Record<string, { does: string; hints: ToolAnnotations }> = {
   },
   get_pr_status: { does: "reads a pull request's live status from GitHub", hints: R(true) },
 
+  // Workspace tools a PM shares with agents.
+  repo_map: {
+    does: "reads a bounded map of a workspace subtree's source files and symbols",
+    hints: R(),
+  },
+
   // The factory's PM tools.
   factory_status: { does: "reads the factory loop, its items and merge checks", hints: R(true) },
   factory_admit_issue: {

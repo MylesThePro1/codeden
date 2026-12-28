@@ -19,8 +19,8 @@ export class LocalWorkspaceFs implements WorkspaceFs {
     return new DiskWorkspace(this.root, this.home);
   }
 
-  async list(maxEntries?: number) {
-    return this.open().list(undefined, maxEntries);
+  async list(maxEntries?: number, path?: string) {
+    return this.open().list(path, maxEntries);
   }
 
   async stat(path: string) {
