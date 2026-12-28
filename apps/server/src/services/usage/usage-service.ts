@@ -1,3 +1,4 @@
+import { dirname, join } from "node:path";
 import {
   type BillingMode,
   type BudgetsResponse,
@@ -36,6 +37,13 @@ import {
 import { periodStart, toWindow } from "./alerts";
 import { backfillUsageLedger } from "./backfill";
 import { BudgetWatch } from "./budget-watch";
+import {
+  CLAUDE_LIMITS_FILE,
+  claudeStatuslineCommand,
+  claudeStatuslineScript,
+  ensureClaudeStatuslineScript,
+  readClaudeLimits,
+} from "./claude-statusline";
 import { DayShares } from "./day-shares";
 import { DayTotals } from "./day-totals";
 import { FREE_PRICES } from "./free-prices";
@@ -94,6 +102,7 @@ export class UsageService {
   start(): void {
     const added = backfillUsageLedger(this.opts.db);
     if (added > 0) this.opts.log?.(`usage: backfilled ${added} turns into the ledger`);
+    ensureClaudeStatuslineScript(this.home());
     this.watch.start();
     // Read ahead, once start-up is over, so the Usage page has the other apps when it opens.
     this.localTimer = setTimeout(() => this.opts.local?.refresh(), LOCAL_DELAY_MS);
@@ -279,15 +288,26 @@ export class UsageService {
   /** The latest reading of every provider's rate-limit windows (the factory's availability). */
   rateLimitWindows(): RateLimitWindow[] {
     const now = this.now();
-    const reported = this.opts.db
+    const stored = this.opts.db
       .select()
       .from(rateLimitWindows)
       .all()
       .map((r) => toWindow(r, now));
+    const reported = mergeWindows(stored, this.claudeStatuslineWindows(now));
     const estimated = opencodeGoLimitWindows(this.opencodeGoUsage(), now, this.timezone());
     return [...reported, ...estimated].sort(
       (a, b) => a.provider.localeCompare(b.provider) || a.windowId.localeCompare(b.windowId),
     );
+  }
+
+  /** Claude windows from Claude Code's status line reading, when it is newer than what is stored. */
+  private claudeStatuslineWindows(now: number): RateLimitWindow[] {
+    return readClaudeLimits(join(this.home(), CLAUDE_LIMITS_FILE), now);
+  }
+
+  /** The CodeDen home `settingsFile` lives in. */
+  private home(): string {
+    return dirname(this.opts.settingsFile);
   }
 
   /** Reported costs of OpenCode Go turns, the only records its estimate is computed from. */
@@ -305,10 +325,15 @@ export class UsageService {
   }
 
   async limits(): Promise<RateLimitsResponse> {
+    const home = this.home();
     return {
       windows: this.rateLimitWindows(),
       warnPercent: this.settings().rateLimitWarnPercent,
       billing: await this.billing(),
+      claudeStatusline: {
+        command: claudeStatuslineCommand(home),
+        script: claudeStatuslineScript(home),
+      },
     };
   }
 
@@ -508,6 +533,17 @@ export class UsageService {
   private now(): number {
     return this.opts.now?.() ?? Date.now();
   }
+}
+
+/** The newer reading of each provider window wins, so a status line reading can replace a row. */
+function mergeWindows(stored: RateLimitWindow[], latest: RateLimitWindow[]): RateLimitWindow[] {
+  const byKey = new Map<string, RateLimitWindow>();
+  for (const w of [...stored, ...latest]) {
+    const key = `${w.provider}\n${w.windowId}`;
+    const prev = byKey.get(key);
+    if (!prev || Date.parse(w.observedAt) >= Date.parse(prev.observedAt)) byKey.set(key, w);
+  }
+  return [...byKey.values()];
 }
 
 const { threadId: _threadId, ...LEDGER_COLUMNS } = getTableColumns(usageLedger);

@@ -326,6 +326,11 @@ export const RateLimitsResponse = z.object({
   windows: z.array(RateLimitWindow),
   warnPercent: z.int(),
   billing: z.record(ProviderId, BillingMode),
+  /**
+   * The Claude Code status line command to add to the user's Claude settings, so Claude's
+   * windows still show here while Claude is turned off in CodeDen.
+   */
+  claudeStatusline: z.object({ command: z.string(), script: z.string() }).optional(),
 });
 export type RateLimitsResponse = z.infer<typeof RateLimitsResponse>;
 
