@@ -657,6 +657,13 @@ export class GithubService {
       };
     }
     if (project.kind !== "github") {
+      if (project.kind === "local" && project.azureDevOps) {
+        return {
+          connection: await this.azureConnection(),
+          sync: this.azureSyncStatus(projectId),
+          issues: this.data.issues(projectId, state, limit),
+        };
+      }
       const kept = this.data.issues(projectId, state, limit).filter((i) => isLocalWorkUrl(i.url));
       return { connection: localConnection(), sync: null, issues: kept };
     }
@@ -681,6 +688,13 @@ export class GithubService {
       };
     }
     if (project.kind !== "github") {
+      if (project.kind === "local" && project.azureDevOps) {
+        return {
+          connection: await this.azureConnection(),
+          sync: this.azureSyncStatus(projectId),
+          prs: this.data.prs(projectId, state, limit),
+        };
+      }
       const kept = this.data.prs(projectId, state, limit).filter((p) => isLocalWorkUrl(p.url));
       return { connection: localConnection(), sync: null, prs: kept };
     }
@@ -1065,6 +1079,9 @@ export class GithubService {
     if (project.kind === "bitbucket" && this.deps.bitbucket) {
       return this.deps.bitbucket.syncStatus(projectId);
     }
+    if (project.kind === "local" && project.azureDevOps && this.deps.azure?.sync) {
+      return this.deps.azure.syncStatus(projectId);
+    }
     return this.sync.status(projectId);
   }
 
@@ -1076,6 +1093,13 @@ export class GithubService {
         throw conflict("Bitbucket sync is unavailable here", "bitbucket_unavailable");
       }
       await this.deps.bitbucket.syncNow(projectId);
+      return;
+    }
+    if (project.kind === "local" && project.azureDevOps) {
+      if (!this.deps.azure?.sync) {
+        throw conflict("Azure DevOps sync is unavailable here", "azure_unavailable");
+      }
+      await this.deps.azure.syncNow(projectId);
       return;
     }
     this.forgeRepo(projectId);
@@ -1145,6 +1169,24 @@ export class GithubService {
       login: null,
       message: "Bitbucket is unavailable here",
     };
+  }
+
+  private async azureConnection(): Promise<GithubConnection> {
+    if (!this.deps.azure) {
+      return {
+        connected: false,
+        source: null,
+        login: null,
+        message: "Azure DevOps is unavailable here",
+      };
+    }
+    const status = await this.deps.azure.connection();
+    return { connected: status.configured, source: null, login: null, message: status.message };
+  }
+
+  private azureSyncStatus(projectId: string): GithubSyncStatus | null {
+    if (!this.deps.azure?.sync) return null;
+    return this.deps.azure.syncStatus(projectId);
   }
 
   private repoOrNull(projectId: string): GitHubRepo | null {
