@@ -1410,6 +1410,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       store: opts.store,
       repo: sessionRepo,
       send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+      steer: (id, input) => sessions.send(id, { input, whenBusy: "steer" }, "codeden"),
+      canSteer: (id) => sessions.canSteer(id),
       interrupt: (id) => sessions.interruptKeepingQueue(id),
       hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
       log: opts.log,

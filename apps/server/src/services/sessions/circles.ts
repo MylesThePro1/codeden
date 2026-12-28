@@ -112,9 +112,24 @@ export function circlesMessage(verdicts: Verdict[]): string | null {
   return lines.join(" ");
 }
 
-/** The redirect message CodeDen sends when a turn circles, as its own `codeden` message. */
+/**
+ * The redirect message CodeDen sends when a turn circles, as its own `codeden` message: the
+ * turn is over by then (completed, or stopped by the guard).
+ */
 export function redirectMessage(verdicts: Verdict[]): string {
-  const parts: string[] = ["CodeDen stopped this turn: you were going in circles."];
+  return redirectBody(verdicts, "CodeDen stopped this turn: you were going in circles.");
+}
+
+/**
+ * The redirect as a mid-turn steer on a provider that supports steering: the turn keeps
+ * running, so the message says CodeDen stepped into it, not that it stopped it.
+ */
+export function steerMessage(verdicts: Verdict[]): string {
+  return redirectBody(verdicts, "CodeDen stepped into this turn: you were going in circles.");
+}
+
+function redirectBody(verdicts: Verdict[], lead: string): string {
+  const parts: string[] = [lead];
   for (const v of verdicts) {
     parts.push(
       v.kind === "circle"

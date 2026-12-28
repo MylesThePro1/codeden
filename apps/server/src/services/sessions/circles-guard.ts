@@ -14,6 +14,7 @@ import {
   circlesMessage,
   MAX_CONSECUTIVE_NUDGES,
   redirectMessage,
+  steerMessage,
   TurnTracker,
   type Verdict,
 } from "./circles";
@@ -31,6 +32,13 @@ export interface CirclesGuardDeps {
   repo: SessionRepo;
   /** Send CodeDen's redirect message (queued behind a running turn like every message). */
   send: (sessionId: string, input: UserInput) => Promise<unknown>;
+  /**
+   * Inject CodeDen's redirect into the running turn (`whenBusy: "steer"`); the send itself
+   * queues the message when the turn ends before the steer lands.
+   */
+  steer: (sessionId: string, input: UserInput) => Promise<unknown>;
+  /** Whether the session's provider reports the steer capability. */
+  canSteer: (sessionId: string) => boolean;
   /** End the session's running turn without touching its queued messages. */
   interrupt: (sessionId: string) => Promise<unknown>;
   /** A message waits for the session or is on its way to it: the redirect then waits too. */
@@ -45,6 +53,11 @@ interface TurnState {
   tracker: TurnTracker;
   /** The guard interrupted this turn already (once per turn, circles only). */
   interrupted: boolean;
+  /**
+   * The mid-turn steer attempt for this turn, when one started; it answers whether the
+   * redirect is on its way (steered, or queued by the send's fallback).
+   */
+  redirect?: Promise<boolean>;
 }
 
 /**
@@ -61,13 +74,18 @@ interface TurnState {
  *   keeps running (an edit spiral may still be converging), and the redirect comes at the
  *   turn's end.
  *
- * When the turn ends (completed, or stopped by the guard), the tracker's verdicts become the
- * card's final message, and CodeDen sends its own redirect message telling the agent what to
- * do instead: name the cause, change one thing, or report the blocker. At most
- * `MAX_CONSECUTIVE_NUDGES` redirects go out in a row per session; a turn that fires nothing
- * resets the count, and past the cap the guard only cards the pattern for the PM or user to
- * see. A failed turn gets no redirect (its failure already tells the agent why). All state is
- * in memory like the checks loop's runs: a restart clears it.
+ * The circles verdict keeps its interrupt on every provider. The redirect itself is delivered
+ * once: on a provider whose capabilities report `steer`, the guard steers it into the running
+ * turn as soon as the first verdict fires (the interrupt follows for circles), and the turn's
+ * end sends nothing more; a steer that fails, or a provider without the capability, falls back
+ * to the end-of-turn send. At the turn's end (completed, or stopped by the guard) the
+ * tracker's verdicts become the card's final message, and CodeDen sends its own redirect
+ * message telling the agent what to do instead: name the cause, change one thing, or report
+ * the blocker. At most `MAX_CONSECUTIVE_NUDGES` redirects go out in a row per session (steers
+ * and sends together); a turn that fires nothing resets the count, and past the cap the guard
+ * only cards the pattern for the PM or user to see. A failed turn gets no redirect (its
+ * failure already tells the agent why). All state is in memory like the checks loop's runs: a
+ * restart clears it.
  */
 export class CirclesGuard {
   private readonly turns = new Map<string, TurnState>();
@@ -139,9 +157,12 @@ export class CirclesGuard {
       if (!state.tracker.circle(item.command)) return;
       this.card(sessionId, state, "item.updated");
       // Stop the turn once: a fourth identical failure is almost never the move. Churn keeps
-      // running — an edit spiral may still be converging — and is redirected at the turn's end.
+      // running — an edit spiral may still be converging — and is redirected when it fires
+      // (a steer) or at the turn's end. The redirect itself goes out first, so a steerable
+      // provider has it in the turn the agent was running.
       if (!state.interrupted) {
         state.interrupted = true;
+        state.redirect ??= this.steerRedirect(sessionId, state);
         void this.deps.interrupt(sessionId).catch((error) => {
           this.deps.log?.(`circles for ${sessionId}: interrupt: ${errorMessage(error)}`);
         });
@@ -151,8 +172,39 @@ export class CirclesGuard {
       for (const change of item.changes) {
         if (state.tracker.edited(change.path)) carded = true;
       }
-      if (carded) this.card(sessionId, state, "item.updated");
+      if (carded) {
+        this.card(sessionId, state, "item.updated");
+        state.redirect ??= this.steerRedirect(sessionId, state);
+      }
     }
+  }
+
+  /**
+   * Deliver the turn's redirect mid-turn as a steer, on a provider that reports the steer
+   * capability. Answers whether the message is on its way — steered into the running turn,
+   * or queued by the send's own fallback when the turn ends before the steer lands — so the
+   * end-of-turn send can be skipped. Anything else (no steer capability, a pending message,
+   * the nudge cap, a failed steer) answers false: the end-of-turn send delivers as before.
+   */
+  private async steerRedirect(sessionId: string, state: TurnState): Promise<boolean> {
+    const session = this.tracked(sessionId);
+    if (!session || session.worktreeRemovedAt) return false;
+    if (!this.deps.canSteer(sessionId)) return false;
+    if (this.deps.hasPendingMessage(sessionId)) return false;
+    const sent = this.nudges.get(sessionId) ?? 0;
+    if (sent >= MAX_CONSECUTIVE_NUDGES) return false;
+    try {
+      await this.deps.steer(sessionId, {
+        text: steerMessage(state.tracker.verdicts()),
+        attachments: [],
+        from: "codeden",
+      });
+    } catch (error) {
+      this.deps.log?.(`circles for ${sessionId}: steer: ${errorMessage(error)}`);
+      return false;
+    }
+    this.nudges.set(sessionId, sent + 1);
+    return true;
   }
 
   /** Card the turn with the tracker's verdicts; the message grows as more fire. */
@@ -204,6 +256,10 @@ export class CirclesGuard {
     // A failed turn already tells the agent why (auto-retry or the error card); its next turn
     // starts from this turn's card. Completed and stopped turns get the redirect.
     if (verdicts.length === 0 || type === "agent.turn.failed") return;
+    // A steerable provider already has the redirect — steered mid-turn, or queued by the
+    // send's fallback when the turn ended before the steer landed. Await it either way: the
+    // attempt may still be in flight when the turn's own end arrives.
+    if (state.redirect && (await state.redirect)) return;
     const session = this.tracked(sessionId);
     if (!session || session.worktreeRemovedAt) return;
     if (this.deps.hasPendingMessage(sessionId)) return;

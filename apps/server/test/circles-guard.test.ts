@@ -16,27 +16,46 @@ const T = "t-root";
 
 let env: GithubEnv;
 let sends: UserInput[];
+let steers: UserInput[];
 let interrupts: string[];
 let logs: string[];
 let guard: CirclesGuard;
 
-beforeEach(() => {
-  env = createGithubEnv();
-  sends = [];
-  interrupts = [];
-  logs = [];
-  guard = new CirclesGuard({
+interface GuardOptions {
+  /** Whether the session's provider reports the steer capability. */
+  canSteer?: boolean;
+  /** Make the mid-turn steer fail (a provider that refuses, a lost turn, ...). */
+  steerFails?: boolean;
+  /** A message waits for the session or is on its way to it. */
+  pendingMessage?: boolean;
+}
+
+const makeGuard = (options: GuardOptions = {}) =>
+  new CirclesGuard({
     store: env.store,
     repo: env.repo,
     send: async (_id, input) => {
       sends.push(input);
     },
+    steer: async (_id, input) => {
+      if (options.steerFails) throw new Error("provider refused the steer");
+      steers.push(input);
+    },
+    canSteer: () => options.canSteer ?? false,
     interrupt: async (id) => {
       interrupts.push(id);
     },
-    hasPendingMessage: () => false,
+    hasPendingMessage: () => options.pendingMessage ?? false,
     log: (m) => logs.push(m),
   });
+
+beforeEach(() => {
+  env = createGithubEnv();
+  sends = [];
+  steers = [];
+  interrupts = [];
+  logs = [];
+  guard = makeGuard();
   guard.start();
 });
 
@@ -343,6 +362,98 @@ describe("circles guard", () => {
     guard.stop();
     ended(id, "u1");
     await wait(20);
+    expect(sends).toEqual([]);
+  });
+});
+
+describe("circles guard (steer)", () => {
+  const withSteer = (options: GuardOptions) => {
+    guard.stop();
+    guard = makeGuard({ canSteer: true, ...options });
+    guard.start();
+  };
+
+  it("steers the churn redirect mid-turn and keeps the turn running", async () => {
+    withSteer({});
+    const id = newSession();
+    started(id, "u1");
+    for (let n = 1; n <= CHURN_EDITS; n++) edit(id, "u1", n, "src/spiral.ts");
+    await until(() => steers.length === 1);
+    const [steer] = steers;
+    expect(steer).toMatchObject({ from: "codeden" });
+    expect(steer?.text).toContain("CodeDen stepped into this turn");
+    expect(steer?.text).toContain("`src/spiral.ts` was edited 6 times");
+    expect(steer?.text).toContain("Change one thing at a time");
+    // The turn keeps running, and the turn's end sends nothing more: delivered once.
+    expect(interrupts).toEqual([]);
+    ended(id, "u1");
+    await wait(20);
+    expect(card(id, "u1")).toMatchObject({ status: "completed" });
+    expect(sends).toEqual([]);
+  });
+
+  it("steers the circle redirect before the interrupt, and sends nothing at the turn's end", async () => {
+    withSteer({});
+    const id = newSession();
+    started(id, "u1");
+    for (let n = 1; n <= CIRCLE_FAILURES; n++) cmd(id, "u1", n, "pnpm test", 1);
+    await until(() => interrupts.length === 1);
+    await until(() => steers.length === 1);
+    expect(steers[0]?.text).toContain("`pnpm test` failed 3 times");
+    ended(id, "u1", "turn.interrupted");
+    await wait(20);
+    expect(sends).toEqual([]);
+  });
+
+  it("falls back to the end-of-turn send when the steer fails", async () => {
+    withSteer({ steerFails: true });
+    const id = newSession();
+    started(id, "u1");
+    for (let n = 1; n <= CIRCLE_FAILURES; n++) cmd(id, "u1", n, "pnpm test", 1);
+    await until(() => interrupts.length === 1);
+    ended(id, "u1", "turn.interrupted");
+    await until(() => sends.length === 1);
+    expect(logs.join(" ")).toContain("steer");
+    const [redirect] = sends;
+    expect(redirect).toMatchObject({ from: "codeden" });
+    expect(redirect?.text).toContain("CodeDen stopped this turn");
+  });
+
+  it("a provider without the steer capability keeps the end-of-turn redirect", async () => {
+    const id = newSession();
+    started(id, "u1");
+    for (let n = 1; n <= CHURN_EDITS; n++) edit(id, "u1", n, "src/spiral.ts");
+    await until(() => card(id, "u1") !== undefined);
+    ended(id, "u1");
+    await until(() => sends.length === 1);
+    expect(steers).toEqual([]);
+    expect(interrupts).toEqual([]);
+  });
+
+  it("counts a steered redirect against the nudge cap", async () => {
+    withSteer({});
+    const id = newSession();
+    for (let turn = 1; turn <= MAX_CONSECUTIVE_NUDGES + 1; turn++) {
+      const turnId = `u${turn}`;
+      started(id, turnId);
+      for (let n = 1; n <= CHURN_EDITS; n++) edit(id, turnId, n, "src/spiral.ts");
+      if (turn <= MAX_CONSECUTIVE_NUDGES) await until(() => steers.length === turn);
+      ended(id, turnId);
+      await wait(20);
+    }
+    expect(steers).toHaveLength(MAX_CONSECUTIVE_NUDGES);
+    expect(sends).toEqual([]);
+  });
+
+  it("a pending message holds the steer back with the end-of-turn send", async () => {
+    withSteer({ pendingMessage: true });
+    const id = newSession();
+    started(id, "u1");
+    for (let n = 1; n <= CHURN_EDITS; n++) edit(id, "u1", n, "src/spiral.ts");
+    await until(() => card(id, "u1") !== undefined);
+    ended(id, "u1");
+    await wait(20);
+    expect(steers).toEqual([]);
     expect(sends).toEqual([]);
   });
 });
