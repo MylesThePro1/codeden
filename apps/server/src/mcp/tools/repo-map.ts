@@ -33,8 +33,14 @@ export const repoMap = defineTool({
       .describe(
         `Character budget for the map (default ${REPO_MAP_CAPS.maxChars}, max ${MAX_CHARS_LIMIT})`,
       ),
+    mode: z
+      .enum(["outline", "ranked"])
+      .optional()
+      .describe(
+        'Map ordering mode: "outline" (default, deterministic sorted order) or "ranked" (centrality + recency before truncation)',
+      ),
   }),
-  handler: async ({ path, maxChars }, { services, sessionId }) => {
+  handler: async ({ path, maxChars, mode }, { services, sessionId }) => {
     const session = services.sessionRepo.get(sessionId);
     const runner = runnerForSession(
       { runner: services.runner, runners: services.runners },
@@ -56,7 +62,7 @@ export const repoMap = defineTool({
     const normalized = subtree === "." ? undefined : subtree;
 
     try {
-      const result = await buildRepoMapFromSource(ws, { subtree: normalized, maxChars });
+      const result = await buildRepoMapFromSource(ws, { subtree: normalized, maxChars, mode });
       if (!result.text && !result.truncated && normalized) {
         // A file path lists as empty (the lister walks directories); map that single file.
         // A missing path is an honest error, not an empty map.
@@ -73,7 +79,7 @@ export const repoMap = defineTool({
               }),
               readFile: (p, max) => ws.readFile(p, max),
             },
-            { maxChars },
+            { maxChars, mode },
           );
           if (single.text || single.truncated) return single;
           return { ...single, note: `No top-level symbols found in "${normalized}".` };
