@@ -1,0 +1,10 @@
+The machine is busy (0% idle): 3 test workers.
+
+ RUN  v5.1.2 E:/Workspaces/codeden/cdc722d8
+
+
+ Test Files  4 passed (4)
+      Tests  97 passed (97)
+   Start at  00:24:08
+   Duration  5.64s (import 51%, transform 41%, tests 8%)
+
