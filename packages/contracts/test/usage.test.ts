@@ -20,6 +20,7 @@ const totals = {
   notionalCostUsd: 0,
   unpricedTurns: 0,
   turns: 1,
+  unreportedTurns: 0,
   sessions: 1,
   cacheHitRate: 0.86,
 };

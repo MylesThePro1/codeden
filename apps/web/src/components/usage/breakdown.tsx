@@ -11,7 +11,7 @@ import {
 import { modelIdentity } from "@/lib/model-names";
 import { useResolvedTheme } from "@/stores/theme";
 import type { ChartMetric } from "./daily-chart";
-import { money, percent, tokens } from "./format";
+import { allUnreported, money, percent, tokens } from "./format";
 import { colorSlots, OTHER_COLOR, SERIES_COLORS } from "./palette";
 
 export const DIMENSION_LABELS: Record<UsageDimension, string> = {
@@ -76,6 +76,7 @@ export function BreakdownTable({
               : (SERIES_COLORS[slot]?.[theme] ?? OTHER_COLOR[theme]);
           const share = total > 0 ? amountOf(s) / total : 0;
           const pickable = Boolean(onPick) && s.key !== "__other" && s.key !== "";
+          const notReported = allUnreported(s);
           return (
             <TableRow
               key={s.key}
@@ -116,17 +117,17 @@ export function BreakdownTable({
                     />
                   </span>
                   <span className="w-9 text-right text-muted-foreground tabular-nums">
-                    {percent(share)}
+                    {notReported ? "—" : percent(share)}
                   </span>
                 </span>
               </TableCell>
               {showCost && (
                 <TableCell className="py-2 text-right font-mono tabular-nums">
-                  {money(s.costUsd, s.estimatedCostUsd > 0)}
+                  {notReported ? "Not reported" : money(s.costUsd, s.estimatedCostUsd > 0)}
                 </TableCell>
               )}
               <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
-                {tokens(s.tokens)}
+                {notReported ? "Not reported" : tokens(s.tokens)}
               </TableCell>
               <TableCell className="py-2 text-right text-muted-foreground tabular-nums">
                 {s.turns.toLocaleString("en-US")}

@@ -137,6 +137,9 @@ export function costFact(usage: SessionUsage | null): string | null {
   if (t.turns === 0) return "no usage recorded yet";
   const total = t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens;
   const size = `${tokenCount(total)} tokens · ${t.turns} turn${t.turns === 1 ? "" : "s"}`;
+  if (t.unreportedTurns === t.turns) {
+    return `Not reported (the provider reports no token usage or cost) · ${t.turns} turn${t.turns === 1 ? "" : "s"}`;
+  }
   if (t.unpricedTurns === t.turns && t.costUsd === 0) {
     return `Not priced (the model has no price and the provider reported no cost) · ${size}`;
   }

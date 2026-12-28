@@ -150,6 +150,8 @@ export const UsageTotals = z.object({
   /** Turns with tokens that have no price and no reported cost, if only for one of its models. */
   unpricedTurns: z.int().nonnegative(),
   turns: z.int().nonnegative(),
+  /** Part of `turns` whose provider reported no token usage or cost at all. */
+  unreportedTurns: z.int().nonnegative().default(0),
   sessions: z.int().nonnegative(),
   /** Cache reads / (cache reads + cache writes + uncached input); null with no input. */
   cacheHitRate: z.number().min(0).max(1).nullable(),
@@ -168,6 +170,8 @@ export const UsageSeries = z.object({
   estimatedCostUsd: z.number().nonnegative(),
   tokens: z.int().nonnegative(),
   turns: z.int().nonnegative(),
+  /** Part of `turns` whose provider reported no token usage or cost at all. */
+  unreportedTurns: z.int().nonnegative().default(0),
   sessions: z.int().nonnegative(),
   dailyCostUsd: z.array(z.number().nonnegative()),
   dailyTokens: z.array(z.int().nonnegative()),
@@ -198,6 +202,8 @@ export const UsageSessionRow = z.object({
   estimated: z.boolean(),
   tokens: z.int().nonnegative(),
   turns: z.int().nonnegative(),
+  /** Part of `turns` whose provider reported no token usage or cost at all. */
+  unreportedTurns: z.int().nonnegative().default(0),
   lastAt: Timestamp,
   pr: GitHubPrRef.nullable(),
 });
@@ -248,6 +254,8 @@ export const TurnUsage = z.object({
   costSource: CostSource,
   /** Some of the turn's tokens have no price and no reported cost: `costUsd` leaves them out. */
   unpriced: z.boolean().optional(),
+  /** The provider reported no token usage or cost for this turn. */
+  unreported: z.boolean().optional(),
 });
 export type TurnUsage = z.infer<typeof TurnUsage>;
 

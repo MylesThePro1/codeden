@@ -39,6 +39,11 @@ export function totalTokens(t: UsageTotals): number {
   return t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens;
 }
 
+/** True when every turn in the figure reported no usage at all: show "Not reported", never $0. */
+export function allUnreported(t: { turns: number; unreportedTurns: number }): boolean {
+  return t.turns > 0 && t.unreportedTurns === t.turns;
+}
+
 /** A subagent card's cost figure, "≈ $0.42" for estimates; null when nothing could be priced. */
 export function subagentCostText(cost: SubagentCost | undefined): string | null {
   if (!cost || cost.costSource === "unpriced") return null;

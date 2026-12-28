@@ -2,7 +2,15 @@ import type { UsageReport } from "@codeden/contracts";
 import { ArrowDownRight, ArrowUpRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
-import { isApiEquivalent, money, percent, tokens, totalTokens, trend } from "./format";
+import {
+  allUnreported,
+  isApiEquivalent,
+  money,
+  percent,
+  tokens,
+  totalTokens,
+  trend,
+} from "./format";
 
 function Tile({
   label,
@@ -46,30 +54,46 @@ export function UsageTotals({ report }: { report: UsageReport }) {
   const estimated = t.estimatedCostUsd > 0;
   const apiEquivalent = isApiEquivalent(report.billing) || t.notionalCostUsd > 0;
   const perDay = t.costUsd / Math.max(1, report.days.length);
+  const notReported = allUnreported(t);
+  const missing = t.unreportedTurns > 0 ? `${t.unreportedTurns} turns not reported` : null;
+  const spendSub = notReported
+    ? `${t.turns} turns · not reported by the provider`
+    : [
+        estimated && !apiEquivalent
+          ? `${money(perDay)}/day · ${money(t.estimatedCostUsd)} estimated`
+          : `${money(perDay)} a day on average`,
+        missing,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+  const tokensSub = notReported
+    ? `${t.turns} turns · not reported by the provider`
+    : [
+        `${tokens(t.inputTokens)} in · ${tokens(t.outputTokens)} out · ${tokens(t.cacheReadTokens)} cached`,
+        missing,
+      ]
+        .filter(Boolean)
+        .join(" · ");
   return (
     <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
       <Tile
         testId="usage-total"
         label={apiEquivalent ? "API-equivalent cost" : "Spend"}
-        value={money(t.costUsd, estimated)}
-        delta={trend(t.costUsd, p.costUsd)}
-        sub={
-          estimated && !apiEquivalent
-            ? `${money(perDay)}/day · ${money(t.estimatedCostUsd)} estimated`
-            : `${money(perDay)} a day on average`
-        }
+        value={notReported ? "Not reported" : money(t.costUsd, estimated)}
+        delta={notReported ? null : trend(t.costUsd, p.costUsd)}
+        sub={spendSub}
       />
       <Tile
         testId="usage-tokens"
         label="Tokens"
-        value={tokens(totalTokens(t))}
-        delta={trend(totalTokens(t), totalTokens(p))}
-        sub={`${tokens(t.inputTokens)} in · ${tokens(t.outputTokens)} out · ${tokens(t.cacheReadTokens)} cached`}
+        value={notReported ? "Not reported" : tokens(totalTokens(t))}
+        delta={notReported ? null : trend(totalTokens(t), totalTokens(p))}
+        sub={tokensSub}
       />
       <Tile
         label="Cache hit rate"
-        value={percent(t.cacheHitRate)}
-        sub={`${tokens(t.cacheWriteTokens)} written to cache`}
+        value={notReported ? "—" : percent(t.cacheHitRate)}
+        sub={notReported ? "No usage reported" : `${tokens(t.cacheWriteTokens)} written to cache`}
       />
       <Tile
         label="Per session"
@@ -95,13 +119,24 @@ export function UsageTotals({ report }: { report: UsageReport }) {
   );
 }
 
-/** A short note under the totals when some turns could not be priced. */
+/** Notes under the totals when some turns could not be priced or reported no usage. */
 export function UnpricedNote({ report, className }: { report: UsageReport; className?: string }) {
-  if (report.totals.unpricedTurns === 0) return null;
+  const { unpricedTurns, unreportedTurns } = report.totals;
+  if (unpricedTurns === 0 && unreportedTurns === 0) return null;
   return (
-    <p className={cn("text-2xs text-muted-foreground", className)}>
-      {report.totals.unpricedTurns} turns used models with no price and no reported cost; those
-      tokens are counted but cost $0. Add a price under Prices.
-    </p>
+    <div className={cn("space-y-1 text-2xs text-muted-foreground", className)}>
+      {unpricedTurns > 0 && (
+        <p>
+          {unpricedTurns} turns used models with no price and no reported cost; those tokens are
+          counted but cost $0. Add a price under Prices.
+        </p>
+      )}
+      {unreportedTurns > 0 && (
+        <p>
+          {unreportedTurns} turns reported no token usage or cost from their provider; they count in
+          turns and sessions only.
+        </p>
+      )}
+    </div>
   );
 }

@@ -43,6 +43,7 @@ function series(dayList: string[], parts: { key: string; label: string; weight: 
       estimatedCostUsd: p.key.startsWith("gpt") ? cost.reduce((a, b) => a + b, 0) : 0,
       tokens: Math.round(cost.reduce((a, b) => a + b, 0) * 410_000),
       turns: Math.round(cost.reduce((a, b) => a + b, 0) * 3),
+      unreportedTurns: 0,
       sessions: Math.round(cost.reduce((a, b) => a + b, 0) / 2),
       dailyCostUsd: cost,
       dailyTokens: cost.map((c) => Math.round(c * 410_000)),
@@ -62,6 +63,7 @@ function totals(cost: number): UsageTotals {
     notionalCostUsd: 0,
     unpricedTurns: 0,
     turns: Math.round(cost * 3),
+    unreportedTurns: 0,
     sessions: Math.round(cost / 2),
     cacheHitRate: 0.88,
   };
@@ -119,6 +121,7 @@ export function mockReport(q: UsageQuery): UsageReport {
       estimated: String(model).startsWith("gpt"),
       tokens: Math.round(Number(costUsd) * 400_000),
       turns: 12 - i * 3,
+      unreportedTurns: 0,
       lastAt: new Date().toISOString(),
       pr: null,
     })),

@@ -16,6 +16,7 @@ import { ingestRunnerEvents } from "../src/events/ingest-batch";
 import { applyProjection } from "../src/events/projector";
 import { EventStore } from "../src/events/store";
 import { dayStart } from "../src/services/usage/aggregate";
+import { backfillUsageLedger } from "../src/services/usage/backfill";
 import { findPrice } from "../src/services/usage/prices";
 import { UsageService } from "../src/services/usage/usage-service";
 import { sampleSession } from "./helpers";
@@ -503,6 +504,89 @@ describe("the price of a model", () => {
     expect(cost(HAIKU, false)).toBeCloseTo(2 * 0.935, 9);
     // No other model has a step.
     expect(cost(OPUS, true)).toBe(cost(OPUS, false));
+  });
+});
+
+describe("a provider that reports no usage", () => {
+  it("still counts its turns and sessions, as not reported", async () => {
+    const database = openDatabase(":memory:");
+    open.push(database);
+    const store = new EventStore(database.db);
+    const session = { ...sampleSession, provider: "capy", model: "particle/particle-1" };
+    store.append([{ type: "session.created", sessionId: "s1", payload: { session } }]);
+    const emit = (...events: AgentEvent[]) =>
+      store.append(events.map((e) => agentEventToNewEvent("s1", e)));
+    emit(
+      { type: "thread.started", thread: { id: "t" } },
+      { type: "turn.started", threadId: "t", turnId: "u1" },
+      { type: "turn.completed", threadId: "t", turnId: "u1", stopReason: "end_turn" },
+    );
+    const usage = usageOver(database, store);
+    const day = usage.today();
+    const report = await usage.report({ from: day, to: day } as UsageQuery);
+    expect(report.totals).toMatchObject({
+      turns: 1,
+      sessions: 1,
+      unreportedTurns: 1,
+      inputTokens: 0,
+      outputTokens: 0,
+      costUsd: 0,
+    });
+    expect(report.series.provider).toContainEqual(
+      expect.objectContaining({
+        key: "capy",
+        label: "Capy",
+        turns: 1,
+        sessions: 1,
+        unreportedTurns: 1,
+        tokens: 0,
+        costUsd: 0,
+      }),
+    );
+    expect(report.topSessions).toMatchObject([{ provider: "capy", turns: 1, unreportedTurns: 1 }]);
+    expect((await usage.sessionUsage("s1")).turns).toMatchObject([
+      { turnId: "u1", unreported: true, costUsd: 0 },
+    ]);
+  });
+
+  it("gets backfilled rows for turns from before the ledger", () => {
+    const database = openDatabase(":memory:");
+    open.push(database);
+    const store = new EventStore(database.db);
+    const session = { ...sampleSession, provider: "freecode", model: "freecode/auto" };
+    store.append([{ type: "session.created", sessionId: "s1", payload: { session } }]);
+    const emit = (...events: AgentEvent[]) =>
+      store.append(events.map((e) => agentEventToNewEvent("s1", e)));
+    emit(
+      { type: "thread.started", thread: { id: "t" } },
+      { type: "turn.started", threadId: "t", turnId: "u1" },
+      { type: "turn.completed", threadId: "t", turnId: "u1", stopReason: "end_turn" },
+    );
+    // A turn stored before the projection wrote a ledger row for every turn.
+    database.client.prepare("DELETE FROM usage_ledger").run();
+    expect(backfillUsageLedger(database.db)).toBe(1);
+    expect(backfillUsageLedger(database.db)).toBe(0);
+    const row = database.client
+      .prepare("SELECT * FROM usage_ledger WHERE session_id = 's1' AND turn_id = 'u1'")
+      .get() as Record<string, unknown>;
+    expect(row).toMatchObject({
+      provider: "freecode",
+      model: "freecode/auto",
+      input_tokens: 0,
+      output_tokens: 0,
+      reported_cost_usd: null,
+    });
+    expect(row.ts).toBe(row.updated_at);
+  });
+
+  it("keeps the row when a usage report fills it in", async () => {
+    const { usage, emit, report } = setup();
+    emit({ type: "turn.started", threadId: "t", turnId: "u1" });
+    report("u1", { inputTokens: M, costUsd: 1 });
+    expect(usage.turnsOf(new Set(["s1"]))).toMatchObject([
+      { turnId: "u1", inputTokens: M, costUsd: 1, unreported: false },
+    ]);
+    expect(usage.turnsOf(new Set(["s1"]))).toHaveLength(1);
   });
 });
 

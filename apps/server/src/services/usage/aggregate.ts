@@ -38,6 +38,8 @@ export interface PricedRow {
   notionalUsd: number;
   /** Some of its tokens have no price and no reported cost: `costUsd` leaves them out. */
   unpriced: boolean;
+  /** The turn reported no token usage or cost at all (its provider reports none). */
+  unreported: boolean;
   ts: string;
   /** Local day (YYYY-MM-DD) in the report timezone. */
   day: string;
@@ -47,7 +49,7 @@ export interface PricedRow {
 
 export type LedgerRow = Omit<
   PricedRow,
-  "costUsd" | "costSource" | "notionalUsd" | "unpriced" | "day" | "shared"
+  "costUsd" | "costSource" | "notionalUsd" | "unpriced" | "unreported" | "day" | "shared"
 > & {
   /** The tokens `reportedCostUsd` doesn't cover, by model, while there are any. */
   uncosted?: SubagentModelUsage[] | null;
@@ -117,10 +119,29 @@ export function daysBetween(from: string, to: string): string[] {
   return out;
 }
 
+/** True when a row has no token counts and no reported cost: its provider reported no usage. */
+export function isUnreported(row: {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  reportedCostUsd: number | null;
+}): boolean {
+  return (
+    row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens === 0 &&
+    row.reportedCostUsd === null
+  );
+}
+
 /** Price a ledger row and stamp the local day of its first report. */
 export function priceRow(row: LedgerRow, prices: ModelPrice[], timeZone: string): PricedRow {
   const { uncosted, ...r } = row;
-  return { ...r, ...costOf({ ...r, uncosted }, prices), day: dayOf(r.ts, timeZone) };
+  return {
+    ...r,
+    ...costOf({ ...r, uncosted }, prices),
+    unreported: isUnreported(r),
+    day: dayOf(r.ts, timeZone),
+  };
 }
 
 /** Rows inside the query's days and filters. */
@@ -183,6 +204,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
   };
   const turns = new TurnCount();
   const unpriced = new TurnCount();
+  const unreported = new TurnCount();
   const sessions = new Set<string>();
   yield* each(rows, (r) => {
     t.inputTokens += r.inputTokens;
@@ -195,6 +217,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
     t.notionalCostUsd += r.notionalUsd;
     turns.add(r);
     if (r.unpriced) unpriced.add(r);
+    if (r.unreported) unreported.add(r);
     sessions.add(r.sessionId);
   });
   for (const key of Object.keys(t) as (keyof typeof t)[]) t[key] = Math.max(0, t[key]);
@@ -206,6 +229,7 @@ export function* totals(rows: PricedRow[]): Job<UsageTotals> {
     notionalCostUsd: round(t.notionalCostUsd),
     turns: turns.value,
     unpricedTurns: unpriced.value,
+    unreportedTurns: unreported.value,
     sessions: sessions.size,
     cacheHitRate: prompt > 0 ? t.cacheReadTokens / prompt : null,
   };
@@ -239,7 +263,10 @@ export function* seriesOf(
   limit = 8,
 ): Job<UsageSeries[]> {
   const index = new Map(days.map((d, i) => [d, i]));
-  const byKey = new Map<string, UsageSeries & { sessionSet: Set<string>; count: TurnCount }>();
+  const byKey = new Map<
+    string,
+    UsageSeries & { sessionSet: Set<string>; count: TurnCount; unreported: TurnCount }
+  >();
   yield* each(rows, (r) => {
     const key = keyOf(r, dim);
     let s = byKey.get(key);
@@ -251,11 +278,13 @@ export function* seriesOf(
         estimatedCostUsd: 0,
         tokens: 0,
         turns: 0,
+        unreportedTurns: 0,
         sessions: 0,
         dailyCostUsd: days.map(() => 0),
         dailyTokens: days.map(() => 0),
         sessionSet: new Set(),
         count: new TurnCount(),
+        unreported: new TurnCount(),
       };
       byKey.set(key, s);
     }
@@ -265,6 +294,7 @@ export function* seriesOf(
     if (r.costSource === "estimated") s.estimatedCostUsd += r.costUsd;
     s.tokens += tokens;
     s.count.add(r);
+    if (r.unreported) s.unreported.add(r);
     s.sessionSet.add(r.sessionId);
     if (i !== undefined) {
       s.dailyCostUsd[i] = (s.dailyCostUsd[i] ?? 0) + r.costUsd;
@@ -272,10 +302,11 @@ export function* seriesOf(
     }
   });
   const all = [...byKey.values()]
-    .map(({ sessionSet, count, ...s }) => ({
+    .map(({ sessionSet, count, unreported, ...s }) => ({
       ...s,
       tokens: Math.max(0, s.tokens),
       turns: count.value,
+      unreportedTurns: unreported.value,
       sessions: sessionSet.size,
       dailyTokens: s.dailyTokens.map((n) => Math.max(0, n)),
     }))
@@ -290,6 +321,7 @@ export function* seriesOf(
       estimatedCostUsd: sum(rest.map((s) => s.estimatedCostUsd)),
       tokens: sum(rest.map((s) => s.tokens)),
       turns: sum(rest.map((s) => s.turns)),
+      unreportedTurns: sum(rest.map((s) => s.unreportedTurns)),
       sessions: sum(rest.map((s) => s.sessions)),
       dailyCostUsd: days.map((_, i) => sum(rest.map((s) => s.dailyCostUsd[i] ?? 0))),
       dailyTokens: days.map((_, i) => sum(rest.map((s) => s.dailyTokens[i] ?? 0))),
@@ -318,13 +350,17 @@ export interface SessionTotals {
   estimated: boolean;
   tokens: number;
   turns: number;
+  unreportedTurns: number;
   lastAt: string;
   first: PricedRow;
 }
 
 /** Per-session totals, most expensive first. */
 export function* sessionTotals(rows: PricedRow[]): Job<SessionTotals[]> {
-  const map = new Map<string, Omit<SessionTotals, "turns"> & { count: TurnCount }>();
+  const map = new Map<
+    string,
+    Omit<SessionTotals, "turns" | "unreportedTurns"> & { count: TurnCount; unreported: TurnCount }
+  >();
   yield* each(rows, (r) => {
     const s = map.get(r.sessionId) ?? {
       sessionId: r.sessionId,
@@ -332,6 +368,7 @@ export function* sessionTotals(rows: PricedRow[]): Job<SessionTotals[]> {
       estimated: false,
       tokens: 0,
       count: new TurnCount(),
+      unreported: new TurnCount(),
       lastAt: r.ts,
       first: r,
     };
@@ -339,15 +376,17 @@ export function* sessionTotals(rows: PricedRow[]): Job<SessionTotals[]> {
     s.estimated ||= r.costSource !== "reported";
     s.tokens += tokensOf(r);
     s.count.add(r);
+    if (r.unreported) s.unreported.add(r);
     if (r.ts > s.lastAt) s.lastAt = r.ts;
     map.set(r.sessionId, s);
   });
   return [...map.values()]
-    .map(({ count, ...s }) => ({
+    .map(({ count, unreported, ...s }) => ({
       ...s,
       costUsd: Math.max(0, round(s.costUsd)),
       tokens: Math.max(0, s.tokens),
       turns: count.value,
+      unreportedTurns: unreported.value,
     }))
     .sort((a, b) => b.costUsd - a.costUsd);
 }
