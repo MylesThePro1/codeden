@@ -18,9 +18,19 @@ import {
  * the fields Azure cannot supply are named in `docs/competitive-gaps.md`.
  */
 
+export interface AzurePrCommitRaw {
+  commitId?: string;
+  comment?: string;
+  sha?: string;
+  message?: string;
+}
+
 export interface AzurePullRequestRaw {
   pullRequestId?: number;
   title?: string;
+  description?: string | null;
+  workItemRefs?: Array<{ id?: number | string; url?: string }> | null;
+  commits?: AzurePrCommitRaw[] | null;
   status?: string;
   isDraft?: boolean;
   createdBy?: { displayName?: string; uniqueName?: string };
@@ -50,6 +60,8 @@ export interface AzureWorkItemRaw {
   id?: number;
   fields?: Record<string, unknown>;
   _links?: { html?: { href?: string } };
+  /** Comment count supplied by the caller (Azure does not carry it on the work item). */
+  comments?: number;
 }
 
 /** One comment from the work-item comments API (a preview API version). */
@@ -204,9 +216,11 @@ export function toPullRequest(
     reviewDecision: reviewDecision(reviews),
     reviews: reviews.slice(0, 20),
     mergeable: mergeableOf(raw),
-    // The list API carries neither closing links nor commit messages; both stay empty.
-    linkedIssues: [],
-    commits: [],
+    linkedIssues: linkedIssuesOf(raw),
+    commits: (raw.commits ?? []).map((c) => ({
+      sha: c.commitId ?? c.sha ?? "",
+      message: c.comment ?? c.message ?? "",
+    })),
     sessionId: null,
     createdAt: created,
     updatedAt: raw.closedDate ?? created ?? new Date(0).toISOString(),
@@ -273,6 +287,43 @@ export function workItemStateReason(item: AzureWorkItemRaw): GithubIssueStateRea
   return null;
 }
 
+/** Strip Azure's HTML work-item descriptions down to readable text. */
+export function stripHtml(value: string | null): string | null {
+  if (!value) return null;
+  const withoutTags = value
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/p>/gi, "\n")
+    .replace(/<[^>]*>/g, "");
+  const decoded = withoutTags
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'");
+  const trimmed = decoded.trim();
+  return trimmed || null;
+}
+
+/** Closing work-item numbers from an Azure pull request (work item refs plus closing keywords). */
+function linkedIssuesOf(raw: AzurePullRequestRaw): number[] {
+  const out = new Set<number>();
+  for (const ref of raw.workItemRefs ?? []) {
+    const id = Number(ref?.id);
+    if (Number.isInteger(id) && id > 0) out.add(id);
+  }
+  const body = raw.description ?? "";
+  for (const m of body.matchAll(
+    /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*(?:AB)?#(\d+)\b/gi,
+  )) {
+    out.add(Number(m[1]));
+  }
+  for (const m of body.matchAll(/\bAB#(\d+)\b/gi)) {
+    out.add(Number(m[1]));
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
 /** One Azure work item in the GitHub issue shape (labels are its Tags). */
 export function toIssue(
   raw: AzureWorkItemRaw,
@@ -295,9 +346,8 @@ export function toIssue(
       `${repo.baseUrl}/${encodeURIComponent(repo.project)}/_workitems/edit/${number}`,
     labels: workItemTags(raw),
     author: text(field(raw, "System.CreatedBy")),
-    body: text(field(raw, "System.Description")),
-    // The revision is not a comment count, and counting comments costs one request per item.
-    comments: 0,
+    body: stripHtml(text(field(raw, "System.Description"))),
+    comments: typeof raw.comments === "number" ? raw.comments : 0,
     createdAt: created,
     updatedAt: changed ?? created ?? new Date(0).toISOString(),
     closedAt: closed ? (changed ?? created) : null,
