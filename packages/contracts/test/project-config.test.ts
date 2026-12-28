@@ -19,6 +19,8 @@ describe("parseProjectConfig", () => {
     expect(parse({ repoMapMode: "invalid" }).config).toBeNull();
     expect(parse({}).config?.repoMap).toBe(false);
     expect(parse({}).config?.repoMapMode).toBe("outline");
+    expect(parse({}).config?.doneGate).toBe(true);
+    expect(parse({ doneGate: false }).config?.doneGate).toBe(false);
     expect(checksOf(config)).toEqual([
       { command: "pnpm typecheck" },
       { command: "pnpm test", timeoutSec: 900 },
@@ -38,6 +40,7 @@ describe("parseProjectConfig", () => {
     expect(problems[0]).toMatch(/^checks: .*expected array/);
     expect(problems.at(-1)).toMatch(/whole file is ignored/);
     expect(parseProjectConfig("{ checks: [] }").problems[0]).toMatch(/^not valid JSON/);
+    expect(parse({ doneGate: "no" }).problems[0]).toMatch(/^doneGate: .*expected boolean/);
   });
 
   it("reads hooks, and refuses a malformed one", () => {
@@ -92,6 +95,7 @@ describe("parseProjectConfig", () => {
       "sccache",
       "hooks",
       "repoMap",
+      "doneGate",
     ]) {
       expect(PROJECT_CONFIG_FORMAT).toContain(`\`${key}\``);
     }

@@ -27,6 +27,7 @@ export * from "./delegate";
 export * from "./den";
 export * from "./desktop";
 export * from "./diagnostics";
+export * from "./done-gate";
 export * from "./entities/artifact";
 export * from "./entities/automation";
 export * from "./entities/inbox";
