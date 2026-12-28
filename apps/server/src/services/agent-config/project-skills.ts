@@ -11,6 +11,7 @@ import {
   type SlashCommand,
   type UserInput,
 } from "@codeden/contracts";
+import { staysInsideOutsideGit } from "../../harden/real-path-guard";
 import { loadPlugins } from "../plugins/plugin-loader";
 
 /**
@@ -23,10 +24,10 @@ import { loadPlugins } from "../plugins/plugin-loader";
  */
 
 /** Read a skill's `SKILL.md` at `dir`, if it is one. */
-function skillAt(dir: string, name: string): ProjectSkill | null {
+function skillAt(dir: string, name: string, boundary = dir): ProjectSkill | null {
   if (!ProjectSkillName.safeParse(name).success) return null;
   const file = join(dir, PROJECT_SKILL_FILE);
-  if (!existsSync(file)) return null;
+  if (!staysInsideOutsideGit(boundary, file) || !existsSync(file)) return null;
   let text: string;
   try {
     text = readFileSync(file, "utf8").slice(0, PROJECT_SKILL_MAX_CHARS);
@@ -53,8 +54,8 @@ export function description(text: string): string {
 }
 
 /** Skill folders under a skills root (`<root>/<name>/SKILL.md`), sorted by name. */
-export function skillsIn(root: string): ProjectSkill[] {
-  if (!existsSync(root)) return [];
+export function skillsIn(root: string, boundary = root): ProjectSkill[] {
+  if (!staysInsideOutsideGit(boundary, root) || !existsSync(root)) return [];
   let names: string[];
   try {
     names = readdirSync(root, { withFileTypes: true })
@@ -64,7 +65,7 @@ export function skillsIn(root: string): ProjectSkill[] {
   } catch {
     return [];
   }
-  return names.flatMap((name) => skillAt(join(root, name), name) ?? []);
+  return names.flatMap((name) => skillAt(join(root, name), name, boundary) ?? []);
 }
 
 /**
@@ -73,10 +74,11 @@ export function skillsIn(root: string): ProjectSkill[] {
  */
 export function listProjectSkills(root: string): ProjectSkill[] {
   const found = [
-    ...skillsIn(join(root, PROJECT_SKILLS_DIR)),
+    ...skillsIn(join(root, PROJECT_SKILLS_DIR), root),
     ...loadPlugins(root).plugins.flatMap((plugin) =>
       plugin.manifest.skills.flatMap(
-        (skill) => skillAt(join(plugin.dir, skill), skill.split(/[\\/]/).at(-1) ?? skill) ?? [],
+        (skill) =>
+          skillAt(join(plugin.dir, skill), skill.split(/[\\/]/).at(-1) ?? skill, root) ?? [],
       ),
     ),
   ];

@@ -1,20 +1,44 @@
-import { existsSync, realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { hasGitFolderPart } from "../../harden/real-path-guard";
 import { forbidden } from "../errors";
+
+export { staysInsideOutsideGit } from "../../harden/real-path-guard";
 
 const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
 
 /** Real path of `p`, or of its nearest existing ancestor with the rest appended. */
 function realish(p: string): string {
+  if (p.length > 4096 || p.split(/[\\/]+/).some((part) => part.length > 255)) {
+    throw forbidden("Invalid path", "path_outside_root");
+  }
   let current = p;
   const rest: string[] = [];
-  while (!existsSync(current)) {
+  for (;;) {
+    let present = true;
+    try {
+      lstatSync(current);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      // Only a missing entry is walked past; other errors (a loop, no access, too long)
+      // decide nothing, so refuse instead of walking up a folder at a time.
+      if (code !== "ENOENT" && code !== "ENOTDIR") {
+        throw forbidden("Invalid path", "path_outside_root");
+      }
+      present = false;
+    }
+    if (present) break;
     const parent = dirname(current);
     if (parent === current) return p;
     rest.unshift(current.slice(parent.length).replace(/^[\\/]+/, ""));
     current = parent;
   }
-  const real = realpathSync.native(current);
+  let real: string;
+  try {
+    real = realpathSync.native(current);
+  } catch {
+    throw forbidden("Invalid path", "path_outside_root");
+  }
   return rest.length ? resolve(real, ...rest) : real;
 }
 
@@ -83,5 +107,19 @@ export function resolveInside(root: string, requested: string): string {
  * variants everywhere is harmless.
  */
 export function isGitRelative(relative: string): boolean {
-  return relative.split(/[\\/]+/).some((part) => part.toLowerCase() === ".git");
+  return hasGitFolderPart(relative);
+}
+
+/**
+ * Resolve `requested` inside `root`, refusing `.git` by any case or Windows name as well as
+ * escapes. Returns the lexical target, real path and real root.
+ */
+export function resolveInsideOutsideGit(root: string, requested: string): InsideTarget {
+  const resolved = resolveInsideTarget(root, requested);
+  const relativePath = relative(resolve(root), resolved.target).split(sep).join("/");
+  const realRelativePath = relative(resolved.realRoot, resolved.real).split(sep).join("/");
+  if (isGitRelative(relativePath) || isGitRelative(realRelativePath)) {
+    throw forbidden("Files inside .git cannot be edited", "path_blocked");
+  }
+  return resolved;
 }

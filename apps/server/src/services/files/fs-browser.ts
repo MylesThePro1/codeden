@@ -8,6 +8,7 @@ import {
   type FsListResponse,
 } from "@codeden/contracts";
 import { badRequest, conflict, forbidden, notFound } from "../errors";
+import { isGitRelative } from "./path-guard";
 
 const MAX_ENTRIES = 2000;
 
@@ -102,10 +103,7 @@ export function createDirectory(
     throw error;
   }
   const rel = relative(realpathOrResolve(dataHome), parent);
-  if (
-    (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) ||
-    parent.split(sep).some((part) => part.toLowerCase() === ".git")
-  ) {
+  if ((!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`)) || isGitRelative(parent)) {
     throw forbidden("Cannot create folders in CodeDen's data or Git metadata", "protected_folder");
   }
   const path = join(parent, input.name);

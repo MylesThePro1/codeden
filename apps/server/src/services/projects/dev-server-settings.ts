@@ -9,6 +9,7 @@ import {
   type UpdateProjectDevServerRequest,
 } from "@codeden/contracts";
 import { badRequest, conflict } from "../errors";
+import { resolveInsideOutsideGit, staysInsideOutsideGit } from "../files/path-guard";
 import { detectPackageManager } from "./detect";
 
 /**
@@ -18,11 +19,10 @@ import { detectPackageManager } from "./detect";
  * dev-server list all read them).
  */
 
-const RELATIVE_CONFIG = [".codeden", "project.json"] as const;
 const LOCKFILES = ["pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb", "package-lock.json"];
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-const configFile = (dir: string) => join(dir, ...RELATIVE_CONFIG);
+const configFile = (dir: string) => resolveInsideOutsideGit(dir, ".codeden/project.json").target;
 
 function readText(dir: string): string | null {
   const file = configFile(dir);
@@ -30,8 +30,10 @@ function readText(dir: string): string | null {
 }
 
 function packageScripts(dir: string): Record<string, string> {
+  const file = join(dir, "package.json");
+  if (!staysInsideOutsideGit(dir, file)) return {};
   try {
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+    const pkg = JSON.parse(readFileSync(file, "utf8")) as {
       scripts?: unknown;
     };
     const scripts = pkg.scripts;
@@ -49,7 +51,10 @@ function packageScripts(dir: string): Record<string, string> {
 
 /** The install command for a project's lockfile, as the factory preview picks it. */
 function installCommand(dir: string, manager: PackageManager): string {
-  const lock = LOCKFILES.find((name) => existsSync(join(dir, name)));
+  const lock = LOCKFILES.find((name) => {
+    const file = join(dir, name);
+    return staysInsideOutsideGit(dir, file) && existsSync(file);
+  });
   if (manager === "npm") {
     return lock === "package-lock.json" ? "npm ci" : "npm install --no-package-lock";
   }

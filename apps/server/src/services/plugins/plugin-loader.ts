@@ -8,6 +8,7 @@ import {
   PROJECT_SKILL_FILE,
   parsePluginManifest,
 } from "@codeden/contracts";
+import { staysInsideOutsideGit } from "../../harden/real-path-guard";
 
 /** A validated plugin found in a project. */
 export interface LoadedPlugin {
@@ -39,7 +40,9 @@ function inside(root: string, path: string): boolean {
  */
 export function loadPlugins(projectDir: string): PluginDiscovery {
   const root = join(projectDir, PLUGIN_DIR);
-  if (!existsSync(root)) return { plugins: [], problems: [] };
+  if (!staysInsideOutsideGit(projectDir, root) || !existsSync(root)) {
+    return { plugins: [], problems: [] };
+  }
   const problems: string[] = [];
   const folders = readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
@@ -55,6 +58,10 @@ export function loadPlugins(projectDir: string): PluginDiscovery {
   for (const folder of folders.slice(0, MAX_PROJECT_PLUGINS)) {
     const dir = join(root, folder);
     const file = join(dir, PLUGIN_MANIFEST_FILE);
+    if (!staysInsideOutsideGit(projectDir, file)) {
+      problems.push(`${folder}: ${PLUGIN_MANIFEST_FILE} is outside the project`);
+      continue;
+    }
     if (!existsSync(file)) {
       problems.push(`${folder}: no ${PLUGIN_MANIFEST_FILE}`);
       continue;
@@ -74,12 +81,21 @@ export function loadPlugins(projectDir: string): PluginDiscovery {
       problems.push(`${folder}: another plugin is already named "${manifest.name}"`);
       bad = true;
     }
-    if (!inside(dir, manifest.entry) || !existsSync(join(dir, manifest.entry))) {
+    if (
+      !inside(dir, manifest.entry) ||
+      !staysInsideOutsideGit(projectDir, join(dir, manifest.entry)) ||
+      !existsSync(join(dir, manifest.entry))
+    ) {
       problems.push(`${folder}: entry "${manifest.entry}" is missing or outside the plugin`);
       bad = true;
     }
     for (const skill of manifest.skills) {
-      if (!inside(dir, skill) || !existsSync(join(dir, skill, PROJECT_SKILL_FILE))) {
+      const skillFile = join(dir, skill, PROJECT_SKILL_FILE);
+      if (
+        !inside(dir, skill) ||
+        !staysInsideOutsideGit(projectDir, skillFile) ||
+        !existsSync(skillFile)
+      ) {
         problems.push(
           `${folder}: skill "${skill}" is missing ${PROJECT_SKILL_FILE} or outside the plugin`,
         );

@@ -9,6 +9,7 @@ import {
   parseProjectConfig,
 } from "@codeden/contracts";
 import { badRequest, conflict } from "../errors";
+import { resolveInsideOutsideGit, staysInsideOutsideGit } from "../files/path-guard";
 import { detectPackageManager } from "./detect";
 import { inspectProjectConfig } from "./project-config";
 
@@ -63,12 +64,17 @@ const LAUNCHER_CONFIGS = [
 const LAUNCHER_DEPS = ["electron", "@tauri-apps/cli", "@tauri-apps/api"];
 
 function found(dir: string, rels: string[]): string[] {
-  return rels.filter((rel) => existsSync(join(dir, rel)));
+  return rels.filter((rel) => {
+    const file = join(dir, rel);
+    return staysInsideOutsideGit(dir, file) && existsSync(file);
+  });
 }
 
 function readJson(dir: string, rel: string): Record<string, unknown> | null {
+  const file = join(dir, rel);
+  if (!staysInsideOutsideGit(dir, file)) return null;
   try {
-    const value = JSON.parse(readFileSync(join(dir, rel), "utf8")) as unknown;
+    const value = JSON.parse(readFileSync(file, "utf8")) as unknown;
     return typeof value === "object" && value !== null && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : null;
@@ -231,7 +237,7 @@ export function applyStarterSnippet(
   }
   const snippet = JSON.parse(rawSnippet) as Record<string, unknown>;
 
-  const file = join(dir, ".codeden", "project.json");
+  const file = resolveInsideOutsideGit(dir, ".codeden/project.json").target;
   let existing: Record<string, unknown> = {};
   if (existsSync(file)) {
     let value: unknown;

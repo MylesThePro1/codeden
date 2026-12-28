@@ -9,6 +9,7 @@ import {
 } from "@codeden/contracts";
 import { badRequest } from "../errors";
 import type { Exec } from "../exec";
+import { staysInsideOutsideGit } from "../files/path-guard";
 import { gitLabRepoFromRemote, gitlabHostsFromEnv } from "../gitlab/detect";
 
 // The parsers are pure and shared with the forge seam; re-exported so existing callers keep
@@ -68,9 +69,14 @@ export function detectPackageManager(dir: string): PackageManager | null {
     ["yarn.lock", "yarn"],
     ["package-lock.json", "npm"],
   ];
-  for (const [file, pm] of locks) if (existsSync(join(dir, file))) return pm;
+  for (const [file, pm] of locks) {
+    const path = join(dir, file);
+    if (staysInsideOutsideGit(dir, path) && existsSync(path)) return pm;
+  }
+  const packageFile = join(dir, "package.json");
+  if (!staysInsideOutsideGit(dir, packageFile)) return null;
   try {
-    const pkg = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as {
+    const pkg = JSON.parse(readFileSync(packageFile, "utf8")) as {
       packageManager?: unknown;
     };
     if (typeof pkg.packageManager === "string") {
