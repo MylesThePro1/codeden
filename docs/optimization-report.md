@@ -153,6 +153,8 @@ cycles" — every package must be invoked with an entry file. Correct results (m
 | apps/server (`src/index.ts`) | ~490 | **288 cycle paths, 199 modules — one giant SCC.** Hubs: `services/container.ts` (in 212 paths), `mcp/define.ts` (205), `runner/client.ts`, `services/runner-port.ts`, `mcp/registry.ts`, `services/sessions/repo.ts`. The composition root (`createServices`, §2) is imported back through `mcp/define.ts` ← `mcp/registry.ts` ← `mcp/endpoint.ts` ← `runner/client.ts`. |
 | apps/web (`src/main.tsx`) | **3 only** | **Invalid** — madge cannot resolve the Vite `@/` alias here (16 warnings); result discarded. Use dependency-cruiser for web (Phase 2 trial). |
 
+Phase 2 follow-up (PR #229, issue #135): the runner, desktop, and providers entry graphs now have **0 cycles** each. The server graph remains unchanged; PR #327 delivered the #131 decomposition plan only, with implementation deferred pending the profiler ranking in #132.
+
 ## 6. Bundle (web)
 
 `pnpm --filter @codeden/web build`: **49.3 s** Vite time (61.5 s wall under load). **No sourcemaps are

@@ -661,11 +661,11 @@ Every number 1–244 in `MylesThePro1/coden`, issues and PRs together. `PR` is t
 | #128 | Worktree removal stalls: workspace.remove times out behind DB-busy, r… | issue | unknown | none | closed | verify |  |
 | #129 | fix(providers): a failed check is not 'not installed' | PR | ae33 | #129 MERGED | done | none |  |
 | #130 | Autogo merge-conflict fixing: Merge click on a conflicted PR auto-sta… | issue | unknown | none | closed | verify |  |
-| #131 | Optimization #1: Break server SCC at composition root — write decompo… | issue | 85a6 | none | branch, no PR | open PR |  |
+| #131 | Optimization #1: Break server SCC at composition root — write decompo… | issue | 85a6 | #327 MERGED | plan delivered; implementation deferred pending #132 rank | done | none |
 | #132 | Optimization #2: Remove 5 grep-verified unused dependencies | issue | unknown | none | closed | verify |  |
 | #133 | Optimization #3: Audit 9,511-line dev-only web mock client against re… | issue | 3658 | #252 MERGED | done | none |  |
 | #134 | Optimization #3b: Dedupe handoff/review server pair and dialogs (~200… | issue | e2a2 | #245 MERGED | done | none |  |
-| #135 | Optimization #4: Fix small cycles — runner, desktop, providers policy… | issue | 3c55 | #229 MERGED | PR merged, issue open | close issue |  |
+| #135 | Optimization #4: Fix small cycles — runner, desktop, providers policy… | issue | 3c55 | #229 MERGED | cycles removed; targeted checks pass | done | none |
 | #136 | Optimization #5: knip + jscpd warn-only CI ratchets with generated-co… | issue | b492 | #231 MERGED | done | none |  |
 | #137 | Optimization #6: Investigate index.html preload of thread-view (326 k… | issue | 046c | #215 MERGED | done | none |  |
 | #138 | Optimization #7: Sourcemap attribution of 331 kB entry, then size-lim… | issue | 1900 | #203 MERGED | done | none |  |
