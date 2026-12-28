@@ -100,6 +100,7 @@ import { BackgroundCommands, defaultBackgroundGlobalLimit } from "./sessions/bac
 import { buildCacheEnv } from "./sessions/build-cache";
 import { BuildLanes, DEFAULT_BUILD_LIMIT, resolveBuildLanes } from "./sessions/build-lanes";
 import { ChecksLoop } from "./sessions/checks-loop";
+import { CirclesGuard } from "./sessions/circles-guard";
 import { crowdedMeter } from "./sessions/crowded";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
@@ -366,6 +367,8 @@ export interface AppServices {
   limited: SessionLimited;
   /** "Keep going until checks pass": runs a session's frozen checks after each turn (§9). */
   checksLoop: ChecksLoop;
+  /** The circles guard: stops and redirects an agent turn that repeats failing commands or churns one file. */
+  circlesGuard: CirclesGuard;
   /** Heavy-build slots per project and machine-wide (`build-lanes.ts`), shared with the factory. */
   buildLanes: BuildLanes;
   /** Event-driven project hooks after tool calls and turns (§9.1). */
@@ -1403,6 +1406,16 @@ export function createServices(opts: ServicesOptions): AppServices {
     routers,
     modelProviders,
     checksLoop,
+    circlesGuard: new CirclesGuard({
+      store: opts.store,
+      repo: sessionRepo,
+      send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+      steer: (id, input) => sessions.send(id, { input, whenBusy: "steer" }, "codeden"),
+      canSteer: (id) => sessions.canSteer(id),
+      interrupt: (id) => sessions.interruptKeepingQueue(id),
+      hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+      log: opts.log,
+    }),
     buildLanes,
     hooksLoop,
     goalLoop,

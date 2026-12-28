@@ -838,6 +838,12 @@ export class SessionService {
     return { status: "sent" };
   }
 
+  /** Whether a session's provider supports steering a running turn (`capabilities.steer`). */
+  canSteer(id: string): boolean {
+    const session = this.deps.repo.find(id)?.session;
+    return Boolean(session && this.provider(session.provider, id)?.capabilities.steer);
+  }
+
   async steer(id: string, raw: UserInput): Promise<void> {
     const session = this.deps.repo.get(id);
     assertProjectActive(this.deps.projects, session);
