@@ -48,6 +48,15 @@ describe("model data-use policy (#10)", () => {
     expect(model.dataPolicy.source).toBe("https://example.com/data-use");
   });
 
+  it("defaults queueOnOverlap to false for older project events and round-trips its patch", () => {
+    const { queueOnOverlap: _old, ...rest } = sampleProject;
+    expect(Project.parse(rest).queueOnOverlap).toBe(false);
+    expect(roundTrip(UpdateProjectRequest, { queueOnOverlap: true })).toEqual({
+      queueOnOverlap: true,
+    });
+    expect(UpdateProjectRequest.safeParse({ queueOnOverlap: "yes" }).success).toBe(false);
+  });
+
   it("fills missing label fields with unknown on parse", () => {
     const model = ModelInfo.parse({
       id: "m",

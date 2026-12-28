@@ -30,6 +30,7 @@ function project(
     visionPath: ".codeden/VISION.md",
     factoryLimits: limits,
     killSwitch: false,
+    queueOnOverlap: false,
     blockTrainingModels: true,
     timezone: null,
     agentCiEnv: true,

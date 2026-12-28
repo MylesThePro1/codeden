@@ -23,8 +23,8 @@ import {
   failedHoldingPr,
 } from "../../db/schema-factory";
 import type { EventStore } from "../../events/store";
+import { PathClaims } from "../path-claims";
 import { ItemReads } from "./item-reads";
-import { PathClaims } from "./path-claims";
 import { localDay } from "./policy";
 import { keepScoutReports } from "./scout-merge";
 
@@ -70,8 +70,9 @@ export class FactoryStore {
     private readonly db: Db,
     private readonly events: EventStore,
     private readonly isLivePathClaimSession: (sessionId: string) => boolean = () => false,
+    sharedPathClaims?: PathClaims,
   ) {
-    this.pathClaims = new PathClaims(events);
+    this.pathClaims = sharedPathClaims ?? new PathClaims(events);
     this.reads = new ItemReads((projectId) =>
       this.db
         .select()

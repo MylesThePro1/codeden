@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "cdf98996-9c54-4c6a-bc76-8eb8e2e045fb",
+  "id": "687d1409-69d1-43cf-9816-af7921f28c66",
   "prevIds": [
-    "995cbce4-de10-412d-b8c7-ad5414395244"
+    "cdf98996-9c54-4c6a-bc76-8eb8e2e045fb"
   ],
   "ddl": [
     {
@@ -1453,6 +1453,16 @@
     {
       "table": "projects",
       "name": "kill_switch",
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "false",
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "projects",
+      "name": "queue_on_overlap",
       "type": "integer",
       "notNull": true,
       "autoincrement": false,

@@ -78,6 +78,7 @@ import {
   OrchestrationService,
 } from "./orchestration/orchestration-service";
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
+import { PathClaims } from "./path-claims";
 import { Checkout } from "./preview/checkout";
 import { FactoryPreviews } from "./preview/preview";
 import { readProjectConfig } from "./projects/project-config";
@@ -105,6 +106,7 @@ import { crowdedMeter } from "./sessions/crowded";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
 import { HooksLoop } from "./sessions/hooks-loop";
+import { issueTextFromDb } from "./sessions/issue-text";
 import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
@@ -555,6 +557,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     reportedCommands: (sessionId) => reportedCommands(opts.db, sessionId),
     isRemote: (sessionId) => isRemoteRunner(runners.forSession(sessionId)),
   });
+  const pathClaims = new PathClaims(opts.store, issueTextFromDb(opts.db));
   const launcher = new SessionLauncher({
     approvedPaidModels: () => opts.settings.get().providers.approvedPaidModels ?? [],
     workflowSkillsHome,
@@ -692,6 +695,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     sandboxes,
     projectChecks: redetector,
     turnLimit,
+    pathClaims,
     onLimitedTakeover: (id) => limited?.userTookOver(id),
     log: opts.log,
     ready: () => {
@@ -798,6 +802,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: opts.settings,
     utility,
     tokens: mcpTokens,
+    pathClaims,
     ...(opts.presence ? { presence: opts.presence } : {}),
     log: opts.log,
   });
@@ -1116,6 +1121,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     settings: opts.settings,
     exec,
     github: factoryGithub,
+    pathClaims,
     complete: (job, system, prompt) => utility.complete(job, system, prompt),
     runnerAudit: runnerAudit(sessionRepo, runners, sandboxes),
     runCheck: runnerCheck(sessionRepo, runners, sandboxes, (id) => {

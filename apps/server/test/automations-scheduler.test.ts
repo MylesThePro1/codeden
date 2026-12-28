@@ -30,6 +30,7 @@ const project: Project = {
   groupSharing: { skills: true, memory: true },
   timezone: "UTC",
   agentCiEnv: true,
+  queueOnOverlap: false,
   execution: { backend: "local" },
   pinned: false,
   sortOrder: 0,

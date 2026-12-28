@@ -63,6 +63,12 @@ const projectBase = {
   factoryLimits: FactoryLimits.prefault({}),
   /** Stops this project's factory loop and all its sessions. */
   killSwitch: z.boolean().default(false),
+  /**
+   * Queue a session whose issue or scope paths overlap a live session's path claims instead of
+   * starting it with a warning. Defaults to false so events written before it existed parse and
+   * path overlap stays advisory unless a project opts in.
+   */
+  queueOnOverlap: z.boolean().default(false),
   /** IANA timezone for cron automations; machine timezone when null. */
   timezone: z.string().nullable(),
   /**

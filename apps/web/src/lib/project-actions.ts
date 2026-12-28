@@ -87,6 +87,23 @@ export function useProjectActions() {
           return false;
         }
       },
+      setQueueOnOverlap: async (project: Project, queueOnOverlap: boolean) => {
+        const set = (value: boolean) =>
+          setProjects((list) =>
+            list.map((p) => (p.id === project.id ? { ...p, queueOnOverlap: value } : p)),
+          );
+        set(queueOnOverlap);
+        try {
+          await client.updateProject(project.id, { queueOnOverlap });
+          return true;
+        } catch (error) {
+          set(project.queueOnOverlap ?? false);
+          toast.error(`Couldn't change ${project.name}'s overlap policy`, {
+            description: message(error),
+          });
+          return false;
+        }
+      },
       setAgentCiEnv: async (project: Project, agentCiEnv: boolean) => {
         const set = (value: boolean) =>
           setProjects((list) =>

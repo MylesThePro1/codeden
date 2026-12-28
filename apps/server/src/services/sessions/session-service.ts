@@ -36,6 +36,7 @@ import {
   freeProvider,
   hasFreeModel,
   isActiveSession,
+  isFactorySession,
   newSessionGoal,
   nextFreeModel,
   OPENCODE_PROVIDER_ID,
@@ -53,6 +54,7 @@ import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, errorMessage, RunnerLoginRequired, ServiceError } from "../errors";
 import type { InboxService } from "../inbox-service";
 import type { MemoryService } from "../memory/memory-service";
+import type { PathClaims } from "../path-claims";
 import { projectDefaultProvider } from "../projects/project-config";
 import type { ProjectService } from "../projects/project-service";
 import type { ProjectRedetector } from "../projects/redetector";
@@ -154,6 +156,8 @@ export interface SessionServiceDeps extends RunnerDeps {
   projectChecks?: Pick<ProjectRedetector, "current">;
   /** The shared turn limit across all projects (#3); without it every turn starts at once. */
   turnLimit?: SharedTurnLimit;
+  /** Live path claims shared with the factory; without it session path overlap is off. */
+  pathClaims?: PathClaims;
   /** Server log sink for the may-train opt-in audit line (#81); stderr when unset. */
   log?: (message: string) => void;
   /** The providers the last setup check found installed and signed in; null before the first. */
@@ -473,8 +477,33 @@ export class SessionService {
       purpose,
     });
     const scope = { projectId: req.projectId, ...req.scope };
+    const pathSession =
+      !!this.deps.pathClaims &&
+      req.role === "agent" &&
+      !isFactorySession({ startedBy: req.startedBy });
+    const candidatePaths =
+      pathSession && req.projectId
+        ? (this.deps.pathClaims?.pathsForStart({
+            projectId: req.projectId,
+            paths: req.scope?.paths,
+            issue: req.issue,
+          }) ?? [])
+        : [];
+    const overlaps =
+      req.projectId && candidatePaths.length > 0
+        ? (this.deps.pathClaims?.overlaps(
+            req.projectId,
+            candidatePaths.map((entry) => entry.path),
+          ) ?? [])
+        : [];
 
-    const conflicts = findConflicts({ workKey, scope }, repo.activeWork(req.projectId));
+    // Scope path overlap is handled by the live path-claim policy above; workKey and area
+    // conflicts keep the §8.4 conflict resolution flow.
+    const conflictScope = pathSession ? { ...scope, paths: undefined } : scope;
+    const conflicts = findConflicts(
+      { workKey, scope: conflictScope },
+      repo.activeWork(req.projectId),
+    );
     let queuedBehind: string[] = [];
     let forced: StoredStartMeta["forced"] = null;
     if (conflicts.length > 0) {
@@ -505,6 +534,9 @@ export class SessionService {
           forced = { reason: decision.reason, conflictsWith: conflicts.map((c) => c.id) };
           break;
       }
+    }
+    if (project?.queueOnOverlap && overlaps.length > 0) {
+      queuedBehind = [...new Set([...queuedBehind, ...overlaps.map((holder) => holder.sessionId)])];
     }
 
     // A new agent session beyond the machine-wide limit waits in the queue like one behind
@@ -554,6 +586,7 @@ export class SessionService {
         : {}),
     };
     repo.create(session, meta);
+    if (!queued) this.deps.pathClaims?.syncSession(session);
     if (cap !== null && queuedBehind.length === 0) this.waitForSlot(session.id, cap);
     else if (built.freeWait && queuedBehind.length === 0)
       this.waitForFreeModel(session.id, built.freeWait);
@@ -565,11 +598,27 @@ export class SessionService {
       });
     }
     if (mayTrain) this.noteMayTrainAllowed(session, { forceLog: true });
+    const overlap = overlaps.length > 0 ? { sessionId: session.id, holders: overlaps } : undefined;
     if (queued) {
-      return { status: "queued", sessionId: session.id, behind: queuedBehind };
+      return {
+        status: "queued",
+        sessionId: session.id,
+        behind: queuedBehind,
+        ...(overlap ? { overlap } : {}),
+      };
     }
     this.launchInBackground(session.id, req.input, workspace);
-    return { status: "started", sessionId: session.id };
+    return { status: "started", sessionId: session.id, ...(overlap ? { overlap } : {}) };
+  }
+
+  /** Whether a queued session still overlaps live path claims outside `excluded`. */
+  pathOverlapBlocked(session: Session, excluded: ReadonlySet<string>): boolean {
+    const claims = this.deps.pathClaims;
+    if (!claims || !session.projectId || session.role !== "agent" || isFactorySession(session))
+      return false;
+    if (!this.deps.projects.get(session.projectId).queueOnOverlap) return false;
+    const paths = claims.pathsForSession(session).map((entry) => entry.path);
+    return claims.overlaps(session.projectId, paths, excluded).length > 0;
   }
 
   /**
@@ -703,7 +752,7 @@ export class SessionService {
       ...(m ?? meta ?? fallbackMeta()),
       pending: null,
     }));
-    this.deps.repo.update(session.id, (s) =>
+    const started = this.deps.repo.update(session.id, (s) =>
       s.status === "queued"
         ? {
             ...s,
@@ -712,6 +761,7 @@ export class SessionService {
           }
         : s,
     );
+    this.deps.pathClaims?.syncSession(started);
     this.launchInBackground(
       session.id,
       pending.input,
@@ -1496,11 +1546,24 @@ export class SessionService {
         const queued = this.deps.repo.queued();
         const index = queued.findIndex((s) => s.id === id);
         const later = new Set(queued.slice(index + 1).map((s) => s.id));
+        const queuedIds = new Set(queued.map((s) => s.id));
         const others = this.deps.repo
           .activeWork(session.projectId)
           .filter((w) => w.id !== id && !later.has(w.id));
-        if (findConflicts({ workKey: session.workKey, scope: session.scope }, others).length > 0)
+        if (
+          findConflicts(
+            {
+              workKey: session.workKey,
+              scope:
+                session.role === "agent" && !isFactorySession(session)
+                  ? { ...session.scope, paths: undefined }
+                  : session.scope,
+            },
+            others,
+          ).length > 0
+        )
           return;
+        if (this.pathOverlapBlocked(session, queuedIds)) return;
       }
       this.startQueued(session);
       return;

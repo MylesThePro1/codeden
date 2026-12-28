@@ -379,7 +379,18 @@ describe("api schemas", () => {
   it("accepts every start outcome", () => {
     for (const value of [
       { status: "started", sessionId: "s1" },
+      {
+        status: "started",
+        sessionId: "s1",
+        overlap: { sessionId: "s1", holders: [{ sessionId: "s0", paths: ["src/auth.ts"] }] },
+      },
       { status: "queued", sessionId: "s1", behind: ["s0"] },
+      {
+        status: "queued",
+        sessionId: "s1",
+        behind: ["s0"],
+        overlap: { sessionId: "s1", holders: [{ sessionId: "s0", paths: ["src/auth.ts"] }] },
+      },
       { status: "skipped" },
       { status: "joined", sessionId: "s0" },
     ]) {

@@ -1,6 +1,7 @@
 import {
   type AgentEventOf,
   agentEventToNewEvent,
+  isFactorySession,
   type RawEventEnvelope,
   type Session,
 } from "@codeden/contracts";
@@ -12,6 +13,7 @@ import type { EventStore } from "../../events/store";
 import type { McpTokenStore } from "../../mcp/tokens";
 import type { SettingsStore } from "../../settings-store";
 import { errorMessage } from "../errors";
+import type { PathClaims } from "../path-claims";
 import type { UtilityService } from "../utility";
 import { isAgentSlotWait } from "./agent-slots";
 import { findConflicts } from "./conflicts";
@@ -26,6 +28,8 @@ export interface LifecycleDeps {
   settings: SettingsStore;
   utility: UtilityService;
   tokens: McpTokenStore;
+  /** Shared live path claims, released as owning sessions end and rechecked by the queue. */
+  pathClaims?: PathClaims;
   /** Which sessions a connected UI is watching (the realtime hub's transcript watches). */
   presence?: SessionPresence;
   /** A turn settled: the shared turn limit passes its slot on (#3). */
@@ -107,6 +111,7 @@ export class SessionLifecycle {
       this.deps.settings.get().limits.maxActiveSessions - this.deps.repo.activeAgents(),
     );
     const queued = this.deps.repo.queued();
+    const queuedIds = new Set(queued.map((session) => session.id));
     queued.forEach((session, index) => {
       if (session.workspace?.paused || this.deps.repo.moving(session.id)) return;
       const waiting = session.workspace?.waiting;
@@ -118,8 +123,18 @@ export class SessionLifecycle {
       const others = this.deps.repo
         .activeWork(session.projectId)
         .filter((w) => w.id !== session.id && !later.has(w.id));
-      const blockers = findConflicts({ workKey: session.workKey, scope: session.scope }, others);
+      const blockers = findConflicts(
+        {
+          workKey: session.workKey,
+          scope:
+            session.role === "agent" && !isFactorySession(session)
+              ? { ...session.scope, paths: undefined }
+              : session.scope,
+        },
+        others,
+      );
       if (blockers.length > 0) return;
+      if (this.deps.sessions.pathOverlapBlocked(session, queuedIds)) return;
       if (session.role === "agent") {
         if (slots <= 0) return;
         slots--;
@@ -156,6 +171,13 @@ export class SessionLifecycle {
       if (e.type === "session.created" || e.type === "session.updated") {
         sessionsChanged = true;
         const { session } = e.payload as { session: Session };
+        if (session.archivedAt) {
+          this.deps.pathClaims?.releaseSession(session.id, "session_archived");
+        } else if (session.status === "stopped") {
+          this.deps.pathClaims?.releaseSession(session.id, "session_stopped");
+        } else if (session.status === "completed" || session.status === "failed") {
+          this.deps.pathClaims?.releaseSessionOwned(session.id, "session_finished");
+        }
         if (ENDED.has(session.status)) this.deps.tokens.revokeSession(session.id);
         if (EXPIRED_ON_END.has(session.status)) {
           // An ended session's approvals can no longer be answered: expire them instead of
@@ -211,6 +233,18 @@ export class SessionLifecycle {
         const sessionId = e.sessionId;
         const event = e.payload as AgentEventOf<"turn.completed">;
         setImmediate(() => void this.afterTurn(sessionId, event));
+      } else if (e.type === "pr.merged") {
+        const { pr } = e.payload as { pr: { sessionId: string | null } };
+        if (pr.sessionId) {
+          this.deps.pathClaims?.releaseSessionOwned(pr.sessionId, "pr_merged");
+          sessionsChanged = true;
+        }
+      } else if (e.type === "project.archived") {
+        const { projectId } = e.payload as { projectId: string };
+        this.deps.pathClaims?.releaseProject(projectId, "project_archived");
+        sessionsChanged = true;
+      } else if (e.type === "factory.path_claim.updated") {
+        sessionsChanged = true;
       }
     }
     if (sessionsChanged) this.scheduleDrain();

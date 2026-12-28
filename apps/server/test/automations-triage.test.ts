@@ -84,6 +84,7 @@ describe("issue triage (§10)", () => {
       groupSharing: { skills: true, memory: true },
       timezone: null,
       agentCiEnv: true,
+      queueOnOverlap: false,
       execution: { backend: "local" },
       pinned: false,
       sortOrder: 0,

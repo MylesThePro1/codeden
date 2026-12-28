@@ -415,10 +415,11 @@ export const FactoryItem = z.object({
 });
 export type FactoryItem = z.infer<typeof FactoryItem>;
 
-/** One path currently owned by a live factory work session. */
+/** One path currently owned by a live work session (factory item or session-owned). */
 export const PathClaim = z.object({
   projectId: Id,
-  itemId: Id,
+  /** The factory work item, when the claim belongs to one; session-owned claims leave it out. */
+  itemId: Id.optional(),
   sessionId: Id,
   /** Canonical repository-relative path, with `/` separators. */
   path: FactoryClaimPath,
@@ -433,6 +434,7 @@ export const PathClaimReason = z.enum([
   "owner_changed",
   "paths_updated",
   "session_stopped",
+  "session_finished",
   "session_archived",
   "pr_merged",
   "project_archived",

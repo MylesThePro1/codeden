@@ -246,6 +246,7 @@ export const sampleProject: Project = {
   killSwitch: false,
   timezone: null,
   agentCiEnv: true,
+  queueOnOverlap: false,
   blockTrainingModels: true,
   groupSharing: { skills: true, memory: true },
   execution: { backend: "local" },

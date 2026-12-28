@@ -64,6 +64,7 @@ function createEnv(): Env {
     killSwitch: false,
     timezone: null,
     agentCiEnv: true,
+    queueOnOverlap: false,
     blockTrainingModels: true,
     execution: { backend: "local" },
     pinned: false,

@@ -160,6 +160,7 @@ export class ProjectService {
     if (patch.name !== undefined) next.name = patch.name;
     Object.assign(next, defaultAgent(current, patch));
     if (patch.autonomy !== undefined) next.autonomy = patch.autonomy;
+    if (patch.queueOnOverlap !== undefined) next.queueOnOverlap = patch.queueOnOverlap;
     if (patch.timezone !== undefined) next.timezone = patch.timezone;
     if (patch.defaultBranch !== undefined) next.defaultBranch = patch.defaultBranch;
     // Pinning keeps `sortOrder`, so a project lands in its group by its manual position.
@@ -437,6 +438,7 @@ export class ProjectService {
       visionPath: DEFAULT_VISION_PATH,
       factoryLimits: FactoryLimits.parse({}),
       killSwitch: false,
+      queueOnOverlap: false,
       timezone: null,
       agentCiEnv: true,
       blockTrainingModels: true,

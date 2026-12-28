@@ -406,6 +406,7 @@ describe("issue intake ownership (§10.1)", () => {
     groupSharing: { skills: true, memory: true },
     timezone: null,
     agentCiEnv: true,
+    queueOnOverlap: false,
     execution: { backend: "local" },
     pinned: false,
     sortOrder: 0,
