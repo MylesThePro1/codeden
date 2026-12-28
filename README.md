@@ -1,4 +1,6 @@
-# CodeDen
+# CodeDen (MylesThePro1 fork)
+
+This is the [MylesThePro1/codeden](https://github.com/MylesThePro1/codeden) fork of CodeDen. It retains upstream credit and the MIT license. See [the fork guide](docs/fork.md) for the fork-specific providers, their setup and sending rules, usage reporting, and how to build this fork.
 
 **CodeDen is a desktop and browser app for running AI coding agents side by side.**
 
@@ -6,7 +8,7 @@ Ask Codex to fix a checkout bug while Claude Code checks the product page for ac
 
 You choose how much to hand off. Work directly with one agent, have a second agent review its changes, or let a team take issues through testing and review. CodeDen can even look for improvements based on goals you set.
 
-[Download the desktop app](https://github.com/leonvanzyl/codeden/releases/latest) · [Website](https://www.codeden.app) · [npm](https://www.npmjs.com/package/codeden) · [Getting started](docs/getting-started.md)
+[Fork releases](https://github.com/MylesThePro1/codeden/releases) · [Website](https://www.codeden.app) · [Getting started](docs/getting-started.md) · [Fork guide](docs/fork.md)
 
 ![CodeDen showing a product page accessibility review, with before and after screenshots beside the changes to the page’s colors](docs/images/session.png)
 
@@ -14,8 +16,8 @@ You choose how much to hand off. Work directly with one agent, have a second age
 
 The desktop and browser versions share your projects and sessions. Pick either one.
 
-- **Desktop** — [Download CodeDen](https://github.com/leonvanzyl/codeden/releases/latest) for Windows, macOS or Linux and follow the [installation steps](docs/desktop.md#install). The app includes Node.js.
-- **Browser** — Install [Node.js 24.5.0 or newer](https://nodejs.org/) and run this command in a terminal.
+- **Desktop** — Check the [fork’s Releases](https://github.com/MylesThePro1/codeden/releases) for installers. See the [installation steps](docs/desktop.md#install). The app includes Node.js. To build an installer yourself, see [Building this fork](docs/fork.md#build-and-run-this-fork).
+- **Browser** — Install [Node.js 24.5.0 or newer](https://nodejs.org/) and run this command in a terminal. `npx codeden` installs the published package, not this fork; to run the fork, build it from a checkout as described in [the fork guide](docs/fork.md#build-and-run-this-fork).
 
 ```sh
 npx codeden
@@ -27,7 +29,7 @@ npx codeden
 2. **Add a project.** Click **+** beside **Projects** and choose **Local folder** or **Clone from GitHub**.
 3. **Pick an agent** in **New session** and send a request. Try *“Give me a tour of this project and show me how to run the tests. Leave the files as they are.”*
 
-CodeDen works with **Claude Code, Codex, OpenCode, Cursor CLI, Antigravity CLI, Kiro CLI, Pi and Grok Build**. It uses your [local setup](docs/getting-started.md#1-check-the-requirements), including existing subscriptions where supported. You don't need a CodeDen account.
+CodeDen works with **Claude Code, Codex, OpenCode, Cursor CLI, Antigravity CLI, Kiro CLI, Pi, Grok Build, freecode, Freepi, DeepAI Code, Freebuff and Capy**. It uses your [local setup](docs/getting-started.md#1-check-the-requirements), including existing subscriptions where supported. You don't need a CodeDen account. The additional providers have separate installation, account and automation requirements; see [the fork guide](docs/fork.md).
 
 ## How the software factory loop works
 
@@ -96,6 +98,7 @@ To keep the factory running when you close the desktop, start [a self-hosted ser
 - [Track usage and costs](docs/usage-and-costs.md) · [Use voice and images](docs/voice-and-images.md) · [Connect your phone](docs/remote-access.md)
 - [Build games: engines, DCC, middleware and the headless pipeline](docs/game-toolchain.md)
 - [Troubleshooting](docs/troubleshooting.md) · [Commands and settings](docs/reference.md) · [Report a security issue](SECURITY.md)
+- [This fork: added providers, usage notes and build instructions](docs/fork.md)
 
 ## Contributing
 

@@ -9,7 +9,7 @@ Thanks for helping. CodeDen is plain TypeScript in a pnpm workspace, and most of
 You need **Node.js 24.5.0+**, **git**, and **pnpm 10** (`corepack enable` gives you the pinned version).
 
 ```sh
-git clone https://github.com/leonvanzyl/codeden.git
+git clone https://github.com/MylesThePro1/codeden.git
 cd codeden
 pnpm install
 pnpm dev
@@ -66,7 +66,7 @@ Package READMEs go deeper: [apps/server](apps/server/README.md), [packages/provi
 | `pnpm e2e` | Build the web app, then Playwright against a real server + runner with an isolated home and the Fake provider; not in CI |
 | `pnpm db:generate` | Generate a Drizzle migration after editing `apps/server/src/db/schema-*.ts`. If `main` gained a migration since you generated yours, delete your migration's folder after rebasing and generate it again, so the migrations stay one chain (`pnpm test` checks it) |
 
-Before you push: **`pnpm typecheck && pnpm lint && pnpm test`** must pass. CI runs the same as parallel Linux jobs, and builds, packs the npm tarball, installs it, runs `codeden doctor` and starts it to check the API and the web UI are served. It takes about a minute. New work adds no tests unless it touches the core listed in [AGENTS.md](AGENTS.md).
+GitHub Actions are disabled for this fork, so checks do not run on GitHub. Before you push, run **`pnpm typecheck`**, **`pnpm lint`**, **`pnpm test`** and **`pnpm build`** locally. New work adds no tests unless it touches the core listed in [AGENTS.md](AGENTS.md). For a local installable app build, see [Building this fork](docs/fork.md#build-and-run-this-fork).
 
 ## Conventions
 

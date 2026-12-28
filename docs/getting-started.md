@@ -34,12 +34,14 @@ npx codeden
 
 CodeDen creates its data directory (`~/.codeden/`), generates a per-install token, starts the server on `http://127.0.0.1:4317` (and the runner in the background), and opens your browser on an authenticated link. The terminal shows the URL in case the browser didn't open.
 
-Prefer a global install?
+Prefer a global install of the published package?
 
 ```sh
 npm i -g codeden
 codeden
 ```
+
+That command installs the published package, not this fork. To run or package this fork from a checkout, use [the fork build instructions](fork.md#build-and-run-this-fork).
 
 Useful flags: `--port <n>`, `--home <dir>`, `--no-open`. See the [CLI reference](reference.md#cli-reference).
 

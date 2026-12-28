@@ -6,7 +6,7 @@ You don't need Node.js or npm for the desktop app. You still need the tools your
 
 ## Install
 
-Download the installer for your system from the [latest GitHub Release](https://github.com/leonvanzyl/codeden/releases/latest):
+For the upstream CodeDen installer, see the [upstream releases](https://github.com/leonvanzyl/codeden/releases/latest). For this fork, check the [MylesThePro1 releases](https://github.com/MylesThePro1/codeden/releases). Download the installer from the repository whose build you intend to run:
 
 | System | File | Notes |
 |---|---|---|
@@ -46,7 +46,7 @@ After that CodeDen opens normally. On macOS 14 and earlier you can instead Contr
 
 3. Open CodeDen again.
 
-**A macOS app without a Developer ID can't update itself:** macOS only installs updates into an app signed with a Developer ID, so download new versions from the [latest GitHub Release](https://github.com/leonvanzyl/codeden/releases/latest) and drag them over the old one. **Settings › About** says when this applies.
+**A macOS app without a Developer ID can't update itself:** macOS only installs updates into an app signed with a Developer ID, so download a newer installer from the same repository that supplied the installed app and drag it over the old one. **Settings › About** says when this applies.
 
 ## First launch
 
@@ -110,7 +110,7 @@ In the desktop app the browser panel is a real browser: each tab of a session's 
 
 ## Updates
 
-The desktop app updates itself from GitHub Releases, following **Settings > General > Updates**:
+The desktop app checks its configured GitHub Releases feed for updates, following **Settings > General > Updates**. Upstream builds use the upstream releases; this fork's builds are intended to use the fork's release feed.
 
 - **Notify me** (default): CodeDen checks on start and every 6 hours (only the release metadata is fetched). The update banner offers the new version with **What's new** (every release since the one you run, newest first), **Update now** and **Later**. **Update now** downloads it with progress, then stops the runner gracefully (as `codeden stop` does), installs the update and starts the new version; running sessions resume where they left off.
 - **Install automatically**: new versions download in the background and install when you quit CodeDen (or right away with **Restart now** in the banner, or **Restart to update** in the tray).
