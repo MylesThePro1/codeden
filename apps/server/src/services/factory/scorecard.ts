@@ -362,12 +362,12 @@ export function buildModelScores(
       choices.builders.push({ agent: agentFields, projectId: project.id });
     const reviewer = (agentFields: ScorecardAgent) =>
       choices.reviewers.push({ agent: agentFields, projectId: project.id });
-    if (tuning.builderProvider !== "auto")
+    if (tuning.builderProvider !== "auto" && tuning.builderProvider !== "measured")
       builder({ provider: tuning.builderProvider, model: tuning.builderModel });
     if (tuning.docsBuilderProvider)
       builder({ provider: tuning.docsBuilderProvider, model: tuning.docsBuilderModel });
     for (const m of tuning.builderModels) builder({ provider: m.provider, model: m.model });
-    if (tuning.reviewerProvider !== "auto")
+    if (tuning.reviewerProvider !== "auto" && tuning.reviewerProvider !== "measured")
       reviewer({ provider: tuning.reviewerProvider, model: tuning.reviewerModel });
     for (const m of tuning.reviewerModels) reviewer({ provider: m.provider, model: m.model });
   }

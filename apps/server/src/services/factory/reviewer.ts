@@ -9,7 +9,13 @@ import {
 } from "@codeden/contracts";
 import { findModel, highestEffort, modelNeedingProvider } from "../providers/model-choice";
 import { modelAllowed } from "../providers/model-data-policy";
-import { type ModelFallback, resolveAgentChoice, turnOf, withAgentDefaults } from "./agent-choice";
+import {
+  type ModelFallback,
+  resolveAgentChoice,
+  resolveMeasuredAgent,
+  turnOf,
+  withAgentDefaults,
+} from "./agent-choice";
 import { withAskedHead } from "./approval";
 import { NO_USABLE_MODEL, type ProviderCause, unavailableText } from "./availability";
 import { letGoReviewer } from "./cleanup";
@@ -77,7 +83,7 @@ function chooseReviewer(
   loop: FactoryLoop,
   item: FactoryItem,
 ): (ReviewerChoice & { fallback?: ModelFallback }) | ReviewerWait {
-  const tuning = withAgentDefaults(ctx, item.projectId, loop.tuning);
+  let tuning = withAgentDefaults(ctx, item.projectId, loop.tuning);
   const skipped = skippedProviders(item, ctx.now());
   const builder = item.builderSessionId ? ctx.repo.find(item.builderSessionId)?.session : undefined;
   let project: Project | null = null;
@@ -85,6 +91,22 @@ function chooseReviewer(
     project = ctx.projects.get(item.projectId);
   } catch {
     project = null;
+  }
+  // "Automatic (measured)": resolve to a concrete provider/model from rules + measured outcomes.
+  let routeReason: string | null = null;
+  if (tuning.reviewerProvider === "measured") {
+    const measured = project ? resolveMeasuredAgent(ctx, project, item, "reviewer") : null;
+    if (measured) {
+      routeReason = measured.routeReason;
+      tuning = {
+        ...tuning,
+        reviewerProvider: measured.provider as typeof tuning.reviewerProvider,
+        reviewerModel: measured.model,
+        reviewerEffort: null,
+      };
+    } else {
+      tuning = { ...tuning, reviewerProvider: "auto" };
+    }
   }
   // A provider with no allowed model left cannot review in a blocking project (#10), and one
   // with no free model cannot review at all (the owner's free-models-only directive): the
@@ -174,7 +196,7 @@ function chooseReviewer(
     // On another provider than the one picked, it isn't the choice for reviews any more.
     own: picked.own && resolved.choice.provider === picked.provider,
     ...(resolved.fallback ? { fallback: resolved.fallback } : {}),
-    note: [picked.note, warning].filter(Boolean).join(" · ") || null,
+    note: [routeReason, picked.note, warning].filter(Boolean).join(" · ") || null,
   };
 }
 

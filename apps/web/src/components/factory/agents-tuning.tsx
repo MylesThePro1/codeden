@@ -93,13 +93,14 @@ export function AgentsTuning({
       <AgentPicker
         label="Builder"
         help="Fixes bugs and builds features."
-        hint={`Automatic: the project's provider, else the default for coding agents in Settings. ${EFFORT_NOTE}`}
+        hint={`Automatic: the project's provider, else the default for coding agents in Settings. Automatic (measured): picks by task-routing rules and measured outcomes. ${EFFORT_NOTE}`}
         projectId={projectId}
         provider={value.builderProvider}
         model={value.builderModel}
         effort={value.builderEffort}
         speed={value.builderSpeed}
         autoDescription="Automatic: the project's provider"
+        measuredDescription="Automatic (measured): pick by rules and measured outcomes"
         meanwhile="builders start on another available provider"
         onChange={(builderProvider, builderModel, builderEffort, builderSpeed) =>
           onChange({ ...value, builderProvider, builderModel, builderEffort, builderSpeed })
@@ -326,13 +327,14 @@ export function AgentsTuning({
       <AgentPicker
         label="Reviewer"
         help="Checks each pull request in a session of its own."
-        hint={`Automatic: the default for reviewers in Settings, else the agent that built the change. If you have a second provider, choosing it here gives a more independent review. While it isn't signed in, is too old to run or is at its usage limit, the choice below counts. ${EFFORT_NOTE}`}
+        hint={`Automatic: the default for reviewers in Settings, else the agent that built the change. Automatic (measured): picks by task-routing rules and measured outcomes. If you have a second provider, choosing it here gives a more independent review. While it isn't signed in, is too old to run or is at its usage limit, the choice below counts. ${EFFORT_NOTE}`}
         projectId={projectId}
         provider={value.reviewerProvider}
         model={value.reviewerModel}
         effort={value.reviewerEffort}
         speed={value.reviewerSpeed}
         autoDescription="Automatic: your default for reviewers, or the agent that built the change"
+        measuredDescription="Automatic (measured): pick by rules and measured outcomes"
         meanwhile={REVIEWS_MEANWHILE[value.reviewerFallback]}
         onChange={(reviewerProvider, reviewerModel, reviewerEffort, reviewerSpeed) =>
           onChange({ ...value, reviewerProvider, reviewerModel, reviewerEffort, reviewerSpeed })
@@ -393,6 +395,7 @@ export function AgentPicker({
   autoValue = "auto",
   autoLabel = "Automatic",
   autoDescription,
+  measuredDescription,
   meanwhile,
   mixed,
   note,
@@ -414,6 +417,8 @@ export function AgentPicker({
   autoLabel?: string;
   /** The footer choice that goes back to the default. */
   autoDescription: string;
+  /** Second automatic option: pick by measured outcomes (factory builder/reviewer). */
+  measuredDescription?: string;
   /** What happens while the chosen provider can't run, e.g. "reviews wait". */
   meanwhile: string;
   /** Shown instead of a choice when the row stands for several that differ. */
@@ -434,13 +439,15 @@ export function AgentPicker({
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
   const chosen = providers.find((p) => p.id === provider);
   const auto = provider === autoValue && !mixed;
-  const modelWarning = auto
-    ? null
-    : factoryModelWarning(
-        chosen,
-        model,
-        (custom[provider] ?? []).map((m) => m.id),
-      );
+  const measured = provider === "measured" && !mixed;
+  const modelWarning =
+    auto || measured
+      ? null
+      : factoryModelWarning(
+          chosen,
+          model,
+          (custom[provider] ?? []).map((m) => m.id),
+        );
   return (
     <FactoryRow
       label={label}
@@ -464,9 +471,11 @@ export function AgentPicker({
         onOpenSetup={onOpenSetup}
         align="end"
         effort={effort !== undefined}
-        placeholder={mixed ?? autoLabel}
+        placeholder={mixed ?? (measured ? "Automatic (measured)" : autoLabel)}
         value={
-          auto || mixed ? null : { provider, model, effort: effort ?? null, speed: speed ?? null }
+          auto || measured || mixed
+            ? null
+            : { provider, model, effort: effort ?? null, speed: speed ?? null }
         }
         onChange={(next) =>
           onChange(
@@ -477,15 +486,28 @@ export function AgentPicker({
           )
         }
         footer={(close) => (
-          <PickerFooterChoice
-            active={auto}
-            onClick={() => {
-              onChange(autoValue, null, null, null);
-              close();
-            }}
-          >
-            {autoDescription}
-          </PickerFooterChoice>
+          <>
+            <PickerFooterChoice
+              active={auto}
+              onClick={() => {
+                onChange(autoValue, null, null, null);
+                close();
+              }}
+            >
+              {autoDescription}
+            </PickerFooterChoice>
+            {measuredDescription ? (
+              <PickerFooterChoice
+                active={measured}
+                onClick={() => {
+                  onChange("measured", null, null, null);
+                  close();
+                }}
+              >
+                {measuredDescription}
+              </PickerFooterChoice>
+            ) : null}
+          </>
         )}
       />
     </FactoryRow>
