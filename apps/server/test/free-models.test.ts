@@ -110,6 +110,19 @@ describe("free-models-only enforcement", () => {
     expect(env.repo.find(res.sessionId)?.session.model).toBe("free-1");
   });
 
+  it("keeps a paid model the owner approved, instead of swapping it for a free one", () => {
+    const provider = catalog("pi");
+    provider.models = [
+      { ...provider.models[0], id: "opencode-go/free-1", free: true },
+      { ...provider.models[0], id: "opencode-go/glm-5.3", free: false },
+    ] as ProviderInfo["models"];
+    const wanted = { provider: "pi", model: "opencode-go/glm-5.3" };
+    expect(
+      freeSessionTarget([provider], wanted, { approvedPaidModels: ["opencode-go/glm-5.3"] }),
+    ).toMatchObject({ model: "opencode-go/glm-5.3", fellBack: false });
+    expect(freeSessionTarget([provider], wanted)).toMatchObject({ fellBack: true });
+  });
+
   it("resume: reopening a session on a paid model repairs it to a free one", () => {
     // The launcher applies this to every open and resume, in place: the session keeps its
     // history, branch and task, only its model changes.
