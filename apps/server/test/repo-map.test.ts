@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import { repoMap } from "../src/mcp/tools/repo-map";
 import {
   buildRepoMap,
   buildRepoMapFromSource,
+  REPO_MAP_CAPS,
   repoMapNote,
   symbolsOf,
 } from "../src/services/sessions/repo-map";
@@ -14,12 +15,23 @@ function repo(): string {
   return mkdtempSync(join(tmpdir(), "codeden-repo-map-"));
 }
 
-function file(root: string, path: string, text = "export function f() {}\n"): void {
-  mkdirSync(join(root, path, ".."), { recursive: true });
-  writeFileSync(join(root, path), text);
+function file(root: string, path: string, text = "export function f() {}\n"): string {
+  const full = join(root, path);
+  mkdirSync(join(full, ".."), { recursive: true });
+  writeFileSync(full, text);
+  return full;
 }
 
 describe("repository map", () => {
+  it("preserves shipped default caps", () => {
+    expect(REPO_MAP_CAPS).toEqual({
+      maxFiles: 400,
+      maxSymbolsPerFile: 20,
+      maxChars: 6_000,
+      maxFileBytes: 512 * 1024,
+    });
+  });
+
   it("outlines source files, sorted, and skips vendor folders", () => {
     const root = repo();
     file(root, "src/b.ts", "export class Beta {}\nexport const gamma = 1;\n");
@@ -55,11 +67,158 @@ describe("repository map", () => {
     expect(buildRepoMap(repo()).text).toBe("");
     expect(repoMapNote(repo())).toBeNull();
   });
+
+  it("extracts per-language symbols for TS/JS, Python, Go, Rust, Java, Kotlin and skips comments", () => {
+    expect(
+      symbolsOf(
+        [
+          "// export function commentedOut() {}",
+          "/* export class BlockCommented {} */",
+          "export async function loadUser() {}",
+          "export interface UserRecord {}",
+          "export type UserId = string;",
+          "export enum Role { Admin }",
+          "export const DEFAULT_ROLE = 'user';",
+        ].join("\n"),
+        "ts",
+        20,
+      ),
+    ).toEqual(["loadUser", "UserRecord", "UserId", "Role", "DEFAULT_ROLE"]);
+
+    expect(
+      symbolsOf(
+        [
+          "# def hidden(): pass",
+          "MAX_RETRIES = 3",
+          "class Worker:",
+          "    async def run(self):",
+          "        pass",
+        ].join("\n"),
+        "py",
+        20,
+      ),
+    ).toEqual(["MAX_RETRIES", "Worker", "run"]);
+
+    expect(
+      symbolsOf(
+        [
+          "// func ignored() {}",
+          "type Service interface{}",
+          "type Config struct{}",
+          "func (s *Service) Start() {}",
+          'const Version = "1"',
+        ].join("\n"),
+        "go",
+        20,
+      ),
+    ).toEqual(["Service", "Config", "Start", "Version"]);
+
+    expect(
+      symbolsOf(
+        [
+          "// fn nope() {}",
+          "pub mod store;",
+          "pub trait Codec {}",
+          "pub struct Packet {}",
+          "impl Codec for Packet {}",
+          "pub async fn decode() {}",
+          "macro_rules! log_event {}",
+        ].join("\n"),
+        "rs",
+        20,
+      ),
+    ).toEqual(["store", "Codec", "Packet", "decode", "log_event"]);
+
+    expect(
+      symbolsOf(
+        [
+          "// class Ghost {}",
+          "public record UserDto(String id) {}",
+          "public class UserService {",
+          "    public void saveUser(UserDto dto) {",
+          "        if (dto == null) return;",
+          "    }",
+          "}",
+        ].join("\n"),
+        "java",
+        20,
+      ),
+    ).toEqual(["UserDto", "UserService", "saveUser"]);
+
+    expect(
+      symbolsOf(
+        [
+          "// fun ghost() {}",
+          "typealias Millis = Long",
+          "data class Item(val id: String)",
+          "sealed class Result",
+          "object Registry",
+          "fun String.toSlug(): String = this",
+          "val DEFAULT_TIMEOUT = 30",
+        ].join("\n"),
+        "kt",
+        20,
+      ),
+    ).toEqual(["Millis", "Item", "Result", "Registry", "toSlug", "DEFAULT_TIMEOUT"]);
+
+    expect(symbolsOf("public class CSharpBox {}", "cs", 10)).toEqual(["CSharpBox"]);
+    expect(symbolsOf("module Helpers\n  def self.ping\n  end\nend", "rb", 10)).toEqual([
+      "Helpers",
+      "ping",
+    ]);
+    expect(symbolsOf("class Handler {\n  public function run() {}\n}", "php", 10)).toEqual([
+      "Handler",
+      "run",
+    ]);
+  });
+
+  it("ranks central and more-recent files first in opt-in ranked mode and keeps top files under maxChars", () => {
+    const root = repo();
+    const older = new Date("2026-01-01T00:00:00Z");
+    const newer = new Date("2026-12-01T00:00:00Z");
+
+    const alpha = file(root, "src/alpha.ts", "export function unusedAlpha() {}\n");
+    const core = file(root, "src/core.ts", "export function coreHelper() {}\n");
+    const consumerA = file(
+      root,
+      "src/consumerA.ts",
+      'import { coreHelper } from "./core";\nexport function runA() { return coreHelper(); }\n',
+    );
+    const consumerB = file(
+      root,
+      "src/consumerB.ts",
+      'import { coreHelper } from "./core";\nexport function runB() { return coreHelper(); }\n',
+    );
+    const recent = file(root, "src/zetaRecent.ts", "export function recentHelper() {}\n");
+
+    utimesSync(alpha, older, older);
+    utimesSync(core, older, older);
+    utimesSync(consumerA, older, older);
+    utimesSync(consumerB, older, older);
+    utimesSync(recent, newer, newer);
+
+    // Default outline mode remains alphabetical.
+    expect(buildRepoMap(root).text.split("\n")[0]).toMatch(/^src\/alpha\.ts:/);
+
+    // Ranked mode promotes src/core.ts (highest centrality), then recent over alpha.
+    const ranked = buildRepoMap(root, { mode: "ranked" });
+    const rankedPaths = ranked.text.split("\n").map((line) => line.split(":")[0]);
+    expect(rankedPaths[0]).toBe("src/core.ts");
+    expect(rankedPaths.indexOf("src/zetaRecent.ts")).toBeLessThan(
+      rankedPaths.indexOf("src/alpha.ts"),
+    );
+
+    // Under maxChars, highest-ranked file survives truncation.
+    const truncated = buildRepoMap(root, { mode: "ranked", maxChars: 35 });
+    expect(truncated.truncated).toBe(true);
+    expect(truncated.text).toContain("src/core.ts: coreHelper");
+    expect(truncated.text).not.toContain("src/alpha.ts");
+  });
 });
 
 function fakeSource(
   files: Record<string, string>,
-  opts: { truncated?: boolean } = {},
+  opts: { truncated?: boolean; mtimes?: Record<string, number> } = {},
 ): Parameters<typeof buildRepoMapFromSource>[0] {
   return {
     async list(_maxEntries?: number, path?: string) {
@@ -69,6 +228,7 @@ function fakeSource(
           path: p,
           kind: "file" as const,
           sizeBytes: Buffer.byteLength(text),
+          ...(opts.mtimes?.[p] !== undefined ? { mtimeMs: opts.mtimes[p] } : {}),
         }))
         .sort((a, b) => a.path.localeCompare(b.path));
       return { entries, truncated: opts.truncated ?? false };
@@ -112,6 +272,21 @@ describe("repository map (file rail)", () => {
     expect(map.truncatedBy).toBe("max_chars");
     expect(map.text).toContain("a.ts: alpha");
     expect(map.text).not.toContain("c.ts");
+  });
+
+  it("ranks by centrality over remote file rails without mtimeMs", async () => {
+    const source = fakeSource({
+      "a_unused.ts": "export function unused() {}\n",
+      "b_consumer1.ts": 'import { shared } from "./z_shared";\nexport const one = shared;\n',
+      "c_consumer2.ts": 'import { shared } from "./z_shared";\nexport const two = shared;\n',
+      "z_shared.ts": "export function shared() {}\n",
+    });
+
+    const map = await buildRepoMapFromSource(source, { mode: "ranked", maxChars: 30 });
+    expect(map.truncated).toBe(true);
+    expect(map.truncatedBy).toBe("max_chars");
+    expect(map.text).toContain("z_shared.ts: shared");
+    expect(map.text).not.toContain("a_unused.ts");
   });
 
   it("reports max_files when the file cap cuts the output", async () => {

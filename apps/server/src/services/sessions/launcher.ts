@@ -1359,10 +1359,11 @@ export class SessionLauncher {
     const skills = projectSkillsNote(session.cwd);
     // The repository map is opt-in per project: it costs time at every start (measured in
     // `docs/competitive-gaps.md` §13), so only a project that asked for it pays.
-    const map =
-      session.role === "agent" && project && readProjectConfig(project.path)?.repoMap
-        ? repoMapNote(session.cwd)
-        : null;
+    const projectConfig =
+      session.role === "agent" && project ? readProjectConfig(project.path) : null;
+    const map = projectConfig?.repoMap
+      ? repoMapNote(session.cwd, { mode: projectConfig.repoMapMode })
+      : null;
     const withMemory = [base, memory, skills, this.workflowNote(session, project), map]
       .filter(Boolean)
       .join("\n\n");

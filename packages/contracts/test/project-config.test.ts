@@ -14,7 +14,11 @@ describe("parseProjectConfig", () => {
     });
     expect(problems).toEqual([]);
     expect(config?.repoMap).toBe(true);
+    expect(config?.repoMapMode).toBe("outline");
+    expect(parse({ repoMap: true, repoMapMode: "ranked" }).config?.repoMapMode).toBe("ranked");
+    expect(parse({ repoMapMode: "invalid" }).config).toBeNull();
     expect(parse({}).config?.repoMap).toBe(false);
+    expect(parse({}).config?.repoMapMode).toBe("outline");
     expect(checksOf(config)).toEqual([
       { command: "pnpm typecheck" },
       { command: "pnpm test", timeoutSec: 900 },
