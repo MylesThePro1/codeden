@@ -593,10 +593,11 @@ const FactoryTuningFields = z.object({
   /** Dark factory: the review areas the scout may use. */
   areas: z.array(DiscoveryArea).default(DiscoveryArea.options),
   /**
-   * Provider for builders (`auto`: the project/role default). One that isn't available (not
-   * installed, not signed in, at its usage limit) is skipped for another available provider.
+   * Provider for builders (`auto`: the project/role default; `measured`: pick by task-routing
+   * rules and measured outcomes). One that isn't available (not installed, not signed in, at its
+   * usage limit) is skipped for another available provider.
    */
-  builderProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
+  builderProvider: z.union([z.literal("auto"), z.literal("measured"), ProviderId]).default("auto"),
   /** Model for builders on `builderProvider`; `null` (the default): that provider's default. */
   builderModel: z.string().min(1).nullable().default(null),
   /**
@@ -609,8 +610,8 @@ const FactoryTuningFields = z.object({
   builderSpeed: ModelSpeed.nullable().optional(),
   /**
    * Reasoning effort for builders on `builderModel`; `null` (the default): the model's default.
-   * Used only with a chosen `builderProvider` (not `auto`), and dropped when a build falls back
-   * to another provider or the model doesn't offer that level.
+   * Used only with a chosen `builderProvider` (not `auto` or `measured`), and dropped when a build
+   * falls back to another provider or the model doesn't offer that level.
    */
   builderEffort: ReasoningEffort.nullable().default(null),
   /**
@@ -675,9 +676,10 @@ const FactoryTuningFields = z.object({
   scoutSpeed: ModelSpeed.nullable().optional(),
   /**
    * Provider for the independent reviewer. `auto` (the default): the app's default for reviewers
-   * (`Settings.factory.reviewer`), else the builder's. Another one gives a more independent review.
+   * (`Settings.factory.reviewer`), else the builder's. `measured`: pick by task-routing rules and
+   * measured outcomes. Another one gives a more independent review.
    */
-  reviewerProvider: z.union([z.literal("auto"), ProviderId]).default("auto"),
+  reviewerProvider: z.union([z.literal("auto"), z.literal("measured"), ProviderId]).default("auto"),
   /** Model for reviewers on `reviewerProvider`; `null` (the default): that provider's default. */
   reviewerModel: z.string().min(1).nullable().default(null),
   /**
@@ -690,8 +692,8 @@ const FactoryTuningFields = z.object({
   reviewerSpeed: ModelSpeed.nullable().optional(),
   /**
    * Reasoning effort for reviewers on `reviewerModel`; `null` (the default): the model's default.
-   * Used only with a chosen `reviewerProvider` (not `auto`), and dropped when the review falls
-   * back to another provider (`reviewerFallback`) or the model doesn't offer that level.
+   * Used only with a chosen `reviewerProvider` (not `auto` or `measured`), and dropped when the
+   * review falls back to another provider (`reviewerFallback`) or the model doesn't offer that level.
    */
   reviewerEffort: ReasoningEffort.nullable().default(null),
   /** What a review does when its chosen provider isn't available (see `ReviewerFallback`). */

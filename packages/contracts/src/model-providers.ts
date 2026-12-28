@@ -121,10 +121,10 @@ export function cacheSupportForKind(kind: ModelProviderKind): ModelProviderCache
 }
 
 /**
- * Routing by task complexity (design shape; nothing routes yet). A rule names a kind of task
- * and the full `<provider>/<model>` to run it on, so cheap work (rename, format, classify) can
- * stay on a small model and architecture or debugging go to a strong one. Any inference this
- * drives later must use an existing rail with a bounded cost, never a parallel chat.
+ * Routing by task complexity (design shape). A rule names a kind of task and the full
+ * `<provider>/<model>` to run it on, so cheap work (rename, format, classify) can stay on a
+ * small model and architecture or debugging go to a strong one. Any inference this drives later
+ * must use an existing rail with a bounded cost, never a parallel chat.
  */
 export const TaskRoutingTask = z.enum([
   "rename",
@@ -135,6 +135,9 @@ export const TaskRoutingTask = z.enum([
   "architecture",
   "debug",
   "review",
+  "docs",
+  "bug",
+  "feature",
   "other",
 ]);
 export type TaskRoutingTask = z.infer<typeof TaskRoutingTask>;
@@ -148,10 +151,19 @@ export const TaskRoutingRule = z.object({
 });
 export type TaskRoutingRule = z.infer<typeof TaskRoutingRule>;
 
+/** Where the automatic choice comes from when routing is on. */
+export const TaskRoutingSource = z.enum(["rules", "measured"]);
+export type TaskRoutingSource = z.infer<typeof TaskRoutingSource>;
+
 export const TaskRoutingSettings = z
   .object({
     /** Off: every task runs on the session's model, as today. */
     enabled: z.boolean().default(false),
+    /**
+     * How "Automatic (measured)" picks: `rules` applies the explicit rules only; `measured`
+     * applies rules first, then measured outcomes (scorecard), then the role default.
+     */
+    source: TaskRoutingSource.default("measured"),
     rules: z.array(TaskRoutingRule).default([]),
   })
   .prefault({});

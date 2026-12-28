@@ -1,5 +1,6 @@
 import type {
   FactoryItem,
+  FactoryModelScoreRow,
   FactoryTuning,
   ModelInfo,
   ModelRef,
@@ -9,7 +10,12 @@ import type {
   ReasoningEffort,
   Session,
 } from "@codeden/contracts";
-import { freeModelBlockReason, isNamedOnlyModel, mayAutoPick } from "@codeden/contracts";
+import {
+  freeModelBlockReason,
+  isNamedOnlyModel,
+  mayAutoPick,
+  projectBlocksTraining,
+} from "@codeden/contracts";
 import { errorMessage } from "../errors";
 import { projectDefaultProvider } from "../projects/project-config";
 import {
@@ -18,10 +24,18 @@ import {
   modelNeedingProvider,
   resolveModelList,
 } from "../providers/model-choice";
-import { modelAllowed } from "../providers/model-data-policy";
+import { modelAllowed, modelTrainingOf } from "../providers/model-data-policy";
+import {
+  matchesTask,
+  resolveTaskRoute,
+  type TaskRouteCandidate,
+  type TaskRouteOutcome,
+  taskKindForWorkType,
+} from "../providers/task-router";
 import { isAbsent, type Unavailable, unavailableText } from "./availability";
 import type { FactoryContext } from "./context";
 import { trustedIssueLabels } from "./label-trust";
+import { modelScores } from "./scorecard";
 
 /**
  * Model routing (§10.1, Provider availability): which provider, model and reasoning effort start
@@ -113,6 +127,87 @@ export function resolveLabelRules(
   });
 }
 
+function toRouteOutcomes(rows: FactoryModelScoreRow[]): TaskRouteOutcome[] {
+  return rows.flatMap((r) => {
+    if (!r.agent) return [];
+    return [
+      {
+        provider: r.agent.provider,
+        model: r.agent.model,
+        finished: r.finished,
+        merged: r.accepted + r.sentBack,
+        failed: r.failed,
+        firstPass: r.accepted,
+        reverted: 0,
+      },
+    ];
+  });
+}
+
+function routeCandidates(ctx: FactoryContext, project: Project): TaskRouteCandidate[] {
+  const out: TaskRouteCandidate[] = [];
+  for (const provider of ctx.sessions.registered()) {
+    const info = ctx.sessions.provider(provider);
+    if (!info) continue;
+    const models = ctx.sessions.models(provider);
+    for (const m of models) {
+      if (m.id === DEFAULT_MODEL_ID) continue;
+      const unavailable = ctx.sessions.modelUnavailable(provider, m.id);
+      const reason = (unavailable?.reason ?? "").toLowerCase();
+      const benched = reason.includes("bench");
+      out.push({
+        provider,
+        model: m.id,
+        mayTrain: modelTrainingOf(info, m.id) === "may-train",
+        benched,
+        limited: Boolean(unavailable) && !benched,
+        supportsReadOnly: info.capabilities.readOnly === true,
+      });
+    }
+  }
+  return out;
+}
+
+/** Resolve "Automatic (measured)" to a concrete provider/model, or null to use the role default. */
+export function resolveMeasuredAgent(
+  ctx: FactoryContext,
+  project: Project,
+  item: Pick<FactoryItem, "type">,
+  role: "builder" | "reviewer",
+): (AgentWanted & { routeReason: string }) | null {
+  // Builders route by work type (docs/bug/feature) so rules can split them; reviewers route by "review".
+  const task = role === "reviewer" ? "review" : taskKindForWorkType(item.type);
+  const routing = ctx.settings.get().providers.taskRouting;
+  const hasRules = routing.rules.some((r) => r.model && matchesTask(r.task, task));
+  const items = ctx.store.items(project.id);
+  const sessionIds = items.flatMap((i) =>
+    [i.builderSessionId, i.reviewerSessionId].filter((id): id is string => id !== null),
+  );
+  const models = ctx.repo.modelsOf(sessionIds);
+  const scores = modelScores(items, models, ctx.now(), 30);
+  const outcomes = toRouteOutcomes(role === "reviewer" ? scores.reviewers : scores.builders);
+  const hasMeasured = routing.source === "measured" && outcomes.some((o) => o.finished > 0);
+  if (!hasRules && !hasMeasured) return null;
+
+  const result = resolveTaskRoute({
+    task,
+    settings: { enabled: true, source: routing.source, rules: routing.rules },
+    candidates: routeCandidates(ctx, project),
+    outcomes,
+    roleDefault: null,
+    blocksTraining: projectBlocksTraining(project),
+    requireReadOnly: role === "reviewer",
+  });
+  if (!result) return null;
+  return {
+    provider: result.provider,
+    model: result.model,
+    effort: null,
+    own: true,
+    routeReason: `Auto (measured): ${result.reason}`,
+  };
+}
+
 /** The outcome of choosing who builds an item: the choice, the routing label actually used, and any fallback notice. */
 export interface BuilderChoice {
   choice: AgentChoice | AgentWait;
@@ -121,10 +216,27 @@ export interface BuilderChoice {
   routedLabel: string | null;
   /** What to tell the user when a routed builder couldn't run and the build fell back. */
   notice: string | null;
+  /** Why the task router picked this model (Automatic (measured)). */
+  routeReason: string | null;
   /** The model fallback that ran instead of the asked one, when it couldn't. */
   fallback: ModelFallback | null;
   /** The asked model is gone and nothing else can run: the item fails with this. */
   failure: string | null;
+}
+
+function resolveWanted(
+  ctx: FactoryContext,
+  project: Project,
+  item: Pick<FactoryItem, "type" | "id" | "projectId" | "issue">,
+  tuning: FactoryTuning,
+  labels?: readonly string[],
+): AgentWanted & { routeReason?: string } {
+  const wanted = builderFor(ctx, project, item, tuning, labels ?? []);
+  if (wanted.provider !== "measured") return wanted;
+  const measured = resolveMeasuredAgent(ctx, project, item, "builder");
+  if (!measured) return { ...wanted, provider: "auto", model: null, effort: null };
+  const { routeReason, ...rest } = measured;
+  return { ...wanted, ...rest, routeReason };
 }
 
 /**
@@ -142,23 +254,35 @@ export async function chooseBuilderForItem(
   trustedBuilder = false,
 ): Promise<BuilderChoice> {
   const labels = await trustedIssueLabels(ctx, item);
-  const wanted = builderFor(ctx, project, item, tuning, labels);
+  const wanted = resolveWanted(ctx, project, item, tuning, labels);
   const choice = chooseAgent(ctx, project, wanted, what, trustedBuilder);
   let next: Omit<BuilderChoice, "fallback" | "failure">;
   if (!wanted.labelRule) {
-    next = { choice, wanted, routedLabel: null, notice: null };
+    next = {
+      choice,
+      wanted,
+      routedLabel: null,
+      notice: null,
+      routeReason: wanted.routeReason ?? null,
+    };
   } else {
     const routed =
       !("waiting" in choice) &&
       choice.provider === wanted.provider &&
       (wanted.model === null || choice.model === wanted.model);
     if (routed) {
-      next = { choice, wanted, routedLabel: wanted.labelRule, notice: null };
+      next = { choice, wanted, routedLabel: wanted.labelRule, notice: null, routeReason: null };
     } else {
-      const fallbackWanted = builderFor(ctx, project, item, tuning);
+      const fallbackWanted = resolveWanted(ctx, project, item, tuning);
       const fallback = chooseAgent(ctx, project, fallbackWanted, what, trustedBuilder);
       if ("waiting" in fallback) {
-        next = { choice: fallback, wanted: fallbackWanted, routedLabel: null, notice: null };
+        next = {
+          choice: fallback,
+          wanted: fallbackWanted,
+          routedLabel: null,
+          notice: null,
+          routeReason: null,
+        };
       } else {
         const name = (w: AgentWanted, c: AgentChoice) =>
           `${ctx.sessions.displayName(c.provider)} (${c.model ?? w.model ?? "its default model"})`;
@@ -168,6 +292,7 @@ export async function chooseBuilderForItem(
           wanted: fallbackWanted,
           routedLabel: null,
           notice: `Label “${wanted.labelRule}” routes to ${asked}, which can't run now: building on ${name(fallbackWanted, fallback)} instead`,
+          routeReason: null,
         };
       }
     }
