@@ -21,7 +21,8 @@ import { awaitingStart, awaitingStartNote } from "./late-start";
 import { briefLessons } from "./lessons";
 import { fallbackText, recordModelFallback } from "./model-warning";
 import { failItem } from "./outcomes";
-import { REVIEWER_NUDGE, reReviewPrompt } from "./prompts";
+import { PLAIN_REVIEWER_NUDGE, REVIEWER_NUDGE, reReviewPrompt } from "./prompts";
+import { plainReplies, takePlainReview } from "./plain-replies";
 import { recheckPrompt } from "./prompts-integration";
 import {
   failedForGood,
@@ -287,7 +288,10 @@ export async function ensureReviewer(
         { touch: false },
       );
     }
-    await ctx.sessions.message(item.reviewerSessionId, reReviewPrompt(item));
+    await ctx.sessions.message(
+      item.reviewerSessionId,
+      reReviewPrompt(item, plainReplies(ctx, reviewer?.provider ?? item.reviewerProvider ?? "")),
+    );
     return ctx.store.updateItem(item.id, (i) => {
       const { rereview_pending: _p, ...rest } = i.nudges;
       const at = ctx.now().toISOString();
@@ -341,10 +345,19 @@ async function requestRecheck(
   const why = recheckWhy(cause, oldHead, pr.headSha);
   const commits = cause === "commits";
   const job = commits ? "re-review them" : "re-check the resolution";
-  const prompt = (fresh: boolean) => recheckPrompt(item, oldHead, newHead, base, fresh, cause);
   const reviewer = item.reviewerSessionId
     ? ctx.repo.find(item.reviewerSessionId)?.session
     : undefined;
+  const prompt = (fresh: boolean) =>
+    recheckPrompt(
+      item,
+      oldHead,
+      newHead,
+      base,
+      fresh,
+      cause,
+      plainReplies(ctx, reviewer?.provider ?? item.reviewerProvider ?? ""),
+    );
   if (reviewer && reviewer.status !== "failed" && !reviewer.archivedAt) {
     if (!reviewSlot(ctx, project, item, reviewer)) {
       const note = `${why}: waiting for a free agent to ${job}`;
@@ -435,9 +448,15 @@ export async function reviewerStalled(
   }
   const nudged = item.nudges.reviewer;
   if (!nudged) {
+    // A reviewer that cannot call CodeDen's tools submits its verdict as a plain reply: take it
+    // from its last answer before saying anything, the way the tool call would have arrived.
+    if (plainReplies(ctx, s.provider)) {
+      const since = recheckSentFor(item) ?? s.createdAt;
+      if (await takePlainReview(ctx, s, since)) return loop;
+    }
     const at = ctx.now().toISOString();
     ctx.store.updateItem(item.id, (i) => ({ ...i, nudges: { ...i.nudges, reviewer: at } }));
-    await ctx.sessions.message(s.id, REVIEWER_NUDGE);
+    await ctx.sessions.message(s.id, plainReplies(ctx, s.provider) ? PLAIN_REVIEWER_NUDGE : REVIEWER_NUDGE);
     return loop;
   }
   if (stoppedSinceNudge(s, nudged, ctx.now(), loop.tuning)) {

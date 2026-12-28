@@ -268,9 +268,10 @@ export async function advanceSpec(
     return loop;
   }
   try {
+    const plain = ctx.sessions.plain(builder.provider);
     await ctx.sessions.startTurn(
       builder.id,
-      approved ? implementStep(item) : specRevisionStep(item),
+      approved ? implementStep(item, plain) : specRevisionStep(item, plain),
     );
   } catch (error) {
     note(ctx, item, `Could not send the spec decision to its builder: ${errorMessage(error)}`);

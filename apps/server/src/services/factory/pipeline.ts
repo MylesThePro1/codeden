@@ -85,8 +85,13 @@ export async function reportReproduction(
   if (item.type !== "bug") {
     throw badRequest(`This is a ${item.type ?? "untyped"} item, not a bug`, "wrong_pipeline");
   }
+  // The next step goes back to the same builder: plain when its provider can't call tools.
+  const plain = ctx.sessions.plain(session.provider);
   if (item.investigation) {
-    return { recorded: false, next: `Already recorded. Carry on:\n\n${fixStep(item)}` };
+    return {
+      recorded: false,
+      next: `Already recorded. Carry on:\n\n${fixStep(item, plain)}`,
+    };
   }
   const investigation: Investigation = {
     kind: "reproduction",
@@ -131,7 +136,7 @@ export async function reportReproduction(
       "\nNext: Create fix.",
     ].join("\n"),
   );
-  return { recorded: true, next: fixStep(updated) };
+  return { recorded: true, next: fixStep(updated, plain) };
 }
 
 const STOP_REASON: Record<Exclude<FactoryAnalysisReport["decision"], "implement">, string> = {
@@ -150,12 +155,17 @@ export async function submitAnalysis(
   if (item.type !== "feature") {
     throw badRequest(`This is a ${item.type ?? "untyped"} item, not a feature`, "wrong_pipeline");
   }
+  // The next step goes back to the same builder: plain when its provider can't call tools.
+  const plain = ctx.sessions.plain(session.provider);
   // A person asked for changes to the spec on record: this analysis replaces it.
   const revising = item.specApproval?.state === "changes_requested";
   if (item.investigation && !revising) {
     if (specPending(item))
       return { recorded: false, next: `Already recorded. ${SPEC_AWAITS_APPROVAL}` };
-    return { recorded: false, next: `Already recorded. Carry on:\n\n${implementStep(item)}` };
+    return {
+      recorded: false,
+      next: `Already recorded. Carry on:\n\n${implementStep(item, plain)}`,
+    };
   }
   const investigation: Investigation = {
     kind: "analysis",
@@ -217,7 +227,7 @@ export async function submitAnalysis(
         : "Next: Implement.",
     ].join("\n"),
   );
-  if (!gated) return { recorded: true, next: implementStep(updated) };
+  if (!gated) return { recorded: true, next: implementStep(updated, plain) };
   raiseSpecInbox(ctx, updated);
   return { recorded: true, next: SPEC_AWAITS_APPROVAL };
 }

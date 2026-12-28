@@ -910,6 +910,30 @@ export class SessionRepo {
   }
 
   /**
+   * The session's newest root-thread reply, when it was written after `at` (an ISO instant);
+   * null when it has none that new. Guards reading a reply that answers an earlier ask.
+   */
+  lastReplySince(session: Session, at: string): string | null {
+    if (!session.rootThreadId) return null;
+    const row = this.db
+      .select({ data: items.data })
+      .from(items)
+      .where(
+        and(
+          eq(items.sessionId, session.id),
+          eq(items.threadId, session.rootThreadId),
+          eq(items.kind, "assistant_message"),
+          gt(items.createdAt, at),
+        ),
+      )
+      .orderBy(desc(items.position))
+      .limit(1)
+      .get();
+    const item = row?.data;
+    return item?.kind === "assistant_message" && item.text.trim() ? item.text : null;
+  }
+
+  /**
    * Root-thread items of the given kinds, in thread order: all of them, or with `newest` only
    * that many of the latest (still oldest first).
    */
