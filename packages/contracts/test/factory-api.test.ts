@@ -471,9 +471,11 @@ describe("factory API contracts (§10.1)", () => {
     expect(FactoryTuningPatch.safeParse({ reviewerEffort: "turbo" }).success).toBe(false);
   });
 
-
   it("accepts Automatic (measured) builder and reviewer providers (#575)", () => {
-    const tuned = FactoryTuning.parse({ builderProvider: "measured", reviewerProvider: "measured" });
+    const tuned = FactoryTuning.parse({
+      builderProvider: "measured",
+      reviewerProvider: "measured",
+    });
     expect(tuned.builderProvider).toBe("measured");
     expect(tuned.reviewerProvider).toBe("measured");
     // Old values still parse.

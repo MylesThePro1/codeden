@@ -634,6 +634,23 @@ const FactoryTuningFields = z.object({
    */
   docsBuilderEffort: ReasoningEffort.nullable().default(null),
   /**
+   * Provider for writing feature specs (the Analyze step). `auto` (the default): the builder's
+   * provider. `measured`: pick by task-routing rules and measured outcomes. Another one writes
+   * specs on that provider and model instead. An unavailable one is skipped for another available
+   * provider, as for builders.
+   */
+  specProvider: z.union([z.literal("auto"), z.literal("measured"), ProviderId]).default("auto"),
+  /** Model for spec writers on `specProvider`; `null` (the default): that provider's default. */
+  specModel: z.string().min(1).nullable().default(null),
+  /** Speed only on the selected spec model. */
+  specSpeed: ModelSpeed.nullable().optional(),
+  /**
+   * Reasoning effort for spec writers on `specModel`; `null` (the default): the model's default.
+   * Used only with a chosen `specProvider` (not `auto` or `measured`), and dropped when the spec
+   * work falls back to another provider or the model doesn't offer that level.
+   */
+  specEffort: ReasoningEffort.nullable().default(null),
+  /**
    * Split mixed issues (`split.ts`, #649): at Identify type, an issue that contains independently
    * deliverable pieces (a bug and its docs, a feature's backend and its UI) can become one typed
    * child issue per piece, tracked by the parent. `propose` (the default): the factory proposes
