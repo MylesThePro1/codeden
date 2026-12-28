@@ -362,6 +362,15 @@ export const ProjectConfigFile = z.object({
   /** Use `sccache` as the Rust compiler wrapper when it is installed. */
   sccache: z.boolean().default(false),
   /**
+   * Share one Turbo cache directory across the project's worktrees, so Turborepo task
+   * outputs are reused instead of rebuilt in each.
+   */
+  sharedTurbo: z.boolean().default(false),
+  /** Share one uv cache directory across the project's worktrees, so Python packages aren't downloaded again in each. */
+  sharedUvCache: z.boolean().default(false),
+  /** Share Go build and module caches across the project's worktrees, so Go packages aren't rebuilt or downloaded again in each. */
+  sharedGoCache: z.boolean().default(false),
+  /**
    * Event-driven hooks (§9.1): commands run when a session's agent loop reaches an event.
    * Read by the server from the project's own folder (never a session's worktree), so an agent
    * can't add a hook to the session it runs in; hooks never run for read-only sessions.
@@ -443,6 +452,9 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`sharedCargoTarget\`: \`true\` shares one Cargo target directory across the project's worktrees, so dependencies aren't rebuilt in each (false by default).
 - \`gradleBuildCache\`: \`true\` turns on Gradle's build cache for the project's checks and setup (false by default).
 - \`sccache\`: \`true\` uses \`sccache\` as the Rust compiler wrapper when it is installed (false by default).
+- \`sharedTurbo\`: \`true\` shares one Turbo cache directory across the project's worktrees, so Turborepo task outputs are reused (false by default).
+- \`sharedUvCache\`: \`true\` shares one uv cache directory across the project's worktrees, so Python packages aren't downloaded again in each (false by default).
+- \`sharedGoCache\`: \`true\` shares Go build and module caches across the project's worktrees, so Go packages aren't rebuilt or downloaded again in each (false by default).
 - \`repoMap\`: \`true\` adds a bounded outline of the checkout's source files and top-level symbols to an agent session's prompt (off by default: it costs time at session start).
 - \`repoMapMode\`: \`"outline"\` (default, deterministic sorted order) or \`"ranked"\` (opt-in centrality + recency ranking before truncation).
 - \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`pre_tool\` (before a tool call: the command gets \`{ event, toolName, input, cwd, sessionId }\` as JSON on stdin; exit 0 lets the call go on to the usual permission checks, exit 2 blocks it and gives its stderr to the agent; a timeout, start failure or other exit code only warns unless the hook sets \`"required": true\`; enforced on Claude Code and Pi only, and other providers say so in the session; read when the agent starts; the command runs in the session's folder, so call its script through the \`CODEDEN_PROJECT_DIR\` environment variable, the project's own folder, where the agent's worktree edits can't change it), \`post_tool\` (after a tool call), \`turn_end\` (after a root turn) and \`turn_start\` (accepted, not run yet). \`matcher\` filters \`pre_tool\` and \`post_tool\` by tool name. At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
