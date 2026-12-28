@@ -160,10 +160,17 @@ export class StartRetry {
       const current = base.startRetry ?? {};
       return { ...base, startRetry: { ...current, attempts: (current.attempts ?? 0) + 1 } };
     });
+    // A retry reopens a session that is still marked failed: move it to "starting" first,
+    // so a successful open lands on "running" instead of staying "failed".
+    this.deps.repo.update(sessionId, (s) => ({ ...s, status: "starting" }));
     // The start again, with its original first message.
     try {
       await this.deps.launcher.resume(found.session, found.input);
     } catch (error) {
+      // The retry did not open it: put it back where it was.
+      this.deps.repo.update(sessionId, (s) =>
+        s.status === "starting" ? { ...s, status: "failed" } : s,
+      );
       this.deps.log?.(`start-retry: ${sessionId}: ${errorMessage(error)}`);
     }
   }

@@ -827,6 +827,7 @@ export class SessionLauncher {
           ...s,
           resumeToken: result.resumeToken ?? s.resumeToken,
           runnerId: runner.runnerId() ?? s.runnerId,
+          status: s.status === "starting" ? (first ? "running" : "idle") : s.status,
         }));
         this.clearStartRetry(session.id);
       } finally {
