@@ -275,9 +275,18 @@ export const startSession = defineTool({
     }
     switch (result.status) {
       case "started":
-        return { status: "started", sessionId: result.sessionId };
+        return {
+          status: "started",
+          sessionId: result.sessionId,
+          ...(result.overlap ? { overlap: result.overlap } : {}),
+        };
       case "queued":
-        return { status: "queued", sessionId: result.sessionId, behind: result.behind };
+        return {
+          status: "queued",
+          sessionId: result.sessionId,
+          behind: result.behind,
+          ...(result.overlap ? { overlap: result.overlap } : {}),
+        };
       case "skipped":
         return { status: "skipped", message: "Nothing was started." };
       case "joined":

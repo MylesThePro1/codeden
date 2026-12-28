@@ -81,6 +81,22 @@ export const WorkSummary = z.object({
 });
 export type WorkSummary = z.infer<typeof WorkSummary>;
 
+/** One live session whose path claims overlap a new start. */
+export const PathClaimOverlap = z.object({
+  sessionId: Id,
+  /** Repository paths the new start and the holder both claim. */
+  paths: z.array(z.string()).min(1),
+});
+export type PathClaimOverlap = z.infer<typeof PathClaimOverlap>;
+
+/** Structured overlap details carried by a successful start or queued result. */
+export const StartPathOverlap = z.object({
+  /** The new session the result started or queued. */
+  sessionId: Id,
+  holders: z.array(PathClaimOverlap).min(1),
+});
+export type StartPathOverlap = z.infer<typeof StartPathOverlap>;
+
 /**
  * Result of anything that starts work (`start_session`, `run_automation`, scheduled triggers).
  * On `conflict` nothing was started; the caller picks a `ConflictResolution`.
@@ -90,6 +106,8 @@ export const StartWorkResult = z.discriminatedUnion("status", [
     status: z.literal("started"),
     sessionId: Id,
     automationRunId: Id.optional(),
+    /** Live path claims the new session overlaps; the start proceeded with a warning. */
+    overlap: StartPathOverlap.optional(),
   }),
   z.object({
     status: z.literal("conflict"),

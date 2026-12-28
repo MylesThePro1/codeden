@@ -301,6 +301,22 @@ export class SessionRepo {
       .map(rowToSession);
   }
 
+  /** Agent sessions that can own live path claims after a restart (started, not queued/ended/archived). */
+  pathClaimSessions(): Session[] {
+    return this.db
+      .select()
+      .from(sessions)
+      .where(
+        and(
+          eq(sessions.role, "agent"),
+          isNull(sessions.archivedAt),
+          inArray(sessions.status, ["starting", "running", "waiting", "idle", "interrupted"]),
+        ),
+      )
+      .all()
+      .map(rowToSession);
+  }
+
   /**
    * The project's agent sessions that may still have an agent's process, however many newer ones
    * there are (`list` ends at a thousand): all but those that ended. A failed turn leaves its

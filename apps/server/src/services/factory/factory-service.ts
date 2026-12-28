@@ -155,6 +155,8 @@ export interface FactoryServiceDeps {
   onMerged?: (projectId: string) => void;
   /** The move of local work to GitHub, over this service's own records. */
   move?: (items: FactoryStore) => LocalMove;
+  /** Shared live path claims, also used by session starts. */
+  pathClaims?: import("../path-claims").PathClaims;
   log?: (message: string) => void;
 }
 
@@ -190,11 +192,17 @@ export class FactoryService {
   private readonly factorySessions: FactorySessions;
 
   constructor(private readonly deps: FactoryServiceDeps) {
-    this.data = new FactoryStore(deps.db, deps.store, (id) => {
-      const session = deps.repo.find(id)?.session;
-      return !!session && !session.archivedAt && session.status !== "stopped";
-    });
+    this.data = new FactoryStore(
+      deps.db,
+      deps.store,
+      (id) => {
+        const session = deps.repo.find(id)?.session;
+        return !!session && !session.archivedAt && session.status !== "stopped";
+      },
+      deps.pathClaims,
+    );
     this.data.reconcilePathClaims(deps.projects.list());
+    this.data.pathClaims.reconcileSessions(deps.repo.pathClaimSessions(), deps.projects.list());
     this.archiver = new SessionArchiver({
       repo: deps.repo,
       archive: deps.archiveSession,

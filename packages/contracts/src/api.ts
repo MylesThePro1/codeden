@@ -33,7 +33,7 @@ import {
   RuntimeResponse,
 } from "./provider";
 import { SecretKey } from "./secret-keys";
-import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
+import { ConflictDecision, StartedBy, StartPathOverlap, StartWorkResult, WorkKey } from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
 
@@ -150,6 +150,8 @@ export const UpdateProjectRequest = z.object({
   agentCiEnv: z.boolean().optional(),
   /** Block models that may train on what they are sent, or not (`Project.blockTrainingModels`, #10; `false` is the #81 open/free-models opt-in). */
   blockTrainingModels: z.boolean().optional(),
+  /** Queue starts whose issue/scope paths overlap live claims, or warn and start (`Project.queueOnOverlap`). */
+  queueOnOverlap: z.boolean().optional(),
   /** Opt out of a group's shared skills or memory without leaving the group (`Project.groupSharing`). */
   groupSharing: ProjectGroupSharingPatch.optional(),
   /**
@@ -299,6 +301,8 @@ export const StartSessionResponse = z.discriminatedUnion("status", [
     sessionId: Id,
     /** Work this session waits for. */
     behind: z.array(Id),
+    /** Live path claims this start overlaps, when any. */
+    overlap: StartPathOverlap.optional(),
   }),
   z.object({ status: z.literal("skipped") }),
   z.object({ status: z.literal("joined"), sessionId: Id }),

@@ -80,6 +80,8 @@ export const projects = sqliteTable(
     visionPath: text("vision_path").notNull().default(".codeden/VISION.md"),
     factoryLimits: json<FactoryLimits>("factory_limits"),
     killSwitch: integer("kill_switch", { mode: "boolean" }).notNull().default(false),
+    /** Queue overlapping session starts instead of warning (`Project.queueOnOverlap`). */
+    queueOnOverlap: integer("queue_on_overlap", { mode: "boolean" }).notNull().default(false),
     timezone: text("timezone"),
     /** Agent sessions run with `CI=true` (§4.2); the migration keeps it on for every project. */
     agentCiEnv: integer("agent_ci_env", { mode: "boolean" }).notNull().default(true),

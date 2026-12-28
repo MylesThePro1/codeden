@@ -4,6 +4,7 @@ import { ModelListEditor } from "@/components/common/model-list-editor";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
 import {
+  RowSwitch,
   Segmented,
   SettingRow,
   SettingsSection,
@@ -28,7 +29,7 @@ const SETTINGS_DEFAULT = "default";
 export function ProjectSettings({ project }: { project: Project }) {
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const globalAutonomy = useSnapshotData<AutonomyLevel>((s) => s.settings.autonomy.default, "auto");
-  const { setSessionDefaults } = useProjectActions();
+  const { setSessionDefaults, setQueueOnOverlap } = useProjectActions();
   const level = project.autonomy ?? globalAutonomy;
   const { choose, dialog } = useUnrestrictedConfirm();
   const inherits = project.defaultProvider === null;
@@ -134,6 +135,20 @@ export function ProjectSettings({ project }: { project: Project }) {
         />
         {dialog}
         <SessionsKeepingLevel projectId={project.id} level={level} />
+      </SettingRow>
+      <SettingRow
+        label="Queue overlapping starts"
+        help={
+          project.queueOnOverlap
+            ? "A new session whose issue or scope paths overlap a live session waits in the queue until the holder finishes."
+            : "A new session whose issue or scope paths overlap a live session starts with a warning naming the holder and shared paths."
+        }
+      >
+        <RowSwitch
+          aria-label={`Queue ${project.name}'s overlapping session starts`}
+          checked={project.queueOnOverlap ?? false}
+          onCheckedChange={(on) => void setQueueOnOverlap(project, on)}
+        />
       </SettingRow>
       <ProjectTokenSaverRow project={project} />
     </SettingsSection>

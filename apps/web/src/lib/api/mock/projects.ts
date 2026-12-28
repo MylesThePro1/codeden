@@ -118,6 +118,7 @@ export function mockProjectApi(world: MockWorld): MockProjectApi {
         visionPath: ".codeden/VISION.md",
         factoryLimits: defaultFactoryLimits,
         killSwitch: false,
+        queueOnOverlap: false,
         blockTrainingModels: true,
         groupSharing: { skills: true, memory: true },
         timezone: null,

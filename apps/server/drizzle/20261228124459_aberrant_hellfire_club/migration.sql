@@ -1,0 +1,1 @@
+ALTER TABLE `projects` ADD `queue_on_overlap` integer DEFAULT false NOT NULL;

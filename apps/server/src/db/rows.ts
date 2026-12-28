@@ -55,6 +55,7 @@ export function projectToRow(p: Project): ProjectRow {
     visionPath: p.visionPath,
     factoryLimits: p.factoryLimits,
     killSwitch: p.killSwitch,
+    queueOnOverlap: p.queueOnOverlap ?? false,
     timezone: p.timezone,
     agentCiEnv: p.agentCiEnv,
     // Events written before the setting existed carry none: block, failing closed (#10).

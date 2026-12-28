@@ -29,6 +29,7 @@ function compactProject(p: Project) {
     autonomyMode: p.autonomyMode,
     agentCiEnv: p.agentCiEnv,
     blockTrainingModels: p.blockTrainingModels,
+    queueOnOverlap: p.queueOnOverlap,
   };
 }
 
@@ -118,6 +119,12 @@ export const updateProject = defineTool({
       .optional()
       .describe(
         "false: agent sessions opened from now on run without CI=true (only when the user asks, e.g. their Playwright or Yarn setup misbehaves under CI)",
+      ),
+    queueOnOverlap: z
+      .boolean()
+      .optional()
+      .describe(
+        "Queue future agent session starts whose issue or scope paths overlap live claims, rather than starting them with a warning",
       ),
   }),
   handler: async ({ projectId, ...patch }, { services }) => {
