@@ -38,6 +38,10 @@ describe("chat bridge contracts (#272)", () => {
       lastSentAt: "2026-12-21T10:00:00.000Z",
       lastError: null,
       delivered: { "inbox:1:2026-12-21T09:59:00.000Z": "2026-12-21T10:00:00.000Z" },
+      telegramUpdateOffset: 42,
+      telegramActions: {
+        abc123: { itemId: "inbox:1", version: "inbox:1:2026-12-21T09:59:00.000Z", chatId: "99" },
+      },
     });
   });
 
@@ -51,6 +55,8 @@ describe("chat bridge contracts (#272)", () => {
       lastSentAt: null,
       lastError: null,
       delivered: {},
+      telegramUpdateOffset: 0,
+      telegramActions: {},
     });
   });
 
