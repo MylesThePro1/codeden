@@ -14,7 +14,7 @@ import { Id } from "./common";
  *   repository there. Experimental: GitHub projects only, and only providers that need no
  *   credentials (`ProviderCapabilities.credentialFree`) until credentials reach containers.
  */
-export const ProjectExecutionBackend = z.enum(["local", "docker", "upstash-box"]);
+export const ProjectExecutionBackend = z.enum(["local", "docker", "upstash-box", "ssh"]);
 export type ProjectExecutionBackend = z.infer<typeof ProjectExecutionBackend>;
 
 /** A project's execution settings. Defaults to `local`, so projects from before it still parse. */
@@ -83,7 +83,7 @@ export type SandboxSpec = z.infer<typeof SandboxSpec>;
  * again after a server restart (`sandboxRefFor`).
  */
 export const SandboxRef = z.object({
-  backend: z.enum(["docker", "upstash-box"]),
+  backend: z.enum(["docker", "upstash-box", "ssh"]),
   /** The container's name. */
   container: z.string().min(1),
   /** The named volume holding the runner's home and its clones. */
@@ -98,7 +98,8 @@ export function sandboxVolumeName(container: string): string {
 
 /** A Docker sandbox's reference from the container name kept on its runner record. */
 export function sandboxRefFor(container: string, backend: string = "docker"): SandboxRef {
-  if (backend === "upstash-box") return { backend, container, volume: container };
+  if (backend === "upstash-box") return { backend: "upstash-box", container, volume: container };
+  if (backend === "ssh") return { backend: "ssh", container, volume: container };
   return { backend: "docker", container, volume: sandboxVolumeName(container) };
 }
 

@@ -43,6 +43,11 @@ export interface ExecLinkConfig {
   start: () => LinkProcess;
 }
 
+/** An exec link that runs `ssh <host> codeden runner-link` (the SSH backend's link). */
+export function sshLink(host: string, extraArgs: string[] = []): ExecLinkConfig {
+  return execLink("ssh", [host, "codeden", "runner-link", ...extraArgs]);
+}
+
 /** An exec link that runs `command args` as a local child process (e.g. `docker exec -i`). */
 export function execLink(
   command: string,

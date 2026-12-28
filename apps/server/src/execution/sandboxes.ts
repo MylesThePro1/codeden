@@ -190,6 +190,10 @@ export class SandboxService {
   /** Refuse switching `project` to `backend` when it can't use it, with the reason (PATCH). */
   async assertUsable(project: Project, backend: ProjectExecutionBackend): Promise<void> {
     if (backend === "local" || project.execution.backend === backend) return;
+    // The `ssh` id is contracts-only until its backend lands (#276): nothing can run it yet, and
+    // letting it through would fall back to Docker below with records that say `ssh`.
+    if (backend === "ssh")
+      throw new ServiceError(400, "backend_unavailable", "SSH runners are not available yet");
     const status = await this.dockerStatus(project, { refresh: true }, backend);
     if (!status.available) {
       const reason = [status.reason, status.fix].filter(Boolean).join(". ");
