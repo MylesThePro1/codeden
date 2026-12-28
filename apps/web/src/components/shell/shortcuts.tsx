@@ -8,6 +8,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { openFilesFinder } from "@/lib/file-finder";
 import {
   formatCombo,
   isTyping,
@@ -30,6 +31,11 @@ const tabs: Record<string, RightTab> = {
   tab6: "details",
 };
 
+/** The finder's own input (marked with `data-files-finder`): typing there is the finder's, not a text field. */
+function isFinderField(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest("[data-files-finder]"));
+}
+
 /** Bind app-wide shortcuts. Composer-only shortcuts are handled in the composer. */
 export function useGlobalShortcuts() {
   const navigate = useNavigate();
@@ -47,6 +53,7 @@ export function useGlobalShortcuts() {
       sidebar: () => useLayoutStore.getState().toggleSidebar(),
       rightPanel: () => useLayoutStore.getState().toggleRight(),
       terminal: () => useLayoutStore.getState().toggleDrawer(),
+      findFile: openFilesFinder,
       focusComposer: () => useComposerStore.getState().focus(),
     };
     for (const [id, tab] of Object.entries(tabs)) {
@@ -60,6 +67,8 @@ export function useGlobalShortcuts() {
         if (!handler || !matchesCombo(e, s.combo)) continue;
         const singleKey = !s.combo.includes("mod") && !s.combo.includes("alt");
         if (singleKey && typing) continue;
+        // findFile is off while a text field is focused, except the finder's own input.
+        if (s.id === "findFile" && typing && !isFinderField(e.target)) continue;
         e.preventDefault();
         handler();
         return;

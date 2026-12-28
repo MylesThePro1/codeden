@@ -458,6 +458,73 @@ export function rankMentions(list: SessionFileList, query: string): MentionCandi
     .map((e) => ({ path: e.path, kind: e.kind }));
 }
 
+/** A file match for the quick-open finder: path, kind and where the query starts in the path. */
+export interface FileMatch {
+  path: string;
+  kind: "file" | "dir";
+  /** Index in `path` where the query starts (a prefix match starts at 0). */
+  at: number;
+}
+
+export interface FileRank {
+  matches: FileMatch[];
+  /** Whether the list holds more matches than the cap. */
+  hasMore: boolean;
+}
+
+/** True when `needle` reads in order inside `haystack`. */
+function isSubsequence(haystack: string, needle: string): boolean {
+  let i = 0;
+  for (const ch of haystack) {
+    if (ch === needle[i]) i++;
+    if (i === needle.length) return true;
+  }
+  return false;
+}
+
+/**
+ * The first match span of `query` in `path`: the substring if there is one, else the span of
+ * the earliest subsequence match. Null when the query matches neither.
+ */
+export function fileMatchSpan(path: string, query: string): { start: number; end: number } | null {
+  const q = query.toLowerCase();
+  const lower = path.toLowerCase();
+  const at = lower.indexOf(q);
+  if (at !== -1) return { start: at, end: at + q.length };
+  for (let s = 0; s < lower.length; s++) {
+    if (!isSubsequence(lower.slice(s), q)) continue;
+    // The end is after the query's last matched character.
+    let end = s;
+    let cursor = s;
+    for (const ch of q) {
+      cursor = lower.indexOf(ch, cursor);
+      if (cursor === -1) break;
+      end = cursor + 1;
+      cursor++;
+    }
+    return { start: s, end };
+  }
+  return null;
+}
+
+/**
+ * Rank the file list for the quick-open finder: a file matches when the query is a
+ * case-insensitive substring or subsequence of its path. Prefix matches come first, then
+ * earlier match position, then shorter paths. The result is capped at `limit`.
+ */
+export function rankFiles(list: SessionFileList, query: string, limit = 20): FileRank {
+  const q = query.toLowerCase();
+  if (!q) return { matches: [], hasMore: false };
+  const matched = list.entries
+    .filter((e) => e.kind === "file")
+    .flatMap((e) => {
+      const span = fileMatchSpan(e.path, q);
+      return span ? [{ path: e.path, kind: e.kind, at: span.start }] : [];
+    })
+    .sort((a, b) => a.at - b.at || a.path.length - b.path.length);
+  return { matches: matched.slice(0, limit), hasMore: matched.length > limit };
+}
+
 /** `POST /api/sessions` answers 409 for a conflict; that body is a result, not an error. */
 async function fetchStart(origin: string, input: unknown): Promise<StartSessionResponse> {
   const res = await fetch(`${origin}/api/sessions`, {
