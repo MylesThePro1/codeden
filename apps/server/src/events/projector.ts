@@ -191,6 +191,7 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "factory.lesson.updated":
     case "factory.request.recorded":
     case "factory.repository.updated":
+    case "factory.path_claim.updated":
       applyFactoryProjection(tx, e);
       return [];
     case "tutorial.updated":

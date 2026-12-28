@@ -330,6 +330,23 @@ export const FactoryPlanRoundRequest = z.object({
 });
 export type FactoryPlanRoundRequest = z.infer<typeof FactoryPlanRoundRequest>;
 
+/** A repository-relative path an item explicitly expects to change. */
+export const FactoryClaimPath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine(
+    (path) =>
+      !path.startsWith("/") &&
+      !/^[a-z]:/i.test(path) &&
+      !path.includes("\\") &&
+      !path.includes("\0") &&
+      path.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
+    "Expected a relative repository path without dot segments",
+  );
+export type FactoryClaimPath = z.infer<typeof FactoryClaimPath>;
+
 /** One improvement an area reviewer found (`factory_report_findings`). */
 export const FactoryFinding = z.object({
   title: z.string().trim().min(3).max(200),
@@ -343,7 +360,7 @@ export const FactoryFinding = z.object({
   severity: z.enum(["high", "medium", "low"]).default("medium"),
   acceptanceCriteria: z.array(z.string().trim().min(1).max(500)).min(1).max(12),
   /** Paths the change would touch, when known. */
-  paths: z.array(z.string()).max(50).optional(),
+  paths: z.array(FactoryClaimPath).max(50).optional(),
 });
 export type FactoryFinding = z.infer<typeof FactoryFinding>;
 export type FactoryFindingInit = z.input<typeof FactoryFinding>;
@@ -375,6 +392,8 @@ export const FactoryFileIssueRequest = z.object({
   priority: z.enum(["high", "normal", "low"]).default("normal"),
   /** Findings this issue covers. */
   findingIds: z.array(z.string()).max(20).optional(),
+  /** Explicit repository-relative paths this issue expects to change. */
+  explicitPaths: z.array(FactoryClaimPath).max(50).optional(),
 });
 export type FactoryFileIssueRequest = z.infer<typeof FactoryFileIssueRequest>;
 export type FactoryFileIssueRequestInit = z.input<typeof FactoryFileIssueRequest>;

@@ -24,6 +24,7 @@ import {
 } from "../../db/schema-factory";
 import type { EventStore } from "../../events/store";
 import { ItemReads } from "./item-reads";
+import { PathClaims } from "./path-claims";
 import { localDay } from "./policy";
 import { keepScoutReports } from "./scout-merge";
 
@@ -63,11 +64,14 @@ export class FactoryStore {
   private readonly lastTicks = new Map<string, string>();
   /** Per project, the items a running tick read once (`readOnce`). */
   private readonly reads: ItemReads;
+  readonly pathClaims: PathClaims;
 
   constructor(
     private readonly db: Db,
     private readonly events: EventStore,
+    private readonly isLivePathClaimSession: (sessionId: string) => boolean = () => false,
   ) {
+    this.pathClaims = new PathClaims(events);
     this.reads = new ItemReads((projectId) =>
       this.db
         .select()
@@ -85,6 +89,22 @@ export class FactoryStore {
       .where(eq(factoryLoops.projectId, projectId))
       .get()?.loop;
     return loop ? upgradeLoop(loop) : undefined;
+  }
+
+  /** Rebuild live path ownership from current work; never replay claim history as locks. */
+  reconcilePathClaims(projects: readonly { id: string; archivedAt: string | null }[]): void {
+    for (const project of projects) {
+      if (project.archivedAt) {
+        this.pathClaims.releaseProject(project.id, "project_archived");
+        continue;
+      }
+      for (const item of this.items(project.id)) {
+        this.pathClaims.syncItem(item, this.isLivePathClaimSession, {
+          claimReason: "restart_reconciled",
+          releaseReason: "restart_reconciled",
+        });
+      }
+    }
   }
 
   /** The project's loop, or a fresh idle one (not saved). */
@@ -393,6 +413,7 @@ export class FactoryStore {
       { type: "factory.item.updated", sessionId: null, payload: { item: tracked } },
     ]);
     this.reads.remember(tracked);
+    this.pathClaims.syncItem(tracked, this.isLivePathClaimSession);
     return tracked;
   }
 
@@ -422,6 +443,21 @@ export class FactoryStore {
       { type: "factory.item.updated", sessionId: null, payload: { item: next } },
     ]);
     this.reads.remember(next);
+    const merged =
+      next.stage === "merged" || next.stage === "watching" || next.pr?.state === "merged";
+    const ownerChanged = current.builderSessionId !== next.builderSessionId;
+    const sessionEnded =
+      !!current.builderSessionId && !this.isLivePathClaimSession(current.builderSessionId);
+    this.pathClaims.syncItem(next, this.isLivePathClaimSession, {
+      claimReason: ownerChanged ? "owner_changed" : "work_started",
+      releaseReason: merged
+        ? "pr_merged"
+        : sessionEnded
+          ? "session_stopped"
+          : ownerChanged
+            ? "owner_changed"
+            : "paths_updated",
+    });
     return next;
   }
 
@@ -480,6 +516,7 @@ const ITEM_DEFAULTS = {
   type: null,
   classification: null,
   trust: "trusted",
+  explicitPaths: [],
   author: null,
   admittedBy: null,
   investigation: null,

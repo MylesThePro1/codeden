@@ -305,7 +305,11 @@ export async function fileIssue(
         );
     }
   }
-  const areas = round.findings.filter((f) => req.findingIds?.includes(f.id)).map((f) => f.area);
+  const selectedFindings = round.findings.filter((f) => req.findingIds?.includes(f.id));
+  const areas = selectedFindings.map((f) => f.area);
+  const explicitPaths = [
+    ...new Set([...(req.explicitPaths ?? []), ...selectedFindings.flatMap((f) => f.paths ?? [])]),
+  ].slice(0, 50);
   // Review follow-ups held for the scout that this issue covers: cited, or with its title.
   const covered = heldFollowUps(ctx, projectId).filter(
     (h) => req.findingIds?.includes(h.id) || sameFollowUpTitle(h.title, req.title),
@@ -316,6 +320,9 @@ export async function fileIssue(
     body: [
       req.summary,
       ...(dependsOn.length ? ["", `Depends on ${dependsOn.map((n) => `#${n}`).join(", ")}.`] : []),
+      ...(explicitPaths.length
+        ? ["", "## Explicit paths", ...explicitPaths.map((path) => `- \`${path}\``)]
+        : []),
       "",
       "## Acceptance criteria",
       ...req.acceptanceCriteria.map((c) => `- [ ] ${c}`),
@@ -338,6 +345,7 @@ export async function fileIssue(
     ...(dependsOn.length ? { dependsOn } : {}),
     area: areas[0] ?? null,
     acceptanceCriteria: req.acceptanceCriteria,
+    explicitPaths,
     stage: "backlog",
     type: req.type,
     classification: {

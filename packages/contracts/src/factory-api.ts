@@ -23,6 +23,7 @@ import {
 import {
   Classification,
   DiscoveryArea,
+  FactoryClaimPath,
   FactorySplitProposal,
   Investigation,
   PipelineStep,
@@ -268,6 +269,8 @@ export const FactoryItem = z.object({
   title: z.string().min(1),
   /** The issue body, or why it matters as the scout described it. */
   summary: z.string(),
+  /** Explicit paths the issue says it expects to change; inferred paths come from its text. */
+  explicitPaths: z.array(FactoryClaimPath).max(50).optional(),
   source: FactoryItemSource,
   area: DiscoveryArea.nullable(),
   acceptanceCriteria: z.array(z.string()),
@@ -411,6 +414,31 @@ export const FactoryItem = z.object({
   finishedAt: Timestamp.nullable(),
 });
 export type FactoryItem = z.infer<typeof FactoryItem>;
+
+/** One path currently owned by a live factory work session. */
+export const PathClaim = z.object({
+  projectId: Id,
+  itemId: Id,
+  sessionId: Id,
+  /** Canonical repository-relative path, with `/` separators. */
+  path: FactoryClaimPath,
+  source: z.enum(["inferred", "explicit"]),
+  claimedAt: Timestamp,
+});
+export type PathClaim = z.infer<typeof PathClaim>;
+
+/** Why a claim was added to or removed from the in-memory live set. */
+export const PathClaimReason = z.enum([
+  "work_started",
+  "owner_changed",
+  "paths_updated",
+  "session_stopped",
+  "session_archived",
+  "pr_merged",
+  "project_archived",
+  "restart_reconciled",
+]);
+export type PathClaimReason = z.infer<typeof PathClaimReason>;
 
 /** How far before its due date (#31) work starts counting as due soon: 24 hours. */
 export const DUE_SOON_MS = 24 * 60 * 60 * 1000;
@@ -1503,4 +1531,10 @@ export const FACTORY_EVENT_PAYLOADS = {
   "factory.request.recorded": z.object({ request: FactoryRequest }),
   /** The GitHub repository CodeDen is making for a project, one per project; an upsert. */
   "factory.repository.updated": z.object({ repository: StartedRepository }),
+  /** A live path claim changed; this is audit history, not startup state. */
+  "factory.path_claim.updated": z.object({
+    action: z.enum(["claimed", "released"]),
+    claim: PathClaim,
+    reason: PathClaimReason,
+  }),
 } as const;

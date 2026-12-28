@@ -1,6 +1,9 @@
 import type { FactoryItem, Project } from "@codeden/contracts";
 import type { FactoryContext } from "./context";
+import { itemPaths } from "./item-paths";
 import { ownedPr } from "./pr-status";
+
+export { itemPaths, namedPaths } from "./item-paths";
 
 /**
  * Overlap-aware scheduling (§10.1, Assign): before a queued item starts, the files it is likely
@@ -25,33 +28,7 @@ export class PrFiles {
   }
 }
 
-const URL = /\b[a-z][a-z0-9+.-]*:\/\/\S+/gi;
-/** Path-like words: `apps/web/src/`, `docs/DESIGN.md`, `factory/loop.ts`, `README.md`. */
-const PATH = /[\w.@-]+(?:\/[\w.@-]+)*\/?/g;
 const EXTENSION = /\.[a-z0-9]{1,8}$/i;
-/** A file named on its own: an extension that starts with a letter (`README.md`, not `3.5`). */
-const FILE_NAME = /^[\w@-][\w.@-]*\.[a-z][a-z0-9]{0,7}$/i;
-
-/**
- * Paths named in some text: directories and files of two or more segments, and file names on
- * their own (with an extension).
- */
-export function namedPaths(text: string): string[] {
-  const found = new Set<string>();
-  for (const match of text.replace(URL, " ").matchAll(PATH)) {
-    const path = match[0]
-      .replace(/^(\.{1,2}\/)+/, "")
-      .replace(/\.+$/, "")
-      .replace(/\/+$/, "");
-    if (path.split("/").filter(Boolean).length >= 2 || FILE_NAME.test(path)) found.add(path);
-  }
-  return [...found];
-}
-
-/** The paths a queued item is likely to touch. */
-export function itemPaths(item: Pick<FactoryItem, "title" | "summary" | "acceptanceCriteria">) {
-  return namedPaths([item.title, item.summary, ...item.acceptanceCriteria].join("\n"));
-}
 
 /** Whether a named path clearly covers a changed file: the same file, or a directory holding it. */
 export function covers(named: string, changed: string): boolean {
