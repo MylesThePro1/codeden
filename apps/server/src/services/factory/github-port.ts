@@ -218,6 +218,28 @@ export interface FactoryGithub {
    * when the head is no longer `expectedHeadSha` or the merge would conflict.
    */
   updateBranch(projectId: string, number: number, expectedHeadSha: string): Promise<void>;
+  /**
+   * Stack a PR's branch on another stacked head (a batched merge-queue re-test): merge
+   * `headSha` (the previous PR's stacked head) into the PR's branch, pinned to
+   * `expectedHeadSha` (`repos.merge`). Throws when the head moved or the merge conflicts.
+   */
+  stackBranch(
+    projectId: string,
+    number: number,
+    headSha: string,
+    expectedHeadSha: string,
+  ): Promise<void>;
+  /**
+   * Put a PR's branch back to its head before the factory stacked it (`headSha`), pinned to
+   * the stacked head (`expectedHeadSha`): undoes only the factory's stack commit, for a batch
+   * that fell back to a per-PR re-test.
+   */
+  restoreBranch(
+    projectId: string,
+    number: number,
+    headSha: string,
+    expectedHeadSha: string,
+  ): Promise<void>;
   /** Comment on a pull request, then close it (a rebuild replaced it). */
   closePr(projectId: string, number: number, comment: string): Promise<void>;
   /**
@@ -555,6 +577,28 @@ export class GithubFactoryPort implements FactoryGithub {
 
   updateBranch(projectId: string, number: number, expectedHeadSha: string): Promise<void> {
     return this.request(() => prOps.updateBranch(this.github, projectId, number, expectedHeadSha));
+  }
+
+  stackBranch(
+    projectId: string,
+    number: number,
+    headSha: string,
+    expectedHeadSha: string,
+  ): Promise<void> {
+    return this.request(() =>
+      prOps.stackBranch(this.github, projectId, number, headSha, expectedHeadSha),
+    );
+  }
+
+  restoreBranch(
+    projectId: string,
+    number: number,
+    headSha: string,
+    expectedHeadSha: string,
+  ): Promise<void> {
+    return this.request(() =>
+      prOps.restoreBranch(this.github, projectId, number, headSha, expectedHeadSha),
+    );
   }
 
   closePr(projectId: string, number: number, comment: string): Promise<void> {

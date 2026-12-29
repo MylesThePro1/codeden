@@ -265,6 +265,22 @@ export class LocalFactoryPort implements FactoryGithub {
     );
   }
 
+  async stackBranch(): Promise<void> {
+    throw new ServiceError(
+      422,
+      "github_validation",
+      "Already checked on top of the default branch",
+    );
+  }
+
+  async restoreBranch(): Promise<void> {
+    throw new ServiceError(
+      422,
+      "github_validation",
+      "Already checked on top of the default branch",
+    );
+  }
+
   async closePr(projectId: string, number: number, comment: string): Promise<void> {
     this.work.items.comment(projectId, number, comment, "codeden");
     this.work.changes.close(this.project(projectId), number);

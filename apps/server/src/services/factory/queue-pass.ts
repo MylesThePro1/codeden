@@ -1,5 +1,6 @@
 import { checksPassed, type FactoryItem, type FactoryLoop, type Project } from "@codeden/contracts";
 import { errorMessage } from "../errors";
+import { advanceBatchedQueue, batchedRetestsEnabled } from "./batch";
 import type { FactoryContext } from "./context";
 import { type ClashGroup, clashGroups, clashLabel, sharedClashGroup } from "./fast-merge";
 import { mayMerge } from "./policy";
@@ -11,6 +12,7 @@ import {
   MERGE_QUEUED,
   mergeQueue,
   note,
+  oneAtATime,
   type Pass,
   UPDATE_NOTE,
 } from "./queue";
@@ -30,6 +32,8 @@ export class QueuePass implements Pass {
   waits = SETTLE_WAITS;
   mainCi: Pass["mainCi"] = "unread";
   readonly ahead: Array<{ item: FactoryItem; groups: Set<ClashGroup> }> = [];
+  /** Batch ids already handled on this pass (a stack can span read windows). */
+  readonly batches = new Set<string>();
   heldAt?: string;
 
   finish(ctx: FactoryContext, project: Project) {
@@ -39,28 +43,22 @@ export class QueuePass implements Pass {
   }
 }
 
-/**
- * Whether PRs are re-tested one at a time: under the `strict` policy, while CI on the default
- * branch is red and where branch protection wants PRs up to date, every merge puts the other
- * queued PRs behind again, so re-testing them side by side would run CI on all of them after
- * each merge.
- */
-function oneAtATime(ctx: FactoryContext, project: Project, loop: FactoryLoop): boolean {
-  return (
-    project.factoryLimits.mergePolicy === "strict" ||
-    Boolean(loop.fastMergeHold) ||
-    ctx.upToDateRequired.has(project.id)
-  );
-}
-
 /** The ready PRs from `from` on say where they stand in line (among the PRs still queued). */
 function waitInLine(ctx: FactoryContext, queue: FactoryItem[], from: number): void {
   let place = 0;
+  const counted = new Set<string>();
   queue.forEach((queued, n) => {
     const item = ctx.store.item(queued.id) ?? queued;
     if (item.stage !== "verifying") return;
+    // A batch is one re-test unit: it takes one place in line, and its members never get the note.
+    const batchId = item.mergeBatch?.id;
+    if (batchId) {
+      if (counted.has(batchId)) return;
+      counted.add(batchId);
+    }
     place++;
     if (n < from || isRebasing(item) || !checksPassed(item)) return;
+    if (batchId) return;
     note(ctx, item, `Every check passed; queued to merge (number ${place} in line)`);
   });
 }
@@ -80,6 +78,8 @@ export async function advanceQueue(
   verified: FactoryItem[],
 ): Promise<FactoryLoop> {
   if (pass.heldAt || !verified.length) return loop;
+  if (batchedRetestsEnabled(project))
+    return advanceBatchedQueue(ctx, project, loop, pass, verified);
   const queue = mergeQueue(ctx, project, verified);
   const branch = baseBranchOf(project);
   // Earlier PRs that merge soon (ready, or being re-tested), with the clash groups they change:
