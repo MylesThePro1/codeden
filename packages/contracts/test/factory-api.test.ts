@@ -110,6 +110,7 @@ const item: FactoryItem = {
   note: null,
   mergeSha: null,
   mergePath: null,
+  mergeBatch: null,
   revertOf: null,
   triageRequestedAt: ts,
   dueAt: null,
@@ -605,6 +606,31 @@ describe("factory API contracts (§10.1)", () => {
     const held = FactoryLoop.parse({ ...base, fastMergeHold: "CI on main failed after #12" });
     expect(FactoryLoop.parse(JSON.parse(JSON.stringify(held)))).toEqual(held);
     expect(held.fastMergeHold).toBe("CI on main failed after #12");
+  });
+
+  it("round-trips a batched re-test and reads old items with none (#599)", () => {
+    const batch = {
+      id: "batch-12",
+      position: 1,
+      size: 3,
+      reason: "clash:dependencies",
+      preHead: "head13",
+      headSha: "head13-st2",
+      stackHead: "head14-st3",
+    };
+    const batched = { ...item, mergeBatch: batch };
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(batched)))).toEqual(batched);
+    // A stack still being built: its stacked heads aren't known yet.
+    const building = {
+      ...item,
+      mergeBatch: { ...batch, headSha: null, stackHead: null },
+    };
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(building)))).toEqual(building);
+    expect(FactoryItem.safeParse({ ...item, mergeBatch: { ...batch, size: 0 } }).success).toBe(
+      false,
+    );
+    const { mergeBatch: _mb, ...old } = item;
+    expect(FactoryItem.parse(old).mergeBatch).toBeNull();
   });
 
   it("round-trips the kill switch's modes and a loop's drain (#286)", () => {

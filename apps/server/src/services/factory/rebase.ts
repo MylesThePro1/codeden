@@ -52,6 +52,11 @@ export const MAIN_RED = "main_red_";
 export const REFUSED = "refused_";
 /** `strict_<sha>`: GitHub refused to merge that head on its own CI; it takes the strict path. */
 export const STRICT = "strict_";
+/**
+ * `no_batch_<sha>`: that head must be re-tested on its own (a batch fell back, or stacking it
+ * failed); it never joins a batch while it is the PR's head.
+ */
+export const NO_BATCH = "no_batch_";
 /** When the merge queue last brought the PR up to date (any head): it merges as `retested`. */
 export const QUEUE_UPDATED = "queue_updated";
 
@@ -110,6 +115,7 @@ export function trackHead(
     (k.startsWith(UPDATE) && k !== `${UPDATE}${sha}`) ||
     (k.startsWith(MAIN_RED) && k !== `${MAIN_RED}${sha}`) ||
     (k.startsWith(STRICT) && k !== `${STRICT}${sha}`) ||
+    (k.startsWith(NO_BATCH) && k !== `${NO_BATCH}${sha}`) ||
     (k.startsWith(REFUSED) && !k.startsWith(`${REFUSED}${sha}_`));
   // Keeps the order of what stays, so an unchanged item isn't written again.
   const next: FactoryItem["nudges"] = {};

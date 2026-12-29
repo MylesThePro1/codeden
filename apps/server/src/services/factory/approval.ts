@@ -131,6 +131,19 @@ export function settleApproval(
 }
 
 /**
+ * The nudges recording what `head` changes (its `diffKey`), as `settleApproval` records it, so
+ * a head the factory restores or stacks keeps its approval across the next new head.
+ */
+export function withSeenDiff(
+  nudges: FactoryItem["nudges"],
+  head: string,
+  key: string | null,
+  at: string,
+): FactoryItem["nudges"] {
+  return withMark(nudges, DIFF, head && key ? `${head}:${key}` : null, at);
+}
+
+/**
  * Whether the item's review lets head `sha` merge, checked again right before the merge call:
  * the review was skipped (a docs-only change), or an approval covers exactly that head and no
  * re-check is owed.

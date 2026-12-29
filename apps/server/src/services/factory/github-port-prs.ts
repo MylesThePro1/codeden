@@ -179,6 +179,69 @@ export async function updateBranch(
   github.sync.soon(projectId);
 }
 
+/**
+ * Stack a PR's branch on another stacked head: merge `headSha` (the previous PR's stacked head)
+ * into the PR's branch (`repos.merge`), pinned to `expectedHeadSha`. GitHub refuses when the head
+ * moved or the merge conflicts.
+ */
+export async function stackBranch(
+  github: GithubService,
+  projectId: string,
+  number: number,
+  headSha: string,
+  expectedHeadSha: string,
+): Promise<void> {
+  const { owner, repo } = github.githubRepo(projectId);
+  await github.client.run(async (o) => {
+    const pr = (await o.rest.pulls.get({ owner, repo, pull_number: number })).data;
+    if (pr.head.sha !== expectedHeadSha)
+      throw new ServiceError(
+        422,
+        "github_validation",
+        "expected head sha didn't match current head",
+      );
+    await o.rest.repos.merge({
+      owner,
+      repo,
+      base: pr.head.ref,
+      head: headSha,
+      commit_message: `Stack pull request #${number} for a batched re-test`,
+    });
+  });
+  github.sync.soon(projectId);
+}
+
+/**
+ * Put a PR's branch back to `headSha` (its head before the factory stacked it), pinned to the
+ * stacked head `expectedHeadSha`: undoes only the factory's stack commit.
+ */
+export async function restoreBranch(
+  github: GithubService,
+  projectId: string,
+  number: number,
+  headSha: string,
+  expectedHeadSha: string,
+): Promise<void> {
+  const { owner, repo } = github.githubRepo(projectId);
+  await github.client.run(async (o) => {
+    const pr = (await o.rest.pulls.get({ owner, repo, pull_number: number })).data;
+    if (pr.head.sha !== expectedHeadSha)
+      throw new ServiceError(
+        422,
+        "github_validation",
+        "expected head sha didn't match current head",
+      );
+    await o.rest.git.updateRef({
+      owner,
+      repo,
+      ref: `heads/${pr.head.ref}`,
+      sha: headSha,
+      force: true,
+    });
+  });
+  github.sync.soon(projectId);
+}
+
 /** Comment on a pull request, then close it. */
 export async function closePr(
   github: GithubService,

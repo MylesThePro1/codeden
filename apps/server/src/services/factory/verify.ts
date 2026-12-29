@@ -245,6 +245,16 @@ export async function advanceVerifying(
     note: i.nudges.ci_unavailable ? null : i.note,
   }));
 
+  // A stacked head in a batched re-test is the merge queue's to judge: one CI run on the stack
+  // head gates the batch, and a red stack falls back to per-PR re-tests (`batch.ts`). A red
+  // stacked run is never a revise round.
+  if (
+    outcome === "fail" &&
+    current.mergeBatch &&
+    current.mergeBatch.headSha !== null &&
+    pr.headSha === current.mergeBatch.headSha
+  )
+    return loop;
   if (outcome === "escalate") return escalate(ctx, loop, current, checks);
   if (ci.stuck && !conflicting)
     return markStuck(ctx, loop, current, `PR #${pr.ref.number}: ${ci.stuck}`, ci.action);

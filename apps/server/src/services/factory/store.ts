@@ -533,6 +533,7 @@ const ITEM_DEFAULTS = {
   alreadyOnBase: null,
   stepSince: null,
   mergePath: null,
+  mergeBatch: null,
   followUps: [],
   spotCheck: null,
   lessonsNote: null,
