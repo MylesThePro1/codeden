@@ -49,6 +49,55 @@ export async function status(cwd: string): Promise<RunnerCommandResult<"git.stat
   return parseStatus(out.stdout);
 }
 
+/** Recent commits, newest first. NUL delimiters keep author names and subjects unambiguous. */
+export async function log(
+  cmd: RunnerCommandOf<"git.log">,
+): Promise<RunnerCommandResult<"git.log">> {
+  const format = "%H%x00%h%x00%s%x00%an%x00%aI%x00%cI";
+  const base = cmd.base ?? cmd.fromRef;
+  const revision = base === undefined ? (cmd.toRef ?? "HEAD") : `${base}..${cmd.toRef ?? "HEAD"}`;
+  const out = await git(
+    cmd.cwd,
+    [
+      "log",
+      "-z",
+      `--format=${format}`,
+      `--max-count=${cmd.limit ?? 20}`,
+      "--end-of-options",
+      revision,
+    ],
+    { okCodes: [0, 128] },
+  );
+  if (out.code === 128) {
+    if (!(await gitOk(cmd.cwd, ["rev-parse", "--verify", "--quiet", "HEAD"]))) {
+      return { commits: [], base: base ?? null };
+    }
+    throw new CommandError("git_failed", `git log failed (128): ${out.stderr || "no output"}`);
+  }
+  const fields = splitNul(out.stdout);
+  const fieldsPerCommit = 6;
+  if (fields.length % fieldsPerCommit !== 0) {
+    throw new CommandError("git_failed", "git log returned incomplete commit metadata");
+  }
+  const commits: RunnerCommandResult<"git.log">["commits"] = [];
+  for (let i = 0; i < fields.length; i += fieldsPerCommit) {
+    const authoredAt = new Date(fields[i + 4] ?? "");
+    const date = new Date(fields[i + 5] ?? "");
+    if (Number.isNaN(authoredAt.getTime()) || Number.isNaN(date.getTime())) {
+      throw new CommandError("git_failed", "git log returned an invalid commit date");
+    }
+    commits.push({
+      sha: fields[i] ?? "",
+      shortSha: fields[i + 1] ?? "",
+      subject: fields[i + 2] ?? "",
+      authorName: fields[i + 3] ?? "",
+      authoredAt: authoredAt.toISOString(),
+      date: date.toISOString(),
+    });
+  }
+  return { commits, base: base ?? null };
+}
+
 /** The repository's default branch: `origin/HEAD`, else `main`/`master`, else the current branch. */
 export async function defaultBranch(cwd: string): Promise<string | null> {
   try {
@@ -132,35 +181,6 @@ export async function mergeConflicts(
     { okCodes: [0, 1], timeoutMs: 120_000 },
   );
   return { paths: parseMergeTreeConflicts(out.stdout) };
-}
-
-/** Recent commits of `cwd`, newest first. */
-export async function log(
-  cmd: RunnerCommandOf<"git.log">,
-): Promise<RunnerCommandResult<"git.log">> {
-  const limit = Math.max(1, Math.min(cmd.limit ?? 20, 100));
-  const args = ["log", `--max-count=${limit}`, "--format=%H%x00%s%x00%cI"];
-  if (cmd.fromRef) {
-    args.push(`${cmd.fromRef}..${cmd.toRef ?? "HEAD"}`);
-  } else if (cmd.toRef) {
-    args.push(cmd.toRef);
-  }
-  let out = "";
-  try {
-    const result = await git(cmd.cwd, args, { okCodes: [0, 1, 128] });
-    out = result.stdout.toString();
-  } catch (error) {
-    if (error instanceof CommandError && error.code === "not_a_repo") throw error;
-    out = "";
-  }
-  const commits: RunnerCommandResult<"git.log">["commits"] = [];
-  for (const line of out.split("\n")) {
-    if (!line) continue;
-    const [sha = "", subject = "", date = ""] = line.split("\0");
-    if (!sha) continue;
-    commits.push({ sha, subject, date });
-  }
-  return { commits };
 }
 
 /** Stage all changes (or `paths`) and commit. Returns null when nothing was staged. */

@@ -49,6 +49,7 @@ const READ_ONLY = new Set([
   "ls-files",
   "ls-tree",
   "status",
+  "log",
   "show-ref",
   "for-each-ref",
   "symbolic-ref",

@@ -502,12 +502,20 @@ describe("runner protocol", () => {
       limit: 20,
       base: "origin/main",
     });
+    roundTrip(RunnerCommand, {
+      name: "git.log",
+      cwd: "/repo",
+      limit: 20,
+      fromRef: "origin/main",
+      toRef: "HEAD",
+    });
     const commit = {
       sha: "a".repeat(40),
       shortSha: "aaaaaaa",
       subject: "feat: add commits view",
       authorName: "Ada Lovelace",
       authoredAt: ts,
+      date: ts,
     };
     roundTrip(RunnerCommandResults["git.log"], { commits: [commit], base: "origin/main" });
     // A branch with no commits yet: an empty list and no base.
