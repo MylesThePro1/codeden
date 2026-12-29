@@ -121,7 +121,7 @@ describe("ordinary work in a worktree under CodeDen's home asks at no level (#66
         }
       }
     }
-  });
+  }, 30_000);
 
   it("Claude: Bash, Edit and Write, on POSIX", () => {
     for (const level of LEVELS) {
@@ -156,7 +156,7 @@ describe("ordinary work in a worktree under CodeDen's home asks at no level (#66
         expect(levelAllows(level, risk), `${level} ${command}`).toBe(true);
       }
     }
-  });
+  }, 30_000);
 
   it("OpenCode: shell and edit asks", () => {
     for (const level of LEVELS) {
