@@ -30,6 +30,8 @@ export const BuildCacheEnv = z.object({
   projectId: Id,
   /** Share one Cargo target directory across the project's worktrees, never across projects. */
   cargo: z.boolean().optional(),
+  /** Share Go's build and module caches across the project's worktrees, never across projects. */
+  go: z.boolean().optional(),
   /** Enable Gradle's build cache, added to the user's own Gradle options. */
   gradle: z.boolean().optional(),
   /** Use `sccache` as `RUSTC_WRAPPER` when it is installed. */
