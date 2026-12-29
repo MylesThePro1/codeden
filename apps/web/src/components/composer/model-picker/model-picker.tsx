@@ -1,5 +1,5 @@
 import type { ProviderInfo, ReasoningEffort } from "@codeden/contracts";
-import { isFreeModel, modelEligibleForProject } from "@codeden/contracts";
+import { freeModelBlockReason, modelEligibleForProject } from "@codeden/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
   type KeyboardEvent,
@@ -43,6 +43,7 @@ import { ConfigNotice, ModelList, SetupNotice } from "./model-list";
 import { ProviderRail } from "./provider-rail";
 import { PickerTrigger } from "./trigger";
 import {
+  useApprovedPaidModels,
   useCustomModels,
   useEnabledProviders,
   useFavoriteModels,
@@ -140,6 +141,8 @@ export function ModelPicker({
   const { favorites, toggle: toggleFavorite } = useFavoriteModels();
   const recent = useRecentModels();
   const { hidden, toggle: toggleHidden } = useHiddenModels();
+  // Paid models the owner approved in Settings (`providers.approvedPaidModels`).
+  const approvedPaidModels = useApprovedPaidModels();
   // Providers turned off in Settings stay out, unless one is already the choice.
   const offered = useEnabledProviders(given, lockedProvider ?? value?.provider);
   // The project's own lists where they differ (#643); the user's custom ids join them (§13).
@@ -154,8 +157,8 @@ export function ModelPicker({
     projectId != null ? (snapshotProjects?.find((p) => p.id === projectId) ?? null) : null;
   const isBlocked = (row: ModelRow) =>
     (projectId != null && !modelEligibleForProject(pickerProject, row.model)) ||
-    !isFreeModel(row.model);
-  const free = freeProviders(providers, shown);
+    freeModelBlockReason(row.model, row.provider.id, approvedPaidModels) !== null;
+  const free = freeProviders(providers, shown, approvedPaidModels);
   const tabs = providerTabs(free, checks, lockedProvider, {
     favorites: true,
     ...(handoff ? { handoff: { blocked: handoff.blocked, lasting: handoff.lasting } } : {}),
@@ -212,11 +215,13 @@ export function ModelPicker({
     );
   const rowsFor = (q: string, t: PickerTab | undefined): ModelRow[] => {
     const found = listFor(q, t, false).rows;
-    return !q.trim() && t?.kind === "provider" ? groupRows(found).flatMap((g) => g.rows) : found;
+    return !q.trim() && t?.kind === "provider"
+      ? groupRows(found, approvedPaidModels).flatMap((g) => g.rows)
+      : found;
   };
   const list = listFor(query, tab, showHidden);
   const grouped = !searching && tab?.kind === "provider";
-  const groups = grouped ? groupRows(list.rows) : undefined;
+  const groups = grouped ? groupRows(list.rows, approvedPaidModels) : undefined;
   const rows = groups ? groups.flatMap((g) => g.rows) : list.rows;
   // The effort pane follows the highlighted row without changing the draft until a click.
   const preview = rows.find((r) => r.key === highlight) ?? rows[0];
@@ -354,7 +359,8 @@ export function ModelPicker({
           placeholder={placeholder}
           ready={
             !provider ||
-            (providerAvailability(provider.id, checks).ready && modelAvailability(model).ready)
+            (providerAvailability(provider.id, checks).ready &&
+              modelAvailability(model, provider.id, approvedPaidModels).ready)
           }
         />
       </PopoverTrigger>
@@ -405,6 +411,7 @@ export function ModelPicker({
                   }}
                   rows={rows}
                   groups={groups}
+                  approvedPaidModels={approvedPaidModels}
                   availability={tab?.kind === "provider" ? tab.availability : undefined}
                   selectedKey={selectedKey}
                   highlight={highlight}

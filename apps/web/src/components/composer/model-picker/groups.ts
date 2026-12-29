@@ -1,4 +1,10 @@
-import { freeModelBlockReason, type ProviderInfo, subProviderOf } from "@codeden/contracts";
+import {
+  type ApprovedPaidModels,
+  freeModelBlockReason,
+  isApprovedPaidModel,
+  type ProviderInfo,
+  subProviderOf,
+} from "@codeden/contracts";
 import { modelIdentity } from "@/lib/model-names";
 import { type ModelChoice, type ModelRow, modelAvailability, resolveModel } from "./logic";
 
@@ -26,16 +32,21 @@ export function contextText(tokens: number | undefined): string | null {
 }
 
 /** The line under a model's name; `service` names who serves it where no heading does. */
-export function detailText(row: ModelRow, service: boolean): string {
+export function detailText(
+  row: ModelRow,
+  service: boolean,
+  approvedPaidModels?: ApprovedPaidModels,
+): string {
   const { model, provider } = row;
   const blocked = model.unavailable?.reason;
   const { free } = modelIdentity(model.id, provider.id);
+  const paid = isApprovedPaidModel(model, provider.id, approvedPaidModels);
   const known = new Set([subProviderOf(model.id), provider.id, provider.displayName, model.label]);
   known.add(`${provider.displayName} API`);
   const about = model.description && !known.has(model.description) ? model.description : null;
   return [
     service ? serviceOf(row) : null,
-    free ? "Free" : null,
+    paid ? "Paid" : free ? "Free" : null,
     blocked ?? contextText(model.contextWindow),
     blocked ? null : about,
   ]
@@ -44,11 +55,14 @@ export function detailText(row: ModelRow, service: boolean): string {
 }
 
 /** Rows by the service that runs them, in list order; what can't run now comes last. */
-export function groupRows(rows: readonly ModelRow[]): ModelGroup[] {
+export function groupRows(
+  rows: readonly ModelRow[],
+  approvedPaidModels?: ApprovedPaidModels,
+): ModelGroup[] {
   const groups = new Map<string, ModelGroup>();
   const resting: ModelRow[] = [];
   for (const row of rows) {
-    if (!modelAvailability(row.model).ready) {
+    if (!modelAvailability(row.model, row.provider.id, approvedPaidModels).ready) {
       resting.push(row);
       continue;
     }
@@ -69,18 +83,20 @@ export function groupRows(rows: readonly ModelRow[]): ModelGroup[] {
 }
 
 /**
- * The providers with only their free models, since agents may run on nothing else. The current
- * choice stays listed whatever it is, so the picker never hides what is running.
+ * The providers with only the models that may run: free ones, and the paid OpenCode Go models
+ * the owner approved. The current choice stays listed whatever it is, so the picker never hides
+ * what is running.
  */
 export function freeProviders(
   providers: readonly ProviderInfo[],
   choice: Pick<ModelChoice, "provider" | "model"> | null,
+  approvedPaidModels?: ApprovedPaidModels,
 ): ProviderInfo[] {
   return providers.flatMap((provider) => {
     const chosen = choice?.provider === provider.id;
     const current = chosen ? resolveModel(provider, choice.model).model?.id : undefined;
     const models = provider.models.filter(
-      (m) => freeModelBlockReason(m, provider.id) === null || m.id === current,
+      (m) => freeModelBlockReason(m, provider.id, approvedPaidModels) === null || m.id === current,
     );
     return models.length || chosen ? [{ ...provider, models }] : [];
   });
