@@ -113,6 +113,7 @@ type WorkbenchApi = Pick<
   | "speechSummary"
   | "listFiles"
   | "readFile"
+  | "writeFile"
   | "searchMentions"
   | "getLoop"
   | "startLoop"
@@ -934,6 +935,10 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         fileContents[path] ??
         `// ${path}\n// (mock) File contents are loaded from the session worktree.\n\nexport {};\n`;
       return delay({ path, content, sizeBytes: content.length, binary: false, truncated: false });
+    },
+    writeFile: (_sessionId, req) => {
+      world.files.set(req.path, req.content);
+      return delay({ path: req.path, sizeBytes: req.content.length });
     },
     searchMentions: (_sessionId, query) => delay(mentionHits(query), 40),
     getLoop: () => delay(null, 20),

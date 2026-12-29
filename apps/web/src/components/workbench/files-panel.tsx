@@ -1,8 +1,22 @@
 import { File as FileView } from "@pierre/diffs/react";
-import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, File, Files, Folder, FolderOpen, Search } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ChevronRight,
+  File,
+  Files,
+  Folder,
+  FolderOpen,
+  Pencil,
+  RotateCcw,
+  Save,
+  Search,
+} from "lucide-react";
 import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import { EmptyState } from "@/components/common/bits";
+import { OutdatedNote } from "@/components/common/unsaved";
+import { CodeEditor } from "@/components/on-demand";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useClient } from "@/lib/api";
 import type { FileNode } from "@/lib/api/types";
@@ -13,6 +27,7 @@ import { useDiffThemes } from "@/lib/theme/diff-theme";
 import { cn } from "@/lib/utils";
 import { useResolvedTheme } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
+import { useUnsaved } from "@/stores/unsaved";
 
 const statusColor = {
   added: "text-diff-add",
@@ -104,9 +119,15 @@ function HighlightedPath({ path, query }: { path: string; query: string }) {
   return <>{parts}</>;
 }
 
-/** The session folder's file tree (worktree or in place) plus a highlighted viewer (§12.3). */
+/**
+ * The session folder's file tree (worktree or in place) plus a viewer and an editor (§12.3):
+ * a text file opens in the Edit mode, which saves it back through the guarded write path.
+ * What isn't saved yet is kept per file (`useUnsaved`) while another file is open or the panel
+ * is closed, and a file the agent changed under the edit says so before its draft overwrites it.
+ */
 export function FilesPanel({ sessionId }: { sessionId: string }) {
   const client = useClient();
+  const queryClient = useQueryClient();
   const theme = useResolvedTheme();
   const syntax = useDiffThemes();
   const [selected, setSelected] = useState<string | null>(null);
@@ -144,6 +165,68 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
     enabled: Boolean(selected),
     retry: false,
   });
+  // The Edit mode's draft: keyed per file, so what wasn't saved is kept while another file is
+  // open or the panel is closed. CodeMirror keeps LF line endings; the saved base is in that form.
+  const [editing, setEditing] = useState(false);
+  const saved =
+    file.data && file.data.path === selected ? file.data.content.replace(/\r\n/g, "\n") : "";
+  const unsaved = useUnsaved(`session-file:${sessionId}:${selected ?? ""}`, saved);
+  const draft = unsaved.value;
+  const dirty = unsaved.dirty;
+  // A binary file and a file whose read was cut off stay view-only.
+  const canEdit = Boolean(file.data && !file.data.binary && !file.data.truncated);
+  const saveFile = useMutation({
+    mutationFn: (content: string) => {
+      if (!selected) throw new Error("No file is open");
+      return client.writeFile(sessionId, { path: selected, content });
+    },
+    onSuccess: (res, content) => {
+      unsaved.drop();
+      setEditing(false);
+      queryClient.setQueryData(["file", sessionId, selected], (old: typeof file.data) =>
+        old ? { ...old, content, sizeBytes: res.sizeBytes } : old,
+      );
+      void queryClient.invalidateQueries({ queryKey: ["file", sessionId, selected] });
+      void queryClient.invalidateQueries({ queryKey: ["files", sessionId] });
+      void queryClient.invalidateQueries({ queryKey: ["diff", sessionId] });
+      void queryClient.invalidateQueries({ queryKey: ["git-status", sessionId] });
+    },
+    onError: (e) =>
+      toast.error("Not saved", {
+        description: e instanceof Error ? e.message : String(e),
+      }),
+  });
+  const saveNow = () => {
+    if (!dirty || saveFile.isPending || !selected) return;
+    saveFile.mutate(draft);
+  };
+  const discard = () => {
+    unsaved.drop();
+    setEditing(false);
+  };
+  // Opening another file while something isn't saved asks first; the draft is kept either way.
+  const selectFile = (path: string) => {
+    if (dirty) {
+      const keep = window.confirm(
+        `"${selected}" has unsaved changes. Open "${path}" anyway? Your draft is kept until you save or discard it.`,
+      );
+      if (!keep) return;
+    }
+    setEditing(false);
+    setSelected(path);
+  };
+  // Save with Ctrl/Cmd+S even when the editor isn't focused; the editor's own keymap has
+  // already handled it (and prevented the default) when it is.
+  useEffect(() => {
+    if (!editing) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "s" || e.defaultPrevented) return;
+      e.preventDefault();
+      saveNow();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
   const fileList = list.data;
   const { matches, hasMore } = useMemo(
     () => (fileList ? rankFiles(fileList, query, 20) : { matches: [], hasMore: false }),
@@ -172,7 +255,7 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
       if (!matches.length) return;
       e.preventDefault();
       const target = matches[Math.max(activeIndex, 0)];
-      if (target) setSelected(target.path);
+      if (target) selectFile(target.path);
       return;
     }
     if (e.key === "Escape") {
@@ -221,7 +304,7 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
                   type="button"
                   role="option"
                   aria-selected={i === activeIndex}
-                  onClick={() => setSelected(m.path)}
+                  onClick={() => selectFile(m.path)}
                   className={cn(
                     "flex w-full items-center gap-1.5 rounded-md pr-2 text-left text-[12.5px] text-foreground/85 hover:bg-accent/60",
                     i === activeIndex && "bg-accent text-foreground",
@@ -247,12 +330,54 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
           </div>
         ) : (
           tree.map((n) => (
-            <TreeNode key={n.path} node={n} depth={0} selected={selected} onSelect={setSelected} />
+            <TreeNode key={n.path} node={n} depth={0} selected={selected} onSelect={selectFile} />
           ))
         )}
       </div>
-      <div className="min-h-0 flex-1 overflow-auto scroll-thin">
-        {!selected ? (
+      {selected && (
+        <div className="flex h-8 shrink-0 items-center gap-1 border-b border-border px-1.5">
+          <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
+            {selected}
+          </code>
+          {canEdit && !editing && (
+            <Button size="xs" variant="ghost" onClick={() => setEditing(true)}>
+              <Pencil /> Edit
+            </Button>
+          )}
+          {editing && (
+            <>
+              {dirty && (
+                <span
+                  className="size-1.5 shrink-0 rounded-full bg-status-waiting"
+                  title="Unsaved changes"
+                />
+              )}
+              <Button size="xs" variant="ghost" disabled={!dirty} onClick={discard}>
+                <RotateCcw /> Discard
+              </Button>
+              <Button size="xs" disabled={!dirty || saveFile.isPending} onClick={saveNow}>
+                <Save /> Save
+              </Button>
+              <Button size="xs" variant="ghost" onClick={() => setEditing(false)}>
+                Done
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {editing && unsaved.outdated && (
+        <OutdatedNote what="This file" onDiscard={discard} className="shrink-0" />
+      )}
+      <div className={editing ? "min-h-0 flex-1" : "min-h-0 flex-1 overflow-auto scroll-thin"}>
+        {editing && canEdit && file.data ? (
+          <CodeEditor
+            docKey={selected ?? ""}
+            path={selected ?? ""}
+            value={draft}
+            onChange={unsaved.set}
+            onSave={saveNow}
+          />
+        ) : editing && !canEdit ? null : !selected ? (
           <EmptyState icon={<Files />} title="Pick a file" className="h-full">
             Browse the session's folder.
           </EmptyState>

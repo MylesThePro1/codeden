@@ -76,6 +76,7 @@ import {
   UpdateStatus,
   WorkspaceResult,
   WorktreeCleanupReport,
+  WriteSessionFileResponse,
 } from "@codeden/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import { httpChatBridgeApi } from "./chat-bridge-api";
@@ -418,6 +419,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     readFile: (id, path) =>
       get(`/sessions/${enc(id)}/files/content?path=${enc(path)}`, (v) =>
         SessionFileContent.parse(v),
+      ),
+    writeFile: (id, req) =>
+      call("PUT", `/sessions/${enc(id)}/files/content`, req, (v) =>
+        WriteSessionFileResponse.parse(v),
       ),
     searchMentions: (id, query) => mentionsFrom(`/sessions/${enc(id)}/files`, query),
     listSlashCommands: (id) =>

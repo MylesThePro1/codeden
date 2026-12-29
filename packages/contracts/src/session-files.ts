@@ -41,3 +41,20 @@ export const SessionFileContent = z.object({
   truncated: z.boolean(),
 });
 export type SessionFileContent = z.infer<typeof SessionFileContent>;
+
+/** Most bytes one saved file may take, as UTF-8 (the viewer's read cap too). */
+export const SESSION_FILE_MAX_BYTES = 1024 * 1024;
+
+/** `PUT /api/sessions/:id/files/content`: save an edited text file back to the worktree. */
+export const WriteSessionFileRequest = z.object({
+  path: z.string().min(1).max(4096),
+  content: z.string().max(SESSION_FILE_MAX_BYTES),
+});
+export type WriteSessionFileRequest = z.infer<typeof WriteSessionFileRequest>;
+
+/** The saved file: its `/`-separated path and its size as UTF-8 bytes. */
+export const WriteSessionFileResponse = z.object({
+  path: z.string(),
+  sizeBytes: z.int().nonnegative(),
+});
+export type WriteSessionFileResponse = z.infer<typeof WriteSessionFileResponse>;

@@ -163,7 +163,7 @@ Ordinary words, file paths and hashes such as commit SHAs are left alone. Redact
 
 ## Files
 
-A tree of the worktree with a syntax-highlighted viewer. Binary files are detected and skipped.
+A tree of the worktree with a syntax-highlighted viewer, and an **Edit** mode for text files: **Edit** (on a file the viewer shows whole) opens the CodeMirror editor in place of the viewer, **Save** or Ctrl/Cmd+S writes the file back as UTF-8 through the same guarded write path the agent uses (`.git`, credential and agent permission files stay refused), and **Discard** restores the last saved content. A binary file or one over 1 MB stays view-only, an archived session refuses writes, and what isn't saved yet is kept while you open another file or close the panel. If the file changed on disk while you were editing, your draft is kept and the tab says so before saving over it.
 
 ## Terminal
 
