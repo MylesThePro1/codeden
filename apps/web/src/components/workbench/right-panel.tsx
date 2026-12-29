@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { useSession } from "@/lib/queries";
 import { cn } from "@/lib/utils";
 import { type RightTab, useLayoutStore } from "@/stores/layout";
+import { useHasUnsavedPrefix } from "@/stores/unsaved";
 import { BrowserPanel } from "./browser-panel";
 import { ChildThreadPanel } from "./child-thread-panel";
 import { DetailsPanel } from "./details-panel";
@@ -41,6 +42,8 @@ export function RightPanel({
   const tab = useLayoutStore((s) => s.rightTab);
   const openTab = useLayoutStore((s) => s.openRightTab);
   const toggleRight = useLayoutStore((s) => s.toggleRight);
+  // The Files tab's Edit mode keeps its drafts under `session-file:<session>:…` (§12.3).
+  const filesDirty = useHasUnsavedPrefix(`session-file:${sessionId}:`);
   const child = useLayoutStore((s) => s.childThread);
   const session = useSession(sessionId);
   const showChild = child && child.sessionId === sessionId;
@@ -83,7 +86,16 @@ export function RightPanel({
           variant="ghost"
           size="icon-sm"
           className="shrink-0 text-muted-foreground"
-          onClick={() => toggleRight(false)}
+          onClick={() => {
+            if (
+              filesDirty &&
+              !window.confirm(
+                "The Files tab has unsaved changes. Close anyway? Your draft is kept until you save or discard it.",
+              )
+            )
+              return;
+            toggleRight(false);
+          }}
           aria-label="Close panel"
         >
           <X />

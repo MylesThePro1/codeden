@@ -108,6 +108,8 @@ import type {
   WorkspaceAction,
   WorkspaceResult,
   WorktreeCleanupReport,
+  WriteSessionFileRequest,
+  WriteSessionFileResponse,
 } from "@codeden/contracts";
 import type { AutomationsApi } from "./automations-api";
 import type { ChatBridgeApi } from "./chat-bridge-api";
@@ -500,6 +502,8 @@ export interface CodeDenClient {
   gitStash(sessionId: string, req: GitStashRequest): Promise<GitStashList>;
   listFiles(sessionId: string): Promise<SessionFileList>;
   readFile(sessionId: string, path: string): Promise<SessionFileContent>;
+  /** Save an edited text file back to the session's worktree (the Files tab's Edit mode). */
+  writeFile(sessionId: string, req: WriteSessionFileRequest): Promise<WriteSessionFileResponse>;
   searchMentions(sessionId: string, query: string): Promise<MentionCandidate[]>;
   /** The session's `/` commands and skills for the composer, sorted by name. */
   listSlashCommands(sessionId: string): Promise<SlashCommand[]>;

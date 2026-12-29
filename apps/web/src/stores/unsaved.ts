@@ -107,3 +107,13 @@ export function useUnsaved<T>(key: string, saved: T): Unsaved<T> {
 
 /** Whether something unsaved is kept under `key`, for a mark in a list. */
 export const useHasUnsaved = (key: string) => useDrafts((s) => s.drafts[key] !== undefined);
+
+/** Whether anything unsaved is kept under a key starting with `prefix` (a panel's own keys). */
+export const useHasUnsavedPrefix = (prefix: string) =>
+  useDrafts((s) => Object.keys(s.drafts).some((k) => k.startsWith(prefix)));
+
+/** Forget everything unsaved, like a fresh app start (tests and signing out). */
+export function forgetAllUnsaved(): void {
+  useDrafts.setState({ drafts: {} });
+  keep();
+}
