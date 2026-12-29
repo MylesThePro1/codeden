@@ -94,6 +94,7 @@ import { httpGithubApi, httpOrchestrationApi, httpSessionConflictApi } from "./h
 import { httpAuthApi, httpNetworkApi } from "./network-api";
 import { httpQueueApi } from "./queue-api";
 import { RealtimeSocket } from "./realtime-socket";
+import { httpRemoteAgentsApi } from "./remote-agents-api";
 import { openTerminalSocket } from "./terminal-channel";
 import { httpTutorialApi } from "./tutorial-api";
 import type { MentionCandidate } from "./types";
@@ -319,6 +320,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     routers: httpRoutersApi(http),
     network: httpNetworkApi(http),
     chatBridge: httpChatBridgeApi(http),
+    remoteAgents: httpRemoteAgentsApi(http),
     auth: httpAuthApi(origin),
 
     getSetupStatus: (o) =>

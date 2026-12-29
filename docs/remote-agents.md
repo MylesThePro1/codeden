@@ -28,13 +28,16 @@ The scope narrows your own authority; it never widens it.
 
 Remote agent access is off by default. It is stored in `<home>/remote-agents.json` (owner-only), next to the token hashes, outside `settings.json`.
 
-With CodeDen running on `http://127.0.0.1:4317`:
+The easiest way to manage access is **Settings → Connections → Remote agents** on the computer running CodeDen. Turn on remote-agent access to enable the endpoint, and create a token with the smallest scope that works for your client. The token appears once after creation: copy and save it before leaving the page. The token list shows labels, scopes, creation and last-use times, and revoked status, but never shows token secrets. Revoke a token there when you no longer need it. If a client runs on another device, also allow other devices to use tokens; this setting requires a network path, such as Network access or a VPN/proxy you control.
+
+The API examples below remain available for scripted setups. With CodeDen running on `http://127.0.0.1:4317`:
 
 ```sh
 # The install token is in ~/.codeden/install-token (%USERPROFILE%\.codeden\install-token on Windows).
 TOKEN=$(cat ~/.codeden/install-token)
 
 # 1. Turn remote agent access on (loopback clients only until step 2).
+#    The same switches are in Settings → Connections → Remote agents.
 curl -s -X PUT http://127.0.0.1:4317/api/remote-agents \
   -H "Authorization: Bearer $TOKEN" -H "content-type: application/json" \
   -d '{"enabled":true}'

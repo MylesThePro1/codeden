@@ -79,6 +79,7 @@ export const en = {
   "settings.section.utility": "Utility model",
   "settings.section.notifications": "Notifications",
   "settings.section.network": "Network access",
+  "settings.section.remoteAgents": "Remote agents",
   "settings.section.desktop": "App",
   "settings.section.shortcuts": "Keyboard shortcuts",
   "settings.section.about": "About",
