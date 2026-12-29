@@ -22,6 +22,7 @@ import {
   FsListResponse,
   GameToolchainResponse,
   GitCommitResponse,
+  GitCommitsResponse,
   GitPushResponse,
   GitStatusResponse,
   GpuProbe,
@@ -399,6 +400,10 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     restoreFiles: (id, req) =>
       post(`/sessions/${enc(id)}/restore`, req, (v) => RestoreFilesResponse.parse(v)),
     gitStatus: (id) => get(`/sessions/${enc(id)}/git/status`, (v) => GitStatusResponse.parse(v)),
+    gitCommits: (id, limit) =>
+      get(`/sessions/${enc(id)}/git/commits${limit ? `?limit=${enc(String(limit))}` : ""}`, (v) =>
+        GitCommitsResponse.parse(v),
+      ),
     gitCommit: (id, req) =>
       post(`/sessions/${enc(id)}/git/commit`, req, (v) => GitCommitResponse.parse(v)),
     gitPush: (id, req) =>

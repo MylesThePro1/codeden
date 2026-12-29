@@ -566,6 +566,15 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     paths: z.array(z.string()).optional(),
   }),
   z.object({
+    name: z.literal("git.log"),
+    cwd: z.string(),
+    /** Maximum number of commits (capped at 20 by callers). */
+    limit: z.int().positive().optional(),
+    /** When set, list commits in `fromRef..HEAD` (or `fromRef..toRef`). */
+    fromRef: z.string().optional(),
+    toRef: z.string().optional(),
+  }),
+  z.object({
     name: z.literal("git.push"),
     cwd: z.string(),
     /** Default `origin`. */
@@ -824,6 +833,9 @@ export const RunnerCommandResults = {
   /** `commit` is null when there was nothing to commit. */
   "git.commit": z.object({ commit: z.string().nullable() }),
   "git.push": z.object({ remote: z.string(), branch: z.string() }),
+  "git.log": z.object({
+    commits: z.array(z.object({ sha: z.string(), subject: z.string(), date: z.string() })),
+  }),
   "checkpoint.list": z.object({
     checkpoints: z.array(
       z.object({

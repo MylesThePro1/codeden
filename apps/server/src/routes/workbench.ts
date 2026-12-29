@@ -25,6 +25,12 @@ export function workbenchRoutes(s: AppServices) {
       c.json(await s.workbench.restore(c.req.param("id"), c.req.valid("json"))),
     )
     .get("/:id/git/status", async (c) => c.json(await s.workbench.status(c.req.param("id"))))
+    .get("/:id/git/commits", async (c) => {
+      const limit = Number(c.req.query("limit") ?? 20);
+      return c.json(
+        await s.workbench.commits(c.req.param("id"), Number.isFinite(limit) ? limit : 20),
+      );
+    })
     .post("/:id/git/commit", jsonBody(GitCommitRequest), async (c) =>
       c.json(await s.workbench.commit(c.req.param("id"), c.req.valid("json"))),
     )

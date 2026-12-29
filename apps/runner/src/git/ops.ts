@@ -134,6 +134,35 @@ export async function mergeConflicts(
   return { paths: parseMergeTreeConflicts(out.stdout) };
 }
 
+/** Recent commits of `cwd`, newest first. */
+export async function log(
+  cmd: RunnerCommandOf<"git.log">,
+): Promise<RunnerCommandResult<"git.log">> {
+  const limit = Math.max(1, Math.min(cmd.limit ?? 20, 100));
+  const args = ["log", `--max-count=${limit}`, "--format=%H%x00%s%x00%cI"];
+  if (cmd.fromRef) {
+    args.push(`${cmd.fromRef}..${cmd.toRef ?? "HEAD"}`);
+  } else if (cmd.toRef) {
+    args.push(cmd.toRef);
+  }
+  let out = "";
+  try {
+    const result = await git(cmd.cwd, args, { okCodes: [0, 1, 128] });
+    out = result.stdout.toString();
+  } catch (error) {
+    if (error instanceof CommandError && error.code === "not_a_repo") throw error;
+    out = "";
+  }
+  const commits: RunnerCommandResult<"git.log">["commits"] = [];
+  for (const line of out.split("\n")) {
+    if (!line) continue;
+    const [sha = "", subject = "", date = ""] = line.split("\0");
+    if (!sha) continue;
+    commits.push({ sha, subject, date });
+  }
+  return { commits };
+}
+
 /** Stage all changes (or `paths`) and commit. Returns null when nothing was staged. */
 export async function commit(
   cmd: RunnerCommandOf<"git.commit">,
