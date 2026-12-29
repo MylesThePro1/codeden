@@ -131,16 +131,75 @@ it("stops the agent when the user stops the turn", async () => {
   await session.close();
 });
 
-it("says how to start freecode when nobody listens, then gives up", async () => {
-  const session = await adapter({ claimMs: 100 }).openSession(options());
+it("tells the owner how to start freecode, and keeps the message queued until stopped", async () => {
+  const session = await adapter().openSession(options());
   await session.send(input("Hello?"));
-  const seen = await untilEnd(session.events[Symbol.asyncIterator]());
-  const notice = seen.find((e) => e.type === "item.completed" && e.item.kind === "notice");
+  const events = session.events[Symbol.asyncIterator]();
+  const notice = await (async () => {
+    for (;;) {
+      const { value } = await events.next();
+      if (value.type === "item.completed" && value.item.kind === "notice") return value;
+      if (value.type === "turn.failed") throw new Error("turn failed instead of waiting");
+    }
+  })();
   expect(JSON.stringify(notice)).toContain("listen to CodeDen as helium");
-  expect(seen.at(-1)).toMatchObject({
-    type: "turn.failed",
-    error: { code: "freecode_not_listening", kind: "setup" },
-  });
+  // The message stays queued: the turn keeps going until the user stops it.
+  await session.interrupt();
+  expect((await untilEnd(events)).at(-1)?.type).toBe("turn.interrupted");
+  expect(await readdir(join(home, "codeden", "jobs"))).toEqual([]);
+  await session.close();
+});
+
+it("keeps a message queued when nobody listens, and runs it once a chat does", async () => {
+  const session = await adapter().openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Hello?"));
+  // With no chat listening: one notice, and the turn keeps going.
+  const notice = await (async () => {
+    for (;;) {
+      const { value } = await events.next();
+      if (value.type === "item.completed" && value.item.kind === "notice") return value;
+      if (/^turn\.(failed|completed)$/.test(value.type)) throw new Error("turn ended early");
+    }
+  })();
+  expect(JSON.stringify(notice)).toContain("listen to CodeDen as helium");
+  // Once a chat listens, the queued message is handed to it and the turn completes.
+  const waiting = agent("wait", "helium");
+  await agent("done", idOf(await waiting), "All set.");
+  const ended = await untilEnd(events);
+  expect(texts(ended)).toEqual(["All set."]);
+  expect(ended.at(-1)?.type).toBe("turn.completed");
+  await session.close();
+});
+
+it("tells the owner once when the chat that was listening is gone before claiming", async () => {
+  const listeners = join(home, "codeden", "listeners");
+  await mkdir(listeners, { recursive: true });
+  const listener = join(listeners, "helium@chat.json");
+  await writeFile(listener, "");
+  const session = await adapter({ claimMs: 100 }).openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Hello?"));
+  // The chat is gone before it claims: its listener file stops refreshing.
+  void new Promise((r) => setTimeout(r, 40)).then(() => rm(listener));
+  // No notice while a chat seems to listen; one once the claim window passes without a claim.
+  let seen = 0;
+  await (async () => {
+    for (;;) {
+      const { value } = await events.next();
+      if (value.type === "item.completed" && value.item.kind === "notice") {
+        seen++;
+        expect(JSON.stringify(value)).toContain("listen to CodeDen as helium");
+        if (seen > 1) throw new Error("told the owner twice");
+        // The message stays queued: stop the turn now that the one notice has gone out.
+        await session.interrupt();
+      }
+      if (/^turn\.(failed|completed|interrupted)$/.test(value.type)) {
+        expect(seen).toBe(1);
+        return;
+      }
+    }
+  })();
   await session.close();
 });
 
@@ -168,7 +227,7 @@ it("never gives one message to two listeners, or a message to another model", as
 });
 
 it("queues a second chat behind a long job and hands each message out once", async () => {
-  const provider = adapter({ claimMs: 100 });
+  const provider = adapter();
   const a = await provider.openSession(options());
   const b = await provider.openSession(options({ sessionId: "s2" }));
   await a.send(input("first"));
