@@ -410,6 +410,15 @@ export const ProjectConfigFile = z.object({
    * `browser_run_app_test` run. Read from the project's own folder, never a worktree.
    */
   appTest: AppTestDefinition.optional(),
+  /**
+   * Opt-in batched merge-queue re-tests (#595/#598/#599, docs/DESIGN.md §10.1), off by default.
+   * When `true`, the factory's merge queue stacks ready pull requests with the same re-test
+   * reason and runs one CI run on the stack head, merging the stack in order when green; a red
+   * stack falls back to per-PR re-tests, and revert pull requests are never batched. Read from
+   * the project's own folder, never a session's worktree. Off (the default) keeps the current
+   * per-PR re-test behavior.
+   */
+  batchedRetests: z.boolean().default(false),
 });
 export type ProjectConfigFile = z.infer<typeof ProjectConfigFile>;
 
@@ -472,6 +481,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`hooks\`: commands run on agent-loop events: \`[{ "event": "post_tool", "command": "pnpm lint", "matcher": "Edit", "timeoutSec": 60 }]\`. Events: \`pre_tool\` (before a tool call: the command gets \`{ event, toolName, input, cwd, sessionId }\` as JSON on stdin; exit 0 lets the call go on to the usual permission checks, exit 2 blocks it and gives its stderr to the agent; a timeout, start failure or other exit code only warns unless the hook sets \`"required": true\`; enforced on Claude Code and Pi only, and other providers say so in the session; read when the agent starts; the command runs in the session's folder, so call its script through the \`CODEDEN_PROJECT_DIR\` environment variable, the project's own folder, where the agent's worktree edits can't change it), \`post_tool\` (after a tool call), \`turn_end\` (after a root turn) and \`turn_start\` (accepted, not run yet). \`matcher\` filters \`pre_tool\` and \`post_tool\` by tool name. At most ${MAX_PROJECT_HOOKS}, ${HOOK_DEFAULT_TIMEOUT_SEC} s each by default (at most ${HOOK_MAX_TIMEOUT_SEC}). Hooks never run for read-only sessions or in plan mode, and a running session's worktree copy of this file never changes them: CodeDen reads hooks from the project's own folder.
 - \`cleanup\`: what CodeDen may clean up in a worktree before removing it: \`{ "teardown": ["docker compose down"], "disposable": [".venv/**", "**/__pycache__/**"] }\`. \`teardown\` commands run in the worktree (each bounded to ${CLEANUP_TEARDOWN_TIMEOUT_SEC} s, at most ${MAX_PROJECT_TEARDOWN}) and their output is recorded; \`disposable\` globs (at most ${MAX_PROJECT_DISPOSABLE}, relative to the worktree root) mark ignored files that are safe to delete with it. They never match tracked files and never reach outside the worktree. Known build and cache folders (\`node_modules\`, \`dist\`, \`.venv\`, \`__pycache__\`, \`.pytest_cache\`, \`target\`, \`.gradle\` and the like) need no glob.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
+- \`batchedRetests\`: \`true\` turns on batched merge-queue re-tests for the project's factory: ready pull requests with the same re-test reason are stacked and re-tested in one CI run on the stack head, then merged in stack order when green; a red stack falls back to per-PR re-tests from the first red one, and revert pull requests are never batched (off by default). Read from the project's own folder, never a session's worktree. Off keeps the current per-PR re-test behavior.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;
 
