@@ -71,6 +71,8 @@ export const GitLogCommit = z.object({
   authorName: z.string(),
   /** Author date, UTC ISO-8601. */
   authoredAt: Timestamp,
+  /** Committer date, retained for the workbench's existing recent-commits display. */
+  date: Timestamp,
 });
 export type GitLogCommit = z.infer<typeof GitLogCommit>;
 
@@ -574,6 +576,10 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     limit: z.int().positive().max(GIT_LOG_MAX_LIMIT).optional(),
     /** Ref to leave out: only commits not reachable from it (`base..HEAD`), e.g. `origin/main`. */
     base: z.string().min(1).optional(),
+    /** Existing workbench caller alias for `base`; optionally compare against `toRef`. */
+    fromRef: z.string().min(1).optional(),
+    /** Existing workbench caller alias: list `toRef`, or compare `fromRef..toRef`. */
+    toRef: z.string().min(1).optional(),
   }),
   /**
    * The paths `git merge` would conflict on between two refs, computed without touching the
@@ -596,15 +602,6 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     cwd: z.string(),
     message: z.string().min(1),
     paths: z.array(z.string()).optional(),
-  }),
-  z.object({
-    name: z.literal("git.log"),
-    cwd: z.string(),
-    /** Maximum number of commits (capped at 20 by callers). */
-    limit: z.int().positive().optional(),
-    /** When set, list commits in `fromRef..HEAD` (or `fromRef..toRef`). */
-    fromRef: z.string().optional(),
-    toRef: z.string().optional(),
   }),
   z.object({
     name: z.literal("git.push"),
@@ -870,9 +867,6 @@ export const RunnerCommandResults = {
   /** `commit` is null when there was nothing to commit. */
   "git.commit": z.object({ commit: z.string().nullable() }),
   "git.push": z.object({ remote: z.string(), branch: z.string() }),
-  "git.log": z.object({
-    commits: z.array(z.object({ sha: z.string(), subject: z.string(), date: z.string() })),
-  }),
   "checkpoint.list": z.object({
     checkpoints: z.array(
       z.object({

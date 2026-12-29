@@ -377,8 +377,6 @@ export async function executeCommand(
       return gitOps.diff(command);
     case "git.branches":
       return gitOps.branches(command);
-    case "git.log":
-      return gitOps.log(command);
     case "git.conflicts":
       return gitOps.mergeConflicts(command);
     case "git.commit":

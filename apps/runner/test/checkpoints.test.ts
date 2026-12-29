@@ -219,6 +219,7 @@ describe("git.log", () => {
       shortSha: sh(dir, "rev-parse", "--short", "HEAD^"),
       subject: "feature one",
       authorName: "Author | Name",
+      date: new Date(sh(dir, "show", "-s", "--format=%cI", "HEAD^")).toISOString(),
     });
     expect(all.commits[1]?.authoredAt).toBe(
       new Date(sh(dir, "show", "-s", "--format=%aI", "HEAD^")).toISOString(),
@@ -227,6 +228,15 @@ describe("git.log", () => {
     const limited = await gitLog({ name: "git.log", cwd: dir, base: "main", limit: 1 });
     expect(limited.commits).toHaveLength(1);
     expect(limited.commits[0]?.sha).toBe(sh(dir, "rev-parse", "HEAD"));
+
+    const workbenchAlias = await gitLog({
+      name: "git.log",
+      cwd: dir,
+      limit: 1,
+      fromRef: "main",
+      toRef: "HEAD",
+    });
+    expect(workbenchAlias.commits[0]?.sha).toBe(sh(dir, "rev-parse", "HEAD"));
   });
 
   it("defaults to 20 commits and works with detached HEAD", async () => {
