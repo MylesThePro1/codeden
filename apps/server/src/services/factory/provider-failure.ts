@@ -39,11 +39,11 @@ const TOO_OLD = "too old to run (update it)";
 const NOT_SIGNED_IN: ProviderCause = { reason: "not signed in", until: null, signin: true };
 
 /**
- * Which model a failure backs off (`ProviderCause.model`): a usage limit is that model's
- * alone (the session's model then), so another model of the provider can still take work.
- * A sign-in failure is scoped to the sub-provider a slash model names (`openai/gpt-…` needs
- * OpenAI's login; `anthropic/…` models on the same provider keep working) and is the whole
- * provider's when the model names none (a CLI's own login), as a CLI too old is.
+ * Which model or service a failure backs off (`ProviderCause.model`): a usage limit applies to
+ * the model's service (`opencode-go/model` → `opencode-go`), so every model sharing that
+ * allowance waits together. A sign-in failure is scoped to the sub-provider a slash model names
+ * (`openai/gpt-…` needs OpenAI's login; `anthropic/…` models on the same provider keep working)
+ * and is the whole provider's when the model names none (a CLI's own login), as a CLI too old is.
  */
 function subProviderOf(model: string | null): string | null {
   const sub = model?.split("/")[0];
@@ -109,7 +109,7 @@ export function providerFailure(
     return {
       reason: "at its usage limit",
       until: turn.error.retryAt ?? null,
-      model: s.model ?? null,
+      model: subProviderOf(s.model) ?? s.model ?? null,
     };
   }
   if (turn.error.kind === "auth") return { ...NOT_SIGNED_IN, model: subProviderOf(s.model) };

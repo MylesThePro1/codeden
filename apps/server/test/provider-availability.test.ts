@@ -14,14 +14,24 @@ const availability = (clock: () => number) =>
   });
 
 /** The cause `providerFailure` reads from a session whose last turn failed with `kind`. */
-function failedSession(model: string | null, kind: string, code?: string): ProviderCause {
+function failedSession(
+  model: string | null,
+  kind: string,
+  code?: string,
+  retryAt?: string,
+): ProviderCause {
   const s = { id: "s1", status: "idle", provider: "opencode", model } as Session;
   const repo = {
     rootTurnIds: () => ["u1"],
     turn: () => ({
       status: "failed",
       completedAt: until(0),
-      error: { kind, message: "failed", ...(code ? { code } : {}) },
+      error: {
+        kind,
+        message: "failed",
+        ...(code ? { code } : {}),
+        ...(retryAt ? { retryAt } : {}),
+      },
     }),
   } as never;
   const cause = providerFailure(repo, { find: () => undefined } as never, s);
@@ -30,18 +40,22 @@ function failedSession(model: string | null, kind: string, code?: string): Provi
 }
 
 describe("ProviderAvailability per model", () => {
-  it("backs off one model without blocking the others or the provider", () => {
-    let clock = now;
-    const a = availability(() => clock);
-    a.markFailed("opencode", "at its usage limit", until(60_000), false, "opencode/x");
-    expect(a.unavailable("opencode", { model: "opencode/x" })).toMatchObject({
+  it("backs off every model in a rate-limited service until its reset", () => {
+    const a = availability(() => now);
+    const cause = failedSession("opencode-go/alpha", "usage_limit", undefined, until(60_000));
+    expect(cause).toMatchObject({ model: "opencode-go", until: until(60_000) });
+    a.markFailed("opencode", cause.reason, cause.until, cause.signin, cause.model);
+
+    expect(a.unavailable("opencode", { model: "opencode-go/alpha" })).toMatchObject({
       reason: "at its usage limit",
+      until: until(60_000),
     });
-    expect(a.unavailable("opencode", { model: "opencode-go/x" })).toBeNull();
-    expect(a.unavailable("opencode")).toBeNull();
-    // Past its reset, the back-off is cleared.
-    clock = now + 61_000;
-    expect(a.unavailable("opencode", { model: "opencode/x" })).toBeNull();
+    // The Go allowance is shared across its models, but Zen is a separate service.
+    expect(a.unavailable("opencode", { model: "opencode-go/beta" })).toMatchObject({
+      reason: "at its usage limit",
+      until: until(60_000),
+    });
+    expect(a.unavailable("opencode", { model: "opencode/zen-model" })).toBeNull();
   });
 
   it("treats an unavailable model endpoint as that model's failure, not the provider's", () => {
