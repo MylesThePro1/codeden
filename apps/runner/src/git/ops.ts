@@ -49,6 +49,42 @@ export async function status(cwd: string): Promise<RunnerCommandResult<"git.stat
   return parseStatus(out.stdout);
 }
 
+/** Recent commits, newest first. NUL delimiters keep author names and subjects unambiguous. */
+export async function log(
+  cmd: RunnerCommandOf<"git.log">,
+): Promise<RunnerCommandResult<"git.log">> {
+  const format = "%H%x00%h%x00%s%x00%an%x00%aI";
+  const revision = cmd.base === undefined ? "HEAD" : `${cmd.base}..HEAD`;
+  const out = await git(cmd.cwd, [
+    "log",
+    "-z",
+    `--format=${format}`,
+    `--max-count=${cmd.limit ?? 20}`,
+    "--end-of-options",
+    revision,
+  ]);
+  const fields = splitNul(out.stdout);
+  const fieldsPerCommit = 5;
+  if (fields.length % fieldsPerCommit !== 0) {
+    throw new CommandError("git_failed", "git log returned incomplete commit metadata");
+  }
+  const commits: RunnerCommandResult<"git.log">["commits"] = [];
+  for (let i = 0; i < fields.length; i += fieldsPerCommit) {
+    const authoredAt = new Date(fields[i + 4] ?? "");
+    if (Number.isNaN(authoredAt.getTime())) {
+      throw new CommandError("git_failed", "git log returned an invalid author date");
+    }
+    commits.push({
+      sha: fields[i] ?? "",
+      shortSha: fields[i + 1] ?? "",
+      subject: fields[i + 2] ?? "",
+      authorName: fields[i + 3] ?? "",
+      authoredAt: authoredAt.toISOString(),
+    });
+  }
+  return { commits, base: cmd.base ?? null };
+}
+
 /** The repository's default branch: `origin/HEAD`, else `main`/`master`, else the current branch. */
 export async function defaultBranch(cwd: string): Promise<string | null> {
   try {

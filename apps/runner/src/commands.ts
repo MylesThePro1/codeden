@@ -376,8 +376,7 @@ export async function executeCommand(
     case "git.branches":
       return gitOps.branches(command);
     case "git.log":
-      // #628 implements this in git/ops; the stub keeps the switch total until then.
-      throw new CommandError("unsupported", "git.log is not implemented in this runner version");
+      return gitOps.log(command);
     case "git.conflicts":
       return gitOps.mergeConflicts(command);
     case "git.commit":
