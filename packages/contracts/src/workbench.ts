@@ -224,6 +224,20 @@ export type GitPushRequest = z.infer<typeof GitPushRequest>;
 export const GitPushResponse = z.object({ remote: z.string(), branch: z.string() });
 export type GitPushResponse = z.infer<typeof GitPushResponse>;
 
+/** One commit in a repository's history. */
+export const GitCommit = z.object({
+  sha: z.string(),
+  subject: z.string(),
+  date: z.string(),
+});
+export type GitCommit = z.infer<typeof GitCommit>;
+
+/** `GET /api/sessions/:id/git/commits`. */
+export const GitCommitsResponse = z.object({
+  commits: z.array(GitCommit),
+});
+export type GitCommitsResponse = z.infer<typeof GitCommitsResponse>;
+
 // ---------------------------------------------------------------------------- terminal
 
 /**

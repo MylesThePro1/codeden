@@ -369,6 +369,8 @@ export async function executeCommand(
     }
     case "git.status":
       return gitOps.status(command.cwd);
+    case "git.log":
+      return gitOps.log(command);
     case "git.unpushed":
       return unpushed(command.cwd);
     case "git.diff":
