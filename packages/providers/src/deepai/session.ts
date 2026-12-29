@@ -12,6 +12,7 @@ import { AsyncQueue } from "../async-queue";
 import type { AgentProcesses } from "../util/agent-process";
 import { killTree, spawnArgs, spawnResolved } from "../util/exec";
 import { POLITE_MS, type PtyModule, type PtyProcess, politeStop, ptyLines } from "../util/pty";
+import { deepaiFailure } from "./errors";
 import { type DeepaiCli, deepaiEnv } from "./cli";
 
 /** One line of `deepai chat -p --output-format stream-json`. Other types are ignored. */
@@ -266,7 +267,7 @@ export class DeepaiSession implements ProviderSession {
       return { type: "turn.completed", ...at, stopReason: "end_turn" };
     }
     const why = result?.error || spawnError || stderr.trim() || "DeepAI Code stopped early";
-    return { type: "turn.failed", ...at, error: { message: why, kind: "fatal" } };
+    return { type: "turn.failed", ...at, error: { message: why, ...deepaiFailure(why) } };
   }
 
   /** Handle one line of the CLI's output; a result line is handed on, the rest became events. */
