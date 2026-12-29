@@ -30,6 +30,7 @@ import { type ReactNode, useEffect } from "react";
 import { SectionLabel } from "@/components/common/bits";
 import { FreeAgentsSettings } from "@/components/settings/free-agents";
 import { prefetchSection } from "@/components/settings/prefetch";
+import { RemoteAgentsSettings } from "@/components/settings/remote-agents";
 import { AndroidToolchainSettings } from "@/components/settings/sections-android";
 import { AppearanceSettings } from "@/components/settings/sections-appearance";
 import {
@@ -194,6 +195,12 @@ const GROUPS: { label: string; sections: Section[] }[] = [
         labelKey: "settings.section.network",
         icon: Smartphone,
         render: () => <NetworkSettings />,
+      },
+      {
+        id: "remote-agents",
+        labelKey: "settings.section.remoteAgents",
+        icon: Bot,
+        render: () => <RemoteAgentsSettings />,
       },
     ],
   },

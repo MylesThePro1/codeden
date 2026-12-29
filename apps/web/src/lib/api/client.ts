@@ -124,6 +124,7 @@ import type {
 } from "./feature-apis";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { QueueApi } from "./queue-api";
+import type { RemoteAgentsApi } from "./remote-agents-api";
 import type { TutorialApi } from "./tutorial-api";
 import type { MentionCandidate, OpenTerminalOptions, TerminalChannel } from "./types";
 import type { UpdatesApi } from "./updates-api";
@@ -401,6 +402,8 @@ export interface CodeDenClient {
   readonly network: NetworkApi;
   /** Chat bridge (#272): inbox notices to Discord, Slack or Telegram. */
   readonly chatBridge: ChatBridgeApi;
+  /** Loopback-managed scoped tokens for external MCP clients (#668). */
+  readonly remoteAgents: RemoteAgentsApi;
   /** Sign-in for remote devices (§15.1). */
   readonly auth: AuthApi;
 
