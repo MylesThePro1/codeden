@@ -16,6 +16,10 @@ import {
   withRound,
 } from "../src/services/sessions/checks";
 import {
+  MachinePressureMonitor,
+  type MachinePressureReading,
+} from "../src/services/sessions/machine-pressure";
+import {
   CHECKS,
   type ChecksEnv,
   createChecksEnv,
@@ -184,6 +188,40 @@ describe("keep going until checks pass (#371)", () => {
     await until(() => c.card(b, second)?.data.waiting === undefined);
     await until(c.hanging);
     expect(c.checkRuns()).toEqual(["pnpm typecheck", "pnpm typecheck"]);
+  });
+
+  it("holds check runs under machine pressure and reports cause and place, then starts on recovery", async () => {
+    let reading: MachinePressureReading = {
+      cpuPercent: 95,
+      availableBytes: 512 * 1024 ** 2,
+      totalBytes: 16 * 1024 ** 3,
+    };
+    let at = 0;
+    const monitor = new MachinePressureMonitor({
+      probe: async () => reading,
+      now: () => at,
+      recoveryMs: 20,
+    });
+    await monitor.sample();
+    await c.close();
+    c = createChecksEnv({
+      pressure: () => monitor.snapshot(),
+      onPressureChange: (listener) => monitor.onChange(() => listener()),
+    });
+    const id = c.newSession();
+    const turnId = c.turn(id, user("pressure"));
+    await until(() => c.card(id, turnId)?.data.pressure?.reason === "cpu_memory");
+    expect(c.checkRuns()).toEqual([]);
+    expect(c.card(id, turnId)?.item.message).toContain("CPU and memory pressure");
+    expect(c.card(id, turnId)?.item.message).toContain("next in project line");
+
+    reading = { cpuPercent: 20, availableBytes: 8 * 1024 ** 3, totalBytes: 16 * 1024 ** 3 };
+    await monitor.sample();
+    at = 20;
+    await monitor.sample();
+    await until(() => c.checkRuns().length === 2);
+    expect(c.card(id, turnId)?.data.pressure).toBeUndefined();
+    monitor.stop();
   });
 
   it("caps heavy builds machine-wide, fairly between projects, and shows the global place", async () => {

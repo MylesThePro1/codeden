@@ -2,6 +2,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkLabel } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { BuildLanes } from "../src/services/sessions/build-lanes";
+import {
+  MachinePressureMonitor,
+  type MachinePressureReading,
+} from "../src/services/sessions/machine-pressure";
 import { createFactoryEnv, type FactoryEnv } from "./support/factory-env";
 import { factorySteps } from "./support/factory-steps";
 
@@ -148,6 +153,39 @@ describe("project checks in the merge gate (#105)", () => {
       state: "skipped",
       detail: "Project checks are not configured in .codeden/project.json",
     });
+  });
+
+  it("shows machine pressure on the factory project-check gate while retaining its queue place", async () => {
+    const reading: MachinePressureReading = {
+      cpuPercent: 94,
+      availableBytes: 8 * 1024 ** 3,
+      totalBytes: 16 * 1024 ** 3,
+    };
+    const monitor = new MachinePressureMonitor({ probe: async () => reading });
+    await monitor.sample();
+    const lanes = new BuildLanes(
+      () => 1,
+      () => 1,
+      () => monitor.snapshot(),
+    );
+    env = createFactoryEnv({ lanes });
+    const unsubscribe = monitor.onChange(() => lanes.recheck());
+    projectJson({ checks: ["pnpm test"] });
+    await enable("software_factory", { tuning: { projectChecks: "instead" } });
+    const { id } = await verifying();
+    review(id);
+    await tick();
+    await until(() => {
+      const detail = testsCheck(id)?.detail;
+      return env.checkRuns.length === 0 && !!detail && detail.includes("CPU pressure");
+    });
+    expect(testsCheck(id)).toMatchObject({
+      state: "pending",
+      detail: expect.stringContaining("next in line"),
+    });
+    expect(testsCheck(id)?.detail).toContain("CPU pressure");
+    unsubscribe();
+    monitor.stop();
   });
 
   it("uses each check's own timeout from project.json and names a timeout", async () => {

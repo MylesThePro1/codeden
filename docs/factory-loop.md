@@ -167,7 +167,7 @@ To re-test, the factory asks GitHub to update the pull request (**Update branch*
 
 ## Agent slots and priority
 
-**Agents at once** (2) caps every factory agent working at the same time: builders, reviewers, the scout and its area reviewers. Work in progress is never interrupted; only the next free agent is decided. When an agent is free it goes, in this order, to:
+**Agents at once** (2) caps every factory agent working at the same time: builders, reviewers, the scout and its area reviewers. Work in progress is never interrupted; only the next free agent is decided. Independent machine-pressure admission also holds new agent turns and heavy builds when CPU busy reaches 90% or available memory falls below max(1 GiB, 10% of total). Running work is left alone; waiting sessions and check cards say whether CPU or memory is the blocker and resume automatically after 20 seconds of healthy readings. When an agent is free it goes, in this order, to:
 
 1. the agent writing a revert, started again after its start failed;
 2. a reviewer for a pull request whose CI passed;

@@ -5,6 +5,8 @@ import { type Session, Settings } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
 import { openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
+import type { MachinePressure } from "../src/services/sessions/machine-pressure";
+import { MachinePressureMonitor } from "../src/services/sessions/machine-pressure";
 import { SessionRepo } from "../src/services/sessions/repo";
 import {
   autoTurnLimit,
@@ -90,6 +92,8 @@ function limiter(
     cores?: number;
     hasWork?: (id: string) => boolean;
     parallelTurns?: () => number;
+    pressure?: () => MachinePressure | null;
+    onPressureChange?: (listener: () => void) => () => void;
   } = {},
 ) {
   const started: string[] = [];
@@ -101,6 +105,8 @@ function limiter(
       freeBytes: opts.freeBytes ?? 8 * GiB,
       cores: opts.cores ?? 8,
     }),
+    ...(opts.pressure ? { pressure: opts.pressure } : {}),
+    ...(opts.onPressureChange ? { onPressureChange: opts.onPressureChange } : {}),
     ...(opts.parallelTurns ? { parallelTurns: opts.parallelTurns } : {}),
     ...(opts.hasWork ? { hasWork: opts.hasWork } : {}),
     onSlot: (id) => {
@@ -136,6 +142,44 @@ describe("autoTurnLimit", () => {
 });
 
 describe("SharedTurnLimit", () => {
+  it("holds new turns for machine pressure, says why and place, and wakes them on recovery", async () => {
+    const repo = new FakeRepo();
+    let reading = { cpuPercent: 93, availableBytes: 8 * GiB, totalBytes: 16 * GiB };
+    let at = 0;
+    const monitor = new MachinePressureMonitor({
+      probe: async () => reading,
+      now: () => at,
+      recoveryMs: 20,
+    });
+    await monitor.sample();
+    const { limit, started } = limiter(repo, {
+      pressure: () => monitor.snapshot(),
+      onPressureChange: (listener) => monitor.onChange(() => listener()),
+    });
+    const first = session("first");
+    const second = session("second", { projectId: "project-b" });
+    repo.sessions.set(first.id, first);
+    repo.sessions.set(second.id, second);
+    expect(limit.admit(first)).toBe(false);
+    expect(limit.admit(second)).toBe(false);
+    expect(get(repo, "first").workspace?.waiting?.reason).toContain("CPU pressure");
+    expect(get(repo, "second").workspace?.waiting?.reason).toMatch(/Place 2 of 2/i);
+    reading = { cpuPercent: 20, availableBytes: 8 * GiB, totalBytes: 16 * GiB };
+    await monitor.sample();
+    at = 20;
+    await monitor.sample();
+    expect(started).toEqual(["first", "second"]);
+  });
+
+  it("keeps orchestrator and PM turns exempt during machine pressure", () => {
+    const repo = new FakeRepo();
+    const { limit } = limiter(repo, {
+      pressure: () => ({ reason: "memory", availableBytes: 1, totalBytes: GiB }),
+    });
+    expect(limit.admit(session("pm", { role: "pm" }))).toBe(true);
+    expect(limit.admit(session("orchestrator", { role: "orchestrator" }))).toBe(true);
+  });
+
   it("holds a second turn, says why and its place, then starts it oldest first", async () => {
     const repo = new FakeRepo(session("first", { status: "waiting" }));
     const { limit, started } = limiter(repo, { limit: 1 });
