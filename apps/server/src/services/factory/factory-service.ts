@@ -3,6 +3,7 @@ import {
   FACTORY_HOLD_LABEL,
   type FactoryAdmitRequest,
   type FactoryAllowLargeChangeRequest,
+  type FactoryAlreadyOnBaseReport,
   type FactoryAnalysisReport,
   type FactoryDecisionRequest,
   type FactoryDigest,
@@ -65,6 +66,7 @@ import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
 import type { SessionService } from "../sessions/session-service";
 import { flagAllowList, isAllowListNotice } from "./allow-lists";
+import { reportAlreadyOnBase } from "./already-on-base";
 import { ProviderAvailability, type ProviderRunnable, type Unavailable } from "./availability";
 import { budgetPaused, resetBudget } from "./budget-reset";
 import { SessionArchiver } from "./cleanup";
@@ -951,6 +953,13 @@ export class FactoryService {
   /** `factory_submit_analysis`; the answer is the builder's next step. */
   async submitAnalysis(session: Session, report: FactoryAnalysisReport) {
     const res = await submitAnalysis(this.ctx, session, report);
+    if (session.projectId) this.soon(session.projectId);
+    return res;
+  }
+
+  /** `factory_report_already_on_base`; the rebuild settles and its old PR is closed. */
+  async reportAlreadyOnBase(session: Session, report: FactoryAlreadyOnBaseReport) {
+    const res = await reportAlreadyOnBase(this.ctx, session, report);
     if (session.projectId) this.soon(session.projectId);
     return res;
   }

@@ -530,6 +530,7 @@ const ITEM_DEFAULTS = {
   itemBudgetSince: null,
   failureKind: null,
   rebuiltFrom: null,
+  alreadyOnBase: null,
   stepSince: null,
   mergePath: null,
   followUps: [],

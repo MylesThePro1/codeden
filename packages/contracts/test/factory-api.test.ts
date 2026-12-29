@@ -5,6 +5,7 @@ import {
   drainText,
   EventEnvelope,
   FactoryAllowLargeChangeRequest,
+  FactoryAlreadyOnBaseReport,
   FactoryDecisionRequest,
   FactoryDigest,
   FactoryFileFollowUpRequest,
@@ -105,6 +106,7 @@ const item: FactoryItem = {
   stop: null,
   failureKind: null,
   rebuiltFrom: null,
+  alreadyOnBase: null,
   note: null,
   mergeSha: null,
   mergePath: null,
@@ -252,6 +254,18 @@ describe("factory API contracts (§10.1)", () => {
       rebuiltFrom: { number: 4, url: "https://github.com/acme/app/pull/4", state: "closed" },
     };
     expect(FactoryItem.parse(JSON.parse(JSON.stringify(rebuilt)))).toEqual(rebuilt);
+    const already = {
+      ...item,
+      stage: "rejected" as const,
+      alreadyOnBase: {
+        summary: "Already on main",
+        reportedAt: ts,
+        closedAt: null,
+      },
+    };
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(already)))).toEqual(already);
+    const report = FactoryAlreadyOnBaseReport.parse({ summary: "Already on main" });
+    expect(FactoryAlreadyOnBaseReport.parse(JSON.parse(JSON.stringify(report)))).toEqual(report);
     expect(FactoryItem.safeParse({ ...item, failureKind: "flaky" }).success).toBe(false);
     const loop = FactoryLoop.parse({
       projectId: "p1",
@@ -297,6 +311,7 @@ describe("factory API contracts (§10.1)", () => {
       specApproval: _spec,
       failureKind: _fk,
       rebuiltFrom: _rf,
+      alreadyOnBase: _aob,
       stepSince: _ss,
       mergePath: _mp,
       followUps: _fu,
@@ -317,6 +332,7 @@ describe("factory API contracts (§10.1)", () => {
       mergePath: null,
       failureKind: null,
       rebuiltFrom: null,
+      alreadyOnBase: null,
       stepSince: null,
       largeChange: null,
       sessionsArchivedAt: null,
