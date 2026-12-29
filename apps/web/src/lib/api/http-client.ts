@@ -24,6 +24,7 @@ import {
   GitCommitResponse,
   GitCommitsResponse,
   GitPushResponse,
+  GitStashList,
   GitStatusResponse,
   GpuProbe,
   HandoffSessionResponse,
@@ -408,6 +409,9 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       post(`/sessions/${enc(id)}/git/commit`, req, (v) => GitCommitResponse.parse(v)),
     gitPush: (id, req) =>
       post(`/sessions/${enc(id)}/git/push`, req, (v) => GitPushResponse.parse(v)),
+    gitStashes: (id) => get(`/sessions/${enc(id)}/git/stashes`, (v) => GitStashList.parse(v)),
+    gitStash: (id, req) =>
+      post(`/sessions/${enc(id)}/git/stash`, req, (v) => GitStashList.parse(v)),
     listFiles: (id) => get(`/sessions/${enc(id)}/files`, (v) => SessionFileList.parse(v)),
     readFile: (id, path) =>
       get(`/sessions/${enc(id)}/files/content?path=${enc(path)}`, (v) =>

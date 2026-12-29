@@ -1,4 +1,4 @@
-import type { RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
+import type { GitStashEntry, RunnerCommandOf, RunnerCommandResult } from "@codeden/contracts";
 import { CommandError } from "../errors";
 import { snapshotTree } from "./checkpoints";
 import { diffTrees } from "./diff";
@@ -199,6 +199,81 @@ export async function push(
   args.push("--", remote, branch === current ? branch : `HEAD:refs/heads/${branch}`);
   await git(cmd.cwd, args, { timeoutMs: 5 * 60_000, credential: cmd.credential });
   return { remote, branch };
+}
+
+/** The `git stash list` fields, NUL-separated: selector, commit, message and date. */
+const STASH_LIST_FORMAT = "%gd%x00%H%x00%gs%x00%cI";
+
+/** Parse `git stash list --format=…` output into stash entries. */
+export function parseStashList(out: Buffer | string): GitStashEntry[] {
+  const text = typeof out === "string" ? out : out.toString("utf8");
+  const entries: GitStashEntry[] = [];
+  for (const line of text.split("\n")) {
+    if (!line) continue;
+    const [selector = "", sha = "", message = "", createdAt = ""] = line.split("\0");
+    const match = /^stash@\{(\d+)\}$/.exec(selector);
+    if (match && sha !== "" && message !== "" && createdAt !== "") {
+      // Git's date is an offset ISO string; the contract's Timestamp is UTC "Z".
+      const at = Date.parse(createdAt);
+      if (!Number.isNaN(at)) {
+        entries.push({
+          index: Number(match[1]),
+          sha,
+          message,
+          createdAt: new Date(at).toISOString(),
+        });
+      }
+    }
+  }
+  return entries;
+}
+
+/** The stash entries of a folder (`git stash list`), newest first: `stash@{0}` is the newest. */
+async function listStashes(cwd: string): Promise<GitStashEntry[]> {
+  const out = await git(cwd, ["stash", "list", `--format=${STASH_LIST_FORMAT}`]);
+  return parseStashList(out.stdout);
+}
+
+/**
+ * `git.stash`: list, push (an optional message) and pop, apply or drop a stash by index
+ * (`stash@{n}`). Every action returns the resulting stash list; `push` on a clean tree is an
+ * explicit "nothing to stash", not a failure.
+ */
+export async function stash(
+  cmd: RunnerCommandOf<"git.stash">,
+): Promise<RunnerCommandResult<"git.stash">> {
+  switch (cmd.action) {
+    case "list":
+      return { stashes: await listStashes(cmd.cwd) };
+    case "push": {
+      // Push needs working-tree changes: an explicit "nothing to stash", not a failure.
+      // Untracked files count (they are uncommitted), so the push includes them (-u).
+      const { files } = await status(cmd.cwd);
+      if (files.length === 0) {
+        return { stashes: await listStashes(cmd.cwd), nothingToStash: true };
+      }
+      const args = ["stash", "push", "-u"];
+      // `--message=<msg>` keeps a message that starts with '-' from being read as an option.
+      // `git stash push` has no editor to invoke (the runner's git sets GIT_EDITOR=true).
+      if (cmd.message !== undefined) args.push(`--message=${cmd.message}`);
+      await git(cmd.cwd, args);
+      return { stashes: await listStashes(cmd.cwd) };
+    }
+    case "pop":
+    case "apply":
+    case "drop": {
+      if (cmd.index === undefined) {
+        throw new CommandError("invalid_argument", `${cmd.action} needs an index`);
+      }
+      const entries = await listStashes(cmd.cwd);
+      if (!entries.some((entry) => entry.index === cmd.index)) {
+        throw new CommandError("stash_index_out_of_range", `No stash at index ${cmd.index}`);
+      }
+      // The index is validated above, so the ref is always in range.
+      await git(cmd.cwd, ["stash", cmd.action, `stash@{${cmd.index}}`]);
+      return { stashes: await listStashes(cmd.cwd) };
+    }
+  }
 }
 
 /** `fromRef..toRef`, or `fromRef` against the working tree (incl. untracked files). */

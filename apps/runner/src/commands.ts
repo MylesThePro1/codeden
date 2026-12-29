@@ -386,6 +386,8 @@ export async function executeCommand(
       return gitOps.commit(command);
     case "git.push":
       return gitOps.push(command);
+    case "git.stash":
+      return gitOps.stash(command);
 
     case "checkpoint.list":
       if (command.settled) await host.settled(command.sessionId);

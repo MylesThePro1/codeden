@@ -238,6 +238,17 @@ export const GitCommitsResponse = z.object({
 });
 export type GitCommitsResponse = z.infer<typeof GitCommitsResponse>;
 
+/**
+ * `POST /api/sessions/:id/git/stash`: push, pop, apply or drop a stash by index
+ * (`stash@{n}`). The answer is the resulting stash list (see `GitStashList` in `./runner/commands`).
+ */
+export const GitStashRequest = z.object({
+  action: z.enum(["push", "pop", "apply", "drop"]),
+  index: z.int().nonnegative().optional(),
+  message: z.string().min(1).max(2000).optional(),
+});
+export type GitStashRequest = z.infer<typeof GitStashRequest>;
+
 // ---------------------------------------------------------------------------- terminal
 
 /**
