@@ -164,6 +164,37 @@ it("finds the message in a chat folder whose directory stopped being touched", a
   expect(s.session.resumeToken?.()).toBe("cli:chat-old");
 });
 
+it("takes the message again when the first run didn't start a chat", async () => {
+  // Freebuff showed its ready prompt and CodeDen typed into it, but the app never took the
+  // message (its chat never appears): the turn must try again, not end as freebuff_quiet.
+  const s = await open(adapter({}, { cliSendMs: 100 }));
+  await s.session.send({ text: "hello", attachments: [] });
+  await typed(0);
+  // Today's bug, spelled out: the message was typed, yet the turn ends as quiet at once.
+  await vi.waitFor(() =>
+    expect(s.end()).toMatchObject({
+      type: "turn.failed",
+      error: { code: "freebuff_quiet", message: expect.stringContaining("didn't take the message") },
+    }),
+  );
+  await vi.waitFor(() => expect(runs).toHaveLength(2));
+  record(await typed(1), [text("Done.")], true);
+  await vi.waitFor(() => expect(s.end()?.type).toBe("turn.completed"));
+  expect(s.said()).toEqual(["Done."]);
+});
+
+it("gives up after a bounded number of tries when Freebuff never takes the message", async () => {
+  const s = await open(adapter({}, { cliSendMs: 100 }));
+  await s.session.send({ text: "hello", attachments: [] });
+  await typed(0);
+  await typed(1);
+  await typed(2);
+  await vi.waitFor(() =>
+    expect(s.end()).toMatchObject({ type: "turn.failed", error: { code: "freebuff_quiet" } }),
+  );
+  expect(runs).toHaveLength(3);
+});
+
 it("reports the CLI's version from where its installer records it", async () => {
   writeFileSync(join(home, "freebuff-metadata.json"), JSON.stringify({ version: "1.2.3" }));
   await expect(adapter().detect()).resolves.toMatchObject({ installed: true, version: "1.2.3" });
