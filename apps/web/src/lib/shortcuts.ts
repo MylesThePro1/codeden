@@ -6,6 +6,7 @@ export type ShortcutId =
   | "sidebar"
   | "rightPanel"
   | "terminal"
+  | "findFile"
   | "inbox"
   | "home"
   | "orchestrator"
@@ -48,6 +49,7 @@ export const SHORTCUTS: Shortcut[] = [
   { id: "sidebar", combo: "mod+b", label: "Toggle sidebar", group: "Panels" },
   { id: "rightPanel", combo: "mod+\\", label: "Toggle right panel", group: "Panels" },
   { id: "terminal", combo: "mod+j", label: "Toggle terminal drawer", group: "Panels" },
+  { id: "findFile", combo: "mod+p", label: "Find file", group: "Panels" },
   { id: "tab1", combo: "alt+1", label: "Changes tab", group: "Panels" },
   { id: "tab2", combo: "alt+2", label: "Files tab", group: "Panels" },
   { id: "tab3", combo: "alt+3", label: "Browser tab", group: "Panels" },
