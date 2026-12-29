@@ -204,7 +204,7 @@ describe("git.log", () => {
     sh(dir, "config", "user.name", "Author | Name");
     write(dir, "README.md", "# feature 1\n");
     sh(dir, "add", "-A");
-    sh(dir, "commit", "-q", "-m", "feature one\n\nbody line");
+    sh(dir, "commit", "-q", "-m", "feature one — café 🚀\n\nbody line");
     write(dir, "README.md", "# feature 2\n");
     sh(dir, "add", "-A");
     sh(dir, "commit", "-q", "-m", "feature two\nbody line");
@@ -217,7 +217,7 @@ describe("git.log", () => {
     ]);
     expect(all.commits[1]).toMatchObject({
       shortSha: sh(dir, "rev-parse", "--short", "HEAD^"),
-      subject: "feature one",
+      subject: "feature one — café 🚀",
       authorName: "Author | Name",
       date: new Date(sh(dir, "show", "-s", "--format=%cI", "HEAD^")).toISOString(),
     });
@@ -255,6 +255,17 @@ describe("git.log", () => {
     const detached = await gitLog({ name: "git.log", cwd: dir, limit: 1 });
     expect(detached.commits).toHaveLength(1);
     expect(detached.commits[0]?.sha).toBe(sh(dir, "rev-parse", "HEAD"));
+  });
+
+  it("returns an empty list for a repository with no commits", async () => {
+    const dir = tempDir("codeden-empty-repo-");
+    repos.push(dir);
+    sh(dir, "init", "-q", "-b", "main");
+
+    await expect(gitLog({ name: "git.log", cwd: dir })).resolves.toEqual({
+      commits: [],
+      base: null,
+    });
   });
 
   it("fails with not_a_repo outside a git repository", async () => {

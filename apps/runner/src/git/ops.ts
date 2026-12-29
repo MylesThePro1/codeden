@@ -56,14 +56,24 @@ export async function log(
   const format = "%H%x00%h%x00%s%x00%an%x00%aI%x00%cI";
   const base = cmd.base ?? cmd.fromRef;
   const revision = base === undefined ? (cmd.toRef ?? "HEAD") : `${base}..${cmd.toRef ?? "HEAD"}`;
-  const out = await git(cmd.cwd, [
-    "log",
-    "-z",
-    `--format=${format}`,
-    `--max-count=${cmd.limit ?? 20}`,
-    "--end-of-options",
-    revision,
-  ]);
+  const out = await git(
+    cmd.cwd,
+    [
+      "log",
+      "-z",
+      `--format=${format}`,
+      `--max-count=${cmd.limit ?? 20}`,
+      "--end-of-options",
+      revision,
+    ],
+    { okCodes: [0, 128] },
+  );
+  if (out.code === 128) {
+    if (!(await gitOk(cmd.cwd, ["rev-parse", "--verify", "--quiet", "HEAD"]))) {
+      return { commits: [], base: base ?? null };
+    }
+    throw new CommandError("git_failed", `git log failed (128): ${out.stderr || "no output"}`);
+  }
   const fields = splitNul(out.stdout);
   const fieldsPerCommit = 6;
   if (fields.length % fieldsPerCommit !== 0) {
