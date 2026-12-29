@@ -35,6 +35,8 @@ import type {
   GitCommitsResponse,
   GitPushRequest,
   GitPushResponse,
+  GitStashList,
+  GitStashRequest,
   GitStatusResponse,
   GpuProbe,
   HandoffSessionRequest,
@@ -494,6 +496,8 @@ export interface CodeDenClient {
   gitCommits(sessionId: string, limit?: number): Promise<GitCommitsResponse>;
   gitCommit(sessionId: string, req: GitCommitRequest): Promise<GitCommitResponse>;
   gitPush(sessionId: string, req: GitPushRequest): Promise<GitPushResponse>;
+  gitStashes(sessionId: string): Promise<GitStashList>;
+  gitStash(sessionId: string, req: GitStashRequest): Promise<GitStashList>;
   listFiles(sessionId: string): Promise<SessionFileList>;
   readFile(sessionId: string, path: string): Promise<SessionFileContent>;
   searchMentions(sessionId: string, query: string): Promise<MentionCandidate[]>;
