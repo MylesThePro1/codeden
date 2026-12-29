@@ -1,4 +1,5 @@
 import type {
+  ApprovedPaidModels,
   ModelInfo,
   ModelRef,
   ModelSpeed,
@@ -6,7 +7,7 @@ import type {
   ReasoningEffort,
   SetupCheck,
 } from "@codeden/contracts";
-import { isFreeModel } from "@codeden/contracts";
+import { freeModelBlockReason, isApprovedPaidModel } from "@codeden/contracts";
 import { modelIdentity } from "@/lib/model-names";
 import { aliasFor, DEFAULT_MODEL_ID } from "./alias";
 
@@ -188,6 +189,8 @@ export interface Availability {
   detail: string | null;
   /** The command that fixes it, when detection knows one. */
   command: string | null;
+  /** Ready because the owner approved this paid model (`settings.providers.approvedPaidModels`). */
+  paid?: boolean;
 }
 
 const READY: Availability = { ready: true, reason: null, detail: null, command: null };
@@ -226,13 +229,16 @@ export function providerAvailability(
 }
 
 /**
- * Whether one model can run now (#61): the provider's own per-model block (its
+ * Whether one model can run now (#61, #639): the provider's own per-model block (its
  * sub-provider is not connected), with the command that connects it, and the owner's
- * free-models-only directive (a model the provider doesn't report free, or whose free status
- * is unknown, can't run). A model with no block and a free marker is ready.
+ * free-models-only directive (the same rule as `freeModelBlockReason`: a free model, or a
+ * paid OpenCode Go model the owner approved; unknown or unapproved paid models can't run).
+ * An approved paid model is ready and marked `paid`.
  */
 export function modelAvailability(
-  model: Pick<ModelInfo, "unavailable" | "free"> | null | undefined,
+  model: (Pick<ModelInfo, "unavailable" | "free"> & { id?: string }) | null | undefined,
+  providerId?: string,
+  approvedPaidModels?: ApprovedPaidModels,
 ): Availability {
   const unavailable = model?.unavailable;
   if (unavailable) {
@@ -243,14 +249,22 @@ export function modelAvailability(
       command: unavailable.fixCommand ?? null,
     };
   }
-  if (!isFreeModel(model)) {
+  if (!model) {
     return {
       ready: false,
-      reason:
-        "Not a free model: agents may only use free models from OpenCode, OpenCode Go and the providers set up in Pi",
+      reason: "the provider has not listed this model",
       detail: null,
       command: null,
     };
+  }
+  const block = freeModelBlockReason(
+    { id: model.id ?? "", free: model.free },
+    providerId,
+    approvedPaidModels,
+  );
+  if (block) return { ready: false, reason: block, detail: null, command: null };
+  if (isApprovedPaidModel({ id: model.id ?? "" }, providerId, approvedPaidModels)) {
+    return { ...READY, paid: true };
   }
   return READY;
 }

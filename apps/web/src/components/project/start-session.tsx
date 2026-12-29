@@ -3,7 +3,10 @@ import { KeyRound, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Composer } from "@/components/composer/composer";
 import { DraftOptions } from "@/components/composer/draft-options";
-import { useEnabledProviders } from "@/components/composer/model-picker/use-model-settings";
+import {
+  useApprovedPaidModels,
+  useEnabledProviders,
+} from "@/components/composer/model-picker/use-model-settings";
 import { useProjectProviders } from "@/components/composer/model-picker/use-project-models";
 import { ProjectConfigProblems } from "@/components/composer/project-config-problems";
 import { ProjectTypeSuggestionCard } from "@/components/composer/project-type-suggestion";
@@ -46,12 +49,20 @@ export function StartSession({ project }: { project: Project }) {
   );
   // Settings → Providers → Coding agents: provider, model and effort.
   const agent = useSnapshotData((s) => s.settings.providers.agent, null);
+  const approvedPaidModels = useApprovedPaidModels();
   const draft = useNewSessionStore((s) => getNewSessionDraft(s, projectId));
   const { setChoice, setWorkKey } = useNewSessionStore.getState();
   const workKey = draft.workKey.trim();
   const resolved = useMemo(
-    () => resolveDraftChoice(draft.choice, { providers, project, agent, defaultAutonomy }),
-    [draft.choice, providers, project, agent, defaultAutonomy],
+    () =>
+      resolveDraftChoice(draft.choice, {
+        providers,
+        project,
+        agent,
+        approvedPaidModels,
+        defaultAutonomy,
+      }),
+    [draft.choice, providers, project, agent, approvedPaidModels, defaultAutonomy],
   );
   const policy = useSnapshotData((s) => s.settings.worktrees, null);
   const canSubscribe =
