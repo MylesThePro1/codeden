@@ -52,13 +52,17 @@ const pty: PtyModule = {
   },
 };
 
-function adapter(pace = { minMs: 0, maxMs: 0 }, timings = {}) {
+function adapter(
+  pace: { minMs: number; maxMs: number } = { minMs: 0, maxMs: 0 },
+  timings = {},
+  cliTimings = {},
+) {
   return new FreebuffAdapter({
     app: null,
     root: home,
     pty: () => pty,
     cli: { exe: "freebuff", home },
-    cliTimings: { readyMs: 300, settleMs: 5 },
+    cliTimings: { readyMs: 300, settleMs: 5, ...cliTimings },
     timings: { pollMs: 10, cliSendMs: 300, ...timings },
     pace,
   });
@@ -166,25 +170,20 @@ it("finds the message in a chat folder whose directory stopped being touched", a
 
 it("takes the message again when the first run didn't start a chat", async () => {
   // Freebuff showed its ready prompt and CodeDen typed into it, but the app never took the
-  // message (its chat never appears): the turn must try again, not end as freebuff_quiet.
-  const s = await open(adapter({}, { cliSendMs: 100 }));
+  // message (its chat never appears): the turn ends as freebuff_quiet once, then CodeDen
+  // tries again in a fresh CLI run, and the turn completes when the chat shows the message.
+  const s = await open(adapter(undefined, { cliSendMs: 100 }));
   await s.session.send({ text: "hello", attachments: [] });
   await typed(0);
-  // Today's bug, spelled out: the message was typed, yet the turn ends as quiet at once.
-  await vi.waitFor(() =>
-    expect(s.end()).toMatchObject({
-      type: "turn.failed",
-      error: { code: "freebuff_quiet", message: expect.stringContaining("didn't take the message") },
-    }),
-  );
   await vi.waitFor(() => expect(runs).toHaveLength(2));
   record(await typed(1), [text("Done.")], true);
   await vi.waitFor(() => expect(s.end()?.type).toBe("turn.completed"));
   expect(s.said()).toEqual(["Done."]);
+  expect(s.notices()).toContain("Freebuff didn't take the message. Trying again (1 of 2 retries).");
 });
 
 it("gives up after a bounded number of tries when Freebuff never takes the message", async () => {
-  const s = await open(adapter({}, { cliSendMs: 100 }));
+  const s = await open(adapter(undefined, { cliSendMs: 100 }));
   await s.session.send({ text: "hello", attachments: [] });
   await typed(0);
   await typed(1);
@@ -245,7 +244,7 @@ it.each([
   ["it closes early", null, () => runs[0]?.exit(), "didn't take the message"],
 ])("says what Freebuff shows when %s", async (_name, shows, then, expected) => {
   if (shows) screen = shows;
-  const s = await open();
+  const s = await open(adapter(undefined, { cliSendMs: 100 }));
   await s.session.send({ text: "hello", attachments: [] });
   if (!shows) await typed();
   then();

@@ -37,6 +37,12 @@ export interface FreebuffAutomatic {
 /** Chats in the CLI and in the app are kept apart, so a chat's name says whose it is. */
 const CLI_CHAT = "cli:";
 
+/**
+ * How many times CodeDen types the message before the turn fails: on a loaded machine the app can
+ * show its ready prompt yet never take what was typed into it, so the first try comes to nothing.
+ */
+const SEND_ATTEMPTS = 3;
+
 interface Turn {
   id: string;
   abort: AbortController;
@@ -158,15 +164,31 @@ export class FreebuffSession implements ProviderSession {
     let cli: FreebuffCli | undefined;
     try {
       const chat = new FreebuffCliChat(auto.root, task, this.opts.cwd, Date.now());
-      cli = auto.open(this.opts.cwd, this.chat?.slice(CLI_CHAT.length));
-      const sent = await cli.send(message, signal);
-      if (signal.aborted) return { type: "turn.interrupted", ...at, reason: "user" };
-      if (!sent)
-        return fail(
-          "freebuff_not_ready",
-          `Freebuff's CLI wasn't ready. It says: ${cli.lastLines()}`,
+      for (let attempt = 1; ; attempt++) {
+        cli = auto.open(this.opts.cwd, this.chat?.slice(CLI_CHAT.length));
+        const sent = await cli.send(message, signal);
+        if (signal.aborted) return { type: "turn.interrupted", ...at, reason: "user" };
+        if (!sent)
+          return fail(
+            "freebuff_not_ready",
+            `Freebuff's CLI wasn't ready. It says: ${cli.lastLines()}`,
+          );
+        const end = await this.follow(turn, chat, cli);
+        // A quiet turn whose chat never showed the message means the app didn't take it: try
+        // again, in a fresh CLI run, before giving up.
+        const taken =
+          end.type !== "turn.failed" ||
+          end.error.code !== "freebuff_quiet" ||
+          end.error.kind !== "setup";
+        if (taken || attempt >= SEND_ATTEMPTS) return end;
+        this.notice(
+          turn,
+          "warning",
+          `Freebuff didn't take the message. Trying again (${attempt} of ${SEND_ATTEMPTS - 1} retries).`,
         );
-      return await this.follow(turn, chat, cli);
+        cli.stop();
+        cli = undefined;
+      }
     } catch (error) {
       return fail("freebuff_cli", error instanceof Error ? error.message : String(error));
     } finally {
