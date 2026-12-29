@@ -36,6 +36,10 @@ const AUDIT: Record<string, { does: string; hints: ToolAnnotations }> = {
     hints: W({ openWorld: true }),
   },
   read_group_memory: { does: "reads the group's shared memory", hints: R() },
+  recall_memory: {
+    does: "looks up the project's approved (durable) memory entries",
+    hints: R(),
+  },
   update_group_memory: {
     does: "stages a new entry in the group's shared memory",
     hints: W(),

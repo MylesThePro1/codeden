@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   devServerOf,
+  GIT_LOG_MAX_LIMIT,
   ProjectConfigFile,
   RUNNER_PROTOCOL_VERSION,
   RunnerAgents,
@@ -499,21 +500,49 @@ describe("runner protocol", () => {
       name: "git.log",
       cwd: "/repo",
       limit: 20,
+      base: "origin/main",
+    });
+    roundTrip(RunnerCommand, {
+      name: "git.log",
+      cwd: "/repo",
+      limit: 20,
       fromRef: "origin/main",
+      toRef: "HEAD",
     });
-    roundTrip(RunnerCommandResults["git.log"], {
-      commits: [{ sha: "a".repeat(40), subject: "feat: add commits view", date: ts }],
-    });
-    // A branch with no commits yet: an empty list.
-    roundTrip(RunnerCommandResults["git.log"], { commits: [] });
-    // limit must be positive.
+    const commit = {
+      sha: "a".repeat(40),
+      shortSha: "aaaaaaa",
+      subject: "feat: add commits view",
+      authorName: "Ada Lovelace",
+      authoredAt: ts,
+      date: ts,
+    };
+    roundTrip(RunnerCommandResults["git.log"], { commits: [commit], base: "origin/main" });
+    // A branch with no commits yet: an empty list and no base.
+    roundTrip(RunnerCommandResults["git.log"], { commits: [], base: null });
+    // limit is bounded, and base must name a ref when given.
     expect(RunnerCommand.safeParse({ name: "git.log", cwd: "/repo", limit: 0 }).success).toBe(
       false,
     );
-    // Every commit field is required.
     expect(
-      RunnerCommandResults["git.log"].safeParse({ commits: [{ sha: "a".repeat(40) }] }).success
+      RunnerCommand.safeParse({ name: "git.log", cwd: "/repo", limit: GIT_LOG_MAX_LIMIT + 1 })
+        .success,
     ).toBe(false);
+    expect(RunnerCommand.safeParse({ name: "git.log", cwd: "/repo", base: "" }).success).toBe(
+      false,
+    );
+    // Every commit field is required, authoredAt is an ISO-8601 timestamp, and base is present.
+    expect(
+      RunnerCommandResults["git.log"].safeParse({ commits: [{ sha: commit.sha }], base: null })
+        .success,
+    ).toBe(false);
+    expect(
+      RunnerCommandResults["git.log"].safeParse({
+        commits: [{ ...commit, authoredAt: "yesterday" }],
+        base: null,
+      }).success,
+    ).toBe(false);
+    expect(RunnerCommandResults["git.log"].safeParse({ commits: [] }).success).toBe(false);
   });
 
   it("parses .codeden/project.json", () => {

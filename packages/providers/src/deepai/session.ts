@@ -12,8 +12,8 @@ import { AsyncQueue } from "../async-queue";
 import type { AgentProcesses } from "../util/agent-process";
 import { killTree, spawnArgs, spawnResolved } from "../util/exec";
 import { POLITE_MS, type PtyModule, type PtyProcess, politeStop, ptyLines } from "../util/pty";
-import { deepaiFailure } from "./errors";
 import { type DeepaiCli, deepaiEnv } from "./cli";
+import { deepaiFailure } from "./errors";
 
 /** One line of `deepai chat -p --output-format stream-json`. Other types are ignored. */
 interface ToolLine {

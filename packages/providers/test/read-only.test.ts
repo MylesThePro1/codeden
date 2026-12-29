@@ -23,6 +23,7 @@ describe("read-only sessions (orchestrator and PMs, §11.2)", () => {
     for (const ok of [
       "git status",
       "git log --oneline -5 | head -3",
+      "git log --max-count=20 --end-of-options origin/main..HEAD",
       "ls -la src && cat README.md",
       "rg TODO src 2>&1",
       "gh issue list --label bug",

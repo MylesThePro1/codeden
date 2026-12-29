@@ -88,6 +88,8 @@ export const GitLogCommit = z.object({
   authorName: z.string(),
   /** Author date, UTC ISO-8601. */
   authoredAt: Timestamp,
+  /** Committer date, retained for the workbench's existing recent-commits display. */
+  date: Timestamp,
 });
 export type GitLogCommit = z.infer<typeof GitLogCommit>;
 
@@ -579,6 +581,24 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     includeRemote: z.boolean().optional(),
   }),
   /**
+   * The repository's recent commits, newest first (§9 workbench git bar): up to `limit` commits,
+   * or only those not reachable from `base` (`base..HEAD`) when `base` is given. Without `base`
+   * the branch's own history is listed; a detached HEAD lists its commits too. Fails with
+   * `not_a_repo` outside git.
+   */
+  z.object({
+    name: z.literal("git.log"),
+    cwd: z.string(),
+    /** Most commits to return (newest first). Default 20; at most `GIT_LOG_MAX_LIMIT`. */
+    limit: z.int().positive().max(GIT_LOG_MAX_LIMIT).optional(),
+    /** Ref to leave out: only commits not reachable from it (`base..HEAD`), e.g. `origin/main`. */
+    base: z.string().min(1).optional(),
+    /** Existing workbench caller alias for `base`; optionally compare against `toRef`. */
+    fromRef: z.string().min(1).optional(),
+    /** Existing workbench caller alias: list `toRef`, or compare `fromRef..toRef`. */
+    toRef: z.string().min(1).optional(),
+  }),
+  /**
    * The paths `git merge` would conflict on between two refs, computed without touching the
    * working tree (`git merge-tree --write-tree --name-only`, exit 1 = conflicts exist). This
    * is an actual conflict enumeration, not a diff: a path changed cleanly on one side only
@@ -599,15 +619,6 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     cwd: z.string(),
     message: z.string().min(1),
     paths: z.array(z.string()).optional(),
-  }),
-  z.object({
-    name: z.literal("git.log"),
-    cwd: z.string(),
-    /** Maximum number of commits (capped at 20 by callers). */
-    limit: z.int().positive().optional(),
-    /** When set, list commits in `fromRef..HEAD` (or `fromRef..toRef`). */
-    fromRef: z.string().optional(),
-    toRef: z.string().optional(),
   }),
   z.object({
     name: z.literal("git.push"),
@@ -874,13 +885,16 @@ export const RunnerCommandResults = {
       }),
     ),
   }),
-  "git.push": z.object({ remote: z.string(), branch: z.string() }),
+  /** Commits newest first; `base` is the ref from the request, or null when none was passed. */
   "git.log": z.object({
-    commits: z.array(z.object({ sha: z.string(), subject: z.string(), date: z.string() })),
+    commits: z.array(GitLogCommit),
+    base: z.string().nullable(),
   }),
+  /** Paths with merge conflicts between the two refs (empty when the merge is clean). */
   "git.conflicts": z.object({ paths: z.array(z.string()) }),
   /** `commit` is null when there was nothing to commit. */
   "git.commit": z.object({ commit: z.string().nullable() }),
+  "git.push": z.object({ remote: z.string(), branch: z.string() }),
   "git.stash": GitStashList,
   "checkpoint.list": z.object({
     checkpoints: z.array(
