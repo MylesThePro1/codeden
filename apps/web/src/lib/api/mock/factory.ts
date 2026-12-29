@@ -394,6 +394,7 @@ export function mockFactoryApi(world: MockWorld): FactoryApi {
       failureKind: w.failureKind,
       stop: null,
       rebuiltFrom: null,
+      alreadyOnBase: null,
       mergeSha: null,
       mergePath: w.mergedAt ? "fast" : null,
       revertOf: null,

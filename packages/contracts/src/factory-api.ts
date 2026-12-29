@@ -21,6 +21,7 @@ import {
   LESSONS_PER_VERDICT,
 } from "./factory-lessons";
 import {
+  AlreadyOnBase,
   Classification,
   DiscoveryArea,
   FactoryClaimPath,
@@ -354,6 +355,12 @@ export const FactoryItem = z.object({
    * Set means the item's one rebuild is used.
    */
   rebuiltFrom: GitHubPrRef.nullable().default(null),
+  /**
+   * A rebuild's report that the change is already on the default branch: the item settles and
+   * the PR it was replacing is closed with a comment. Safe to retry: a still-open original is
+   * closed on a later tick until GitHub accepts it.
+   */
+  alreadyOnBase: AlreadyOnBase.nullable().default(null),
   /** Last thing the loop noted about it (waiting on a conflict, merge budget, ...). */
   note: z.string().nullable(),
   mergeSha: z.string().nullable(),

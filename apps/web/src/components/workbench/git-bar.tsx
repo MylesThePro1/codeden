@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUp, GitBranch, GitCommitHorizontal, GitPullRequest } from "lucide-react";
+import { ArrowUp, GitBranch, GitCommitHorizontal, GitPullRequest, History } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
 import { isNotGitRepo } from "@/lib/session-workspace";
@@ -23,6 +24,21 @@ import { PrRequestedButton, PushToastPrAction } from "./open-pr-controls";
  * session runs in place in a folder that isn't a git repository; polling stops then, and the
  * next mount (opening the tab again) asks again.
  */
+function relativeTime(iso: string): string {
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "";
+  const diff = Date.now() - then;
+  const sec = Math.round(diff / 1000);
+  if (sec < 60) return `${sec}s ago`;
+  const min = Math.round(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.round(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const day = Math.round(hr / 24);
+  if (day < 30) return `${day}d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
 export function useGitStatus(sessionId: string) {
   const client = useClient();
   return useQuery({
@@ -50,8 +66,16 @@ export function GitBar({ sessionId, title }: { sessionId: string; title: string 
   const status = useGitStatus(sessionId);
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["git-status", sessionId] });
+    void queryClient.invalidateQueries({ queryKey: ["git-commits", sessionId] });
     void queryClient.invalidateQueries({ queryKey: ["diff", sessionId] });
   };
+  const [commitsOpen, setCommitsOpen] = useState(false);
+  const commits = useQuery({
+    queryKey: ["git-commits", sessionId],
+    queryFn: () => client.gitCommits(sessionId),
+    enabled: commitsOpen,
+    retry: false,
+  });
   const commit = useMutation({
     mutationFn: () => client.gitCommit(sessionId, { message: message.trim() }),
     onSuccess: (r) => {
@@ -89,6 +113,42 @@ export function GitBar({ sessionId, title }: { sessionId: string; title: string 
       )}
       <span className="shrink-0">{changed === 0 ? "clean" : `${changed} uncommitted`}</span>
       <div className="ml-auto flex shrink-0 items-center gap-1">
+        <Popover open={commitsOpen} onOpenChange={setCommitsOpen}>
+          <PopoverTrigger asChild>
+            <Button size="xs" variant="ghost">
+              <History /> Commits
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-80 p-0" align="end">
+            <div className="max-h-80 overflow-y-auto p-2">
+              {isNotGitRepo(status.error) || isNotGitRepo(commits.error) ? (
+                <p className="px-2 py-3 text-xs text-muted-foreground">Not a git repository.</p>
+              ) : commits.isLoading ? (
+                <p className="px-2 py-3 text-xs text-muted-foreground">Loading commits…</p>
+              ) : commits.isError ? (
+                <p className="px-2 py-3 text-xs text-destructive">
+                  {commits.error?.message ?? "Failed to load commits"}
+                </p>
+              ) : (commits.data?.commits.length ?? 0) === 0 ? (
+                <p className="px-2 py-3 text-xs text-muted-foreground">No commits yet.</p>
+              ) : (
+                <ul className="space-y-1">
+                  {commits.data?.commits.map((c) => (
+                    <li key={c.sha} className="flex items-start gap-2 rounded px-2 py-1.5 text-xs">
+                      <span className="shrink-0 font-mono text-muted-foreground">
+                        {c.sha.slice(0, 7)}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate" title={c.subject}>
+                        {c.subject}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">{relativeTime(c.date)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </PopoverContent>
+        </Popover>
         <Button
           size="xs"
           variant="ghost"

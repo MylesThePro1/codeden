@@ -85,6 +85,7 @@ const factoryItem = {
   issue: { number: 7, url: "https://github.com/acme/app/issues/7", title: "Crash on save" },
   investigation: null,
   rebuiltFrom: null,
+  alreadyOnBase: null,
   pr: { number: 9, url: "https://github.com/acme/app/pull/9", state: "open" },
   review: null,
 } as unknown as FactoryItem;

@@ -94,6 +94,7 @@ type WorkbenchApi = Pick<
   | "getDiff"
   | "restoreFiles"
   | "gitStatus"
+  | "gitCommits"
   | "gitCommit"
   | "gitPush"
   | "speechSummary"
@@ -881,6 +882,24 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         ],
       }),
     gitCommit: () => delay({ commit: "4f2a91c" }, 400),
+    gitCommits: () =>
+      delay(
+        {
+          commits: [
+            {
+              sha: "4f2a91c000000000000000000000000000000000",
+              subject: "Fix checkout flake",
+              date: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+            },
+            {
+              sha: "3e1b2a0000000000000000000000000000000000",
+              subject: "Add tests",
+              date: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(),
+            },
+          ],
+        },
+        300,
+      ),
     gitPush: () => delay({ remote: "origin", branch: "codeden/fix-checkout-flake" }, 600),
     speechSummary: (text) =>
       delay({
