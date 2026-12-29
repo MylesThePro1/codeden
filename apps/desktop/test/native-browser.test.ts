@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BROWSER_RELAY_SECRET_HEADER } from "@codeden/contracts";
 import { describe, expect, it } from "vitest";
+import { routeKey } from "../src/main/browser/keys";
 import {
   allowViewPermission,
   browserUserAgent,
@@ -14,6 +15,37 @@ import { acceptRelayRequest } from "../src/main/browser/relay-server";
 import { isAllowedBrowserUrl, isExternalOnlyUrl } from "../src/main/browser/urls";
 
 describe("what native views may do", () => {
+  it("forwards Ctrl/Cmd+P from the native view to the app", () => {
+    expect(
+      routeKey(
+        {
+          type: "keyDown",
+          key: "p",
+          code: "KeyP",
+          control: true,
+          meta: false,
+          alt: false,
+          shift: false,
+        },
+        "win32",
+      )?.kind,
+    ).toBe("app");
+    expect(
+      routeKey(
+        {
+          type: "keyDown",
+          key: "p",
+          code: "KeyP",
+          control: false,
+          meta: true,
+          alt: false,
+          shift: false,
+        },
+        "darwin",
+      )?.kind,
+    ).toBe("app");
+  });
+
   it("allows the web, about:blank and data/blob documents; nothing local or internal", () => {
     for (const ok of [
       "http://localhost:5173/",

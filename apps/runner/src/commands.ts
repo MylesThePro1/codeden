@@ -369,21 +369,22 @@ export async function executeCommand(
     }
     case "git.status":
       return gitOps.status(command.cwd);
+    case "git.log":
+      return gitOps.log(command);
     case "git.unpushed":
       return unpushed(command.cwd);
     case "git.diff":
       return gitOps.diff(command);
     case "git.branches":
       return gitOps.branches(command);
-    case "git.log":
-      // #628 implements this in git/ops; the stub keeps the switch total until then.
-      throw new CommandError("unsupported", "git.log is not implemented in this runner version");
     case "git.conflicts":
       return gitOps.mergeConflicts(command);
     case "git.commit":
       return gitOps.commit(command);
     case "git.push":
       return gitOps.push(command);
+    case "git.stash":
+      return gitOps.stash(command);
 
     case "checkpoint.list":
       if (command.settled) await host.settled(command.sessionId);

@@ -17,7 +17,7 @@ export function isWorkspaceBusyError(error: unknown): boolean {
 }
 
 /** The provider's words when it refuses a turn because one is running. */
-export const TURN_RUNNING_TEXT = /turn is already running/i;
+export const TURN_RUNNING_TEXT = /(?:turn is already running|conversation is still running)/i;
 
 /**
  * The runner has no folder at the session's workspace (a worktree removed behind the

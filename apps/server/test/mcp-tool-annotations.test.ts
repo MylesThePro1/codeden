@@ -36,6 +36,10 @@ const AUDIT: Record<string, { does: string; hints: ToolAnnotations }> = {
     hints: W({ openWorld: true }),
   },
   read_group_memory: { does: "reads the group's shared memory", hints: R() },
+  recall_memory: {
+    does: "looks up the project's approved (durable) memory entries",
+    hints: R(),
+  },
   update_group_memory: {
     does: "stages a new entry in the group's shared memory",
     hints: W(),
@@ -211,6 +215,20 @@ describe("MCP tool annotations", () => {
       expect(describeTool(tool).annotations, does).toEqual(hints);
     });
   }
+
+  it("lists claim_paths only to agents, with honest mutation hints", () => {
+    const tool = allTools.find((t) => t.name === "claim_paths");
+    expect(tool).toBeDefined();
+    if (!tool) throw new Error("claim_paths is registered");
+    expect(tool.roles).toEqual(["agent"]);
+    expect(tool.scope).toBe("project");
+    expect(describeTool(tool).annotations).toEqual({
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: false,
+    });
+  });
 
   it("declares every hint explicitly, so none falls back on MCP's defaults", () => {
     for (const tool of allTools) {

@@ -8,6 +8,7 @@ import { type RightTab, useLayoutStore } from "@/stores/layout";
 import { BrowserPanel } from "./browser-panel";
 import { ChildThreadPanel } from "./child-thread-panel";
 import { DetailsPanel } from "./details-panel";
+import { FilesFinderButton } from "./files-finder-button";
 import { GitHubPanel } from "./github-panel";
 import { SystemUsageStrip } from "./system-usage";
 
@@ -77,6 +78,7 @@ export function RightPanel({
             />
           ))}
         </div>
+        <FilesFinderButton />
         <Button
           variant="ghost"
           size="icon-sm"

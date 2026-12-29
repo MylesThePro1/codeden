@@ -34,7 +34,7 @@ Legend for the decisions below:
 | 5 | Blocking `pre_tool` / `turn_start` hooks | `pre_tool` **built** where a provider can enforce it; `turn_start` not built |
 | 6 | Load-aware hook timeouts | **Reject** for now; depends on #175 and nothing is retried |
 | 7 | Hard delete of a durable memory entry | **Owner decision**; reject as specified, a purge design is needed |
-| 8 | Mid-session memory recall tool | **Accept, deferred** |
+| 8 | Mid-session memory recall tool | **Accept, built** (`recall_memory`) |
 | 9 | Owner-level memory across projects | **Reject**; native global memory files already do it |
 | 10 | LSP detection, TypeScript diagnostics, tree-sitter | **Reject** the LSP rail for now; keep the hooks pattern |
 | 11 | Diagnostics read-model | **Accept, built** |
@@ -150,15 +150,16 @@ is `required`.
 
 ### 8. Mid-session memory recall tool
 
-**Accept; defer to a small issue.**
+**Accept, built** as the `recall_memory` tool (`apps/server/src/mcp/tools/memory-recall.ts`).
 
-- The durable entries and their per-project query already exist (`durableForProject`). A
-  read-only tool in the tool registry (`docs/DESIGN.md` §8.3) that returns the matching entries
-  as data would let an agent recall a decision made earlier in the session without restarting.
-- Acceptance: bounded (entries and characters), read-only, labelled as data and never
-  injected as an instruction, no write path, and listed only to roles that may read memory.
-- Not built here: it is a new tool with contracts, role scoping, tests and a decision about
-  which entries are searchable. One issue, one slice.
+- The durable entries and their per-project query already existed (`durableForProject`); the
+  read-only registry tool (`docs/DESIGN.md` §8.3) over them lets an agent or PM recall a
+  decision made earlier in the session without restarting. It filters by an optional text query
+  and kind, caps the answer at 20 entries and 4,000 characters, and is listed only when the
+  caller's project has at least one durable entry.
+- The acceptance holds: bounded, read-only, returned as data with a closing note that entries
+  are background notes and never instructions, no write path, and listed only to the `agent`
+  and `pm` roles of a project with durable memory.
 
 ### 9. Owner-level memory across projects
 

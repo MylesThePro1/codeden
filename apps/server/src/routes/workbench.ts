@@ -2,6 +2,7 @@ import {
   DiffScope,
   GitCommitRequest,
   GitPushRequest,
+  GitStashRequest,
   RestoreFilesRequest,
   SpeechSummaryRequest,
 } from "@codeden/contracts";
@@ -11,7 +12,7 @@ import { jsonBody } from "./validate";
 
 /**
  * Per-session workbench routes under `/api/sessions/:id` (§9, §12.3): checkpoints, turn and
- * session diffs, file restore, and git status/commit/push for the session's worktree.
+ * session diffs, file restore, and git status/commit/push/stash for the session's worktree.
  */
 export function workbenchRoutes(s: AppServices) {
   return new Hono()
@@ -25,11 +26,21 @@ export function workbenchRoutes(s: AppServices) {
       c.json(await s.workbench.restore(c.req.param("id"), c.req.valid("json"))),
     )
     .get("/:id/git/status", async (c) => c.json(await s.workbench.status(c.req.param("id"))))
+    .get("/:id/git/commits", async (c) => {
+      const limit = Number(c.req.query("limit") ?? 20);
+      return c.json(
+        await s.workbench.commits(c.req.param("id"), Number.isFinite(limit) ? limit : 20),
+      );
+    })
     .post("/:id/git/commit", jsonBody(GitCommitRequest), async (c) =>
       c.json(await s.workbench.commit(c.req.param("id"), c.req.valid("json"))),
     )
     .post("/:id/git/push", jsonBody(GitPushRequest), async (c) =>
       c.json(await s.workbench.push(c.req.param("id"), c.req.valid("json"))),
+    )
+    .get("/:id/git/stashes", async (c) => c.json(await s.workbench.stashes(c.req.param("id"))))
+    .post("/:id/git/stash", jsonBody(GitStashRequest), async (c) =>
+      c.json(await s.workbench.stash(c.req.param("id"), c.req.valid("json"))),
     );
 }
 

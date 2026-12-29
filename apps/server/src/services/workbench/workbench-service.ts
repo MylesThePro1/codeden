@@ -2,10 +2,14 @@ import type {
   Checkpoint,
   DiffResult,
   DiffScope,
+  GitCommit,
   GitCommitRequest,
   GitCommitResponse,
+  GitCommitsResponse,
   GitPushRequest,
   GitPushResponse,
+  GitStashList,
+  GitStashRequest,
   GitStatusResponse,
   Project,
   RestoreFilesRequest,
@@ -222,6 +226,41 @@ export class WorkbenchService {
     return { ...result, baseBranch: session.baseBranch };
   }
 
+  async commits(sessionId: string, limit = 20): Promise<GitCommitsResponse> {
+    const session = this.deps.repo.get(sessionId);
+    const cwd = workdir(session);
+    const capped = Math.max(1, Math.min(limit, 20));
+    const runner = this.runner(sessionId);
+    let status: { ahead: number } | null = null;
+    try {
+      status = await runner.request({ name: "git.status", cwd }, GIT_TIMEOUT_MS);
+    } catch {
+      status = null;
+    }
+    const ahead = status?.ahead ?? 0;
+    const baseBranch = session.baseBranch;
+    const fromRef = ahead > 0 && baseBranch ? baseBranch : undefined;
+    const request: { name: "git.log"; cwd: string; limit: number; fromRef?: string } = {
+      name: "git.log",
+      cwd,
+      limit: capped,
+    };
+    if (fromRef) request.fromRef = fromRef;
+    let result: { commits: GitCommit[] };
+    try {
+      result = await runner.request(request, GIT_TIMEOUT_MS);
+    } catch (error) {
+      if (fromRef) {
+        result = await runner
+          .request({ name: "git.log", cwd, limit: capped }, GIT_TIMEOUT_MS)
+          .catch(rethrow);
+      } else {
+        throw error;
+      }
+    }
+    return { commits: result.commits };
+  }
+
   async commit(sessionId: string, req: GitCommitRequest): Promise<GitCommitResponse> {
     const session = this.deps.repo.get(sessionId);
     return this.runner(sessionId)
@@ -248,6 +287,22 @@ export class WorkbenchService {
         },
         GIT_TIMEOUT_MS,
       )
+      .catch(rethrow);
+  }
+
+  /** The session's stashes (`GET /api/sessions/:id/git/stashes`). */
+  async stashes(sessionId: string): Promise<GitStashList> {
+    const session = this.deps.repo.get(sessionId);
+    return this.runner(sessionId)
+      .request({ name: "git.stash", cwd: workdir(session), action: "list" }, GIT_TIMEOUT_MS)
+      .catch(rethrow);
+  }
+
+  /** Push, pop, apply or drop a stash; the answer is the resulting stash list. */
+  async stash(sessionId: string, req: GitStashRequest): Promise<GitStashList> {
+    const session = this.deps.repo.get(sessionId);
+    return this.runner(sessionId)
+      .request({ name: "git.stash", cwd: workdir(session), ...req }, GIT_TIMEOUT_MS)
       .catch(rethrow);
   }
 }

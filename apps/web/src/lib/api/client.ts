@@ -32,8 +32,11 @@ import type {
   GameToolchainResponse,
   GitCommitRequest,
   GitCommitResponse,
+  GitCommitsResponse,
   GitPushRequest,
   GitPushResponse,
+  GitStashList,
+  GitStashRequest,
   GitStatusResponse,
   GpuProbe,
   HandoffSessionRequest,
@@ -490,8 +493,11 @@ export interface CodeDenClient {
   getDiff(sessionId: string, scope: DiffScope): Promise<DiffResult>;
   restoreFiles(sessionId: string, req: RestoreFilesRequest): Promise<RestoreFilesResponse>;
   gitStatus(sessionId: string): Promise<GitStatusResponse>;
+  gitCommits(sessionId: string, limit?: number): Promise<GitCommitsResponse>;
   gitCommit(sessionId: string, req: GitCommitRequest): Promise<GitCommitResponse>;
   gitPush(sessionId: string, req: GitPushRequest): Promise<GitPushResponse>;
+  gitStashes(sessionId: string): Promise<GitStashList>;
+  gitStash(sessionId: string, req: GitStashRequest): Promise<GitStashList>;
   listFiles(sessionId: string): Promise<SessionFileList>;
   readFile(sessionId: string, path: string): Promise<SessionFileContent>;
   searchMentions(sessionId: string, query: string): Promise<MentionCandidate[]>;

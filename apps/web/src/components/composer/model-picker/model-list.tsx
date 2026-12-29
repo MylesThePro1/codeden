@@ -158,6 +158,7 @@ function Row({
   custom,
   blocked,
   service,
+  approvedPaidModels,
   onPick,
   onToggleFavorite,
   onToggleHidden,
@@ -172,14 +173,16 @@ function Row({
   blocked?: boolean;
   /** Name who serves the model, where no heading above the row does. */
   service: boolean;
+  /** Paid models the owner approved (`settings.providers.approvedPaidModels`). */
+  approvedPaidModels?: readonly string[];
   onPick: (row: ModelRow) => void;
   onToggleFavorite?: (row: ModelRow) => void;
   onToggleHidden?: (row: ModelRow) => void;
 }) {
   const { model, provider } = row;
-  const unavailable = modelAvailability(model);
+  const unavailable = modelAvailability(model, provider.id, approvedPaidModels);
   const identity = modelIdentity(model.id, provider.id);
-  const detail = detailText(row, service);
+  const detail = detailText(row, service, approvedPaidModels);
   const title = `${identity.name} (${model.id})`;
   const blockedNote = blocked
     ? " Blocked for this project: it may train on what it is sent (allow open/free models in Settings → General → Model data use to use it)."
@@ -306,6 +309,7 @@ export function ModelList({
   onQueryChange,
   rows,
   groups,
+  approvedPaidModels,
   availability,
   selectedKey,
   highlight,
@@ -331,6 +335,8 @@ export function ModelList({
   rows: ModelRow[];
   /** The same rows under headings; without it they show as one list that names each service. */
   groups?: ModelGroup[];
+  /** Paid models the owner approved (`settings.providers.approvedPaidModels`). */
+  approvedPaidModels?: readonly string[];
   /** Readiness shown on each group heading: the service's own state first, then this tab's. */
   availability?: Availability;
   selectedKey: string | null;
@@ -383,6 +389,7 @@ export function ModelList({
       hidden={isHidden?.(row) ?? false}
       custom={isCustom?.(row) ?? false}
       blocked={isBlocked?.(row) ?? false}
+      approvedPaidModels={approvedPaidModels}
       onPick={onPick}
       onToggleFavorite={onToggleFavorite}
       onToggleHidden={onToggleHidden}

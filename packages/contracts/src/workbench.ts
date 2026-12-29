@@ -224,6 +224,31 @@ export type GitPushRequest = z.infer<typeof GitPushRequest>;
 export const GitPushResponse = z.object({ remote: z.string(), branch: z.string() });
 export type GitPushResponse = z.infer<typeof GitPushResponse>;
 
+/** One commit in a repository's history. */
+export const GitCommit = z.object({
+  sha: z.string(),
+  subject: z.string(),
+  date: z.string(),
+});
+export type GitCommit = z.infer<typeof GitCommit>;
+
+/** `GET /api/sessions/:id/git/commits`. */
+export const GitCommitsResponse = z.object({
+  commits: z.array(GitCommit),
+});
+export type GitCommitsResponse = z.infer<typeof GitCommitsResponse>;
+
+/**
+ * `POST /api/sessions/:id/git/stash`: push, pop, apply or drop a stash by index
+ * (`stash@{n}`). The answer is the resulting stash list (see `GitStashList` in `./runner/commands`).
+ */
+export const GitStashRequest = z.object({
+  action: z.enum(["push", "pop", "apply", "drop"]),
+  index: z.int().nonnegative().optional(),
+  message: z.string().min(1).max(2000).optional(),
+});
+export type GitStashRequest = z.infer<typeof GitStashRequest>;
+
 // ---------------------------------------------------------------------------- terminal
 
 /**

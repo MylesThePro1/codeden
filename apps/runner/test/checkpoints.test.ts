@@ -12,6 +12,7 @@ import {
 } from "../src/git/checkpoints";
 import {
   diff as gitDiff,
+  log as gitLog,
   status as gitStatus,
   mergeConflicts,
   parseMergeTreeConflicts,
@@ -193,6 +194,91 @@ describe("turn checkpoints", () => {
     await import("node:fs/promises").then((fs) => fs.rm(join(dir, "run.sh")));
     await restoreFiles(dir, "s1", 0);
     expect(statSync(join(dir, "run.sh")).mode & 0o111).not.toBe(0);
+  });
+});
+
+describe("git.log", () => {
+  it("returns newest-first commits in a base range with robust metadata and a limit", async () => {
+    const dir = repo({ "README.md": "# demo\n" });
+    sh(dir, "switch", "-qc", "feature");
+    sh(dir, "config", "user.name", "Author | Name");
+    write(dir, "README.md", "# feature 1\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "feature one — café 🚀\n\nbody line");
+    write(dir, "README.md", "# feature 2\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "feature two\nbody line");
+
+    const all = await gitLog({ name: "git.log", cwd: dir, base: "main" });
+    expect(all.base).toBe("main");
+    expect(all.commits.map((commit) => commit.sha)).toEqual([
+      sh(dir, "rev-parse", "HEAD"),
+      sh(dir, "rev-parse", "HEAD^"),
+    ]);
+    expect(all.commits[1]).toMatchObject({
+      shortSha: sh(dir, "rev-parse", "--short", "HEAD^"),
+      subject: "feature one — café 🚀",
+      authorName: "Author | Name",
+      date: new Date(sh(dir, "show", "-s", "--format=%cI", "HEAD^")).toISOString(),
+    });
+    expect(all.commits[1]?.authoredAt).toBe(
+      new Date(sh(dir, "show", "-s", "--format=%aI", "HEAD^")).toISOString(),
+    );
+
+    const limited = await gitLog({ name: "git.log", cwd: dir, base: "main", limit: 1 });
+    expect(limited.commits).toHaveLength(1);
+    expect(limited.commits[0]?.sha).toBe(sh(dir, "rev-parse", "HEAD"));
+
+    const workbenchAlias = await gitLog({
+      name: "git.log",
+      cwd: dir,
+      limit: 1,
+      fromRef: "main",
+      toRef: "HEAD",
+    });
+    expect(workbenchAlias.commits[0]?.sha).toBe(sh(dir, "rev-parse", "HEAD"));
+  });
+
+  it("defaults to 20 commits and works with detached HEAD", async () => {
+    const dir = repo();
+    for (let index = 1; index <= 20; index += 1) {
+      sh(dir, "commit", "--allow-empty", "-q", "-m", `commit ${index}`);
+    }
+
+    const result = await gitLog({ name: "git.log", cwd: dir });
+    expect(result.base).toBeNull();
+    expect(result.commits).toHaveLength(20);
+    expect(result.commits[0]?.subject).toBe("commit 20");
+    expect(result.commits.at(-1)?.subject).toBe("commit 1");
+
+    sh(dir, "checkout", "--detach", "-q");
+    const detached = await gitLog({ name: "git.log", cwd: dir, limit: 1 });
+    expect(detached.commits).toHaveLength(1);
+    expect(detached.commits[0]?.sha).toBe(sh(dir, "rev-parse", "HEAD"));
+  });
+
+  it("returns an empty list for a repository with no commits", async () => {
+    const dir = tempDir("codeden-empty-repo-");
+    repos.push(dir);
+    sh(dir, "init", "-q", "-b", "main");
+
+    await expect(gitLog({ name: "git.log", cwd: dir })).resolves.toEqual({
+      commits: [],
+      base: null,
+    });
+  });
+
+  it("fails with not_a_repo outside a git repository", async () => {
+    const dir = tempDir("codeden-no-git-log-");
+    repos.push(dir);
+    vi.stubEnv("GIT_CEILING_DIRECTORIES", dirname(dir));
+    try {
+      await expect(gitLog({ name: "git.log", cwd: dir })).rejects.toMatchObject({
+        code: "not_a_repo",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 

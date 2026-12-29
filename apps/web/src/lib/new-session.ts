@@ -2,7 +2,8 @@ import {
   type AutonomyLevel,
   type ConflictRecord,
   DEFAULT_CHECK_ROUNDS,
-  isFreeModel,
+  freeModelBlockReason,
+  type ModelInfo,
   type ModelSpeed,
   type ProviderInfo,
   type ReasoningEffort,
@@ -73,6 +74,8 @@ export interface DraftDefaults {
     | undefined;
   /** Settings → Providers → Agent sessions. */
   agent: DefaultAgent | null;
+  /** Paid models the owner approved (`settings.providers.approvedPaidModels`). */
+  approvedPaidModels?: readonly string[];
   /** Settings → Permissions default. */
   defaultAutonomy: AutonomyLevel;
 }
@@ -141,15 +144,19 @@ export function resolveDraftChoice(choice: DraftChoice, defaults: DraftDefaults)
   );
   const fallback = provider?.models.find((m) => m.isDefault) ?? provider?.models[0];
   const rawModel = (mine ? choice.model : null) ?? preset?.model ?? fallback?.id ?? null;
-  // The owner's free-models-only directive: a draft never starts on a paid model (or one whose
-  // free status is unknown) when the provider has a free one; the server enforces it again.
+  // The owner's free-models-only directive: a draft never starts on an unapproved paid model
+  // (or one whose free status is unknown) when the provider has a model that may run; the
+  // server enforces it again.
   const rawEntry =
     provider?.models.find((m) => m.id === rawModel || m.resolvedId === rawModel) ??
     (rawModel === null || rawModel === "default" ? fallback : undefined);
+  const allowed = (m: ModelInfo) =>
+    provider !== undefined &&
+    freeModelBlockReason(m, provider.id, defaults.approvedPaidModels) === null;
   const freeEntry =
-    provider?.models.find((m) => m.isDefault && isFreeModel(m)) ??
-    provider?.models.find((m) => isFreeModel(m));
-  const model = (!rawEntry || !isFreeModel(rawEntry)) && freeEntry ? freeEntry.id : rawModel;
+    provider?.models.find((m) => m.isDefault && allowed(m)) ??
+    provider?.models.find((m) => allowed(m));
+  const model = (!rawEntry || !allowed(rawEntry)) && freeEntry ? freeEntry.id : rawModel;
   const selected =
     provider?.models.find((m) => m.id === model || m.resolvedId === model) ??
     (model === "default" ? fallback : undefined);

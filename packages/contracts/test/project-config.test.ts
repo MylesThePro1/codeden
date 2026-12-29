@@ -4,10 +4,22 @@ import {
   checksOf,
   hookMatches,
   PROJECT_CONFIG_FORMAT,
+  ProjectConfigFile,
   parseProjectConfig,
 } from "../src";
 
 const parse = (value: unknown) => parseProjectConfig(JSON.stringify(value));
+
+describe("BuildCacheEnv", () => {
+  it("keeps the shared Go cache flag over a JSON round trip", () => {
+    const env = BuildCacheEnv.parse({ projectId: "p1", go: true });
+    expect(JSON.parse(JSON.stringify(env))).toEqual({ projectId: "p1", go: true });
+  });
+
+  it("rejects a Go cache flag that is not a boolean", () => {
+    expect(BuildCacheEnv.safeParse({ projectId: "p1", go: "yes" }).success).toBe(false);
+  });
+});
 
 describe("parseProjectConfig", () => {
   it("reads a valid file without problems", () => {
@@ -102,6 +114,29 @@ describe("parseProjectConfig", () => {
     });
   });
 
+  it("reads batchedRetests off by default, and validates it as a boolean", () => {
+    expect(ProjectConfigFile.parse({}).batchedRetests).toBe(false);
+    expect(parse({}).config?.batchedRetests).toBe(false);
+    const on = parse({ batchedRetests: true });
+    expect(on.problems).toEqual([]);
+    expect(on.config?.batchedRetests).toBe(true);
+    const roundTripped = ProjectConfigFile.parse(JSON.parse(JSON.stringify(on.config)));
+    expect(roundTripped.batchedRetests).toBe(true);
+    // A known key: no unknown-key warning.
+    expect(parse({ batchedRetests: false }).problems).toEqual([]);
+    // A typo still gets the nearest known key.
+    expect(parse({ batchedRetest: true }).problems).toEqual([
+      "batchedRetest: unknown key, ignored; did you mean `batchedRetests`?",
+    ]);
+    // A wrong type makes the whole file invalid, as for every other key.
+    for (const bad of ["yes", 1, null, []]) {
+      const result = parse({ batchedRetests: bad, setup: ["pnpm install"] });
+      expect(result.config, String(bad)).toBeNull();
+      expect(result.problems[0], String(bad)).toMatch(/^batchedRetests: .*expected boolean/);
+      expect(result.problems.at(-1), String(bad)).toMatch(/whole file is ignored/);
+    }
+  });
+
   it("describes every key of the format", () => {
     for (const key of [
       "setup",
@@ -118,6 +153,7 @@ describe("parseProjectConfig", () => {
       "hooks",
       "repoMap",
       "doneGate",
+      "batchedRetests",
     ]) {
       expect(PROJECT_CONFIG_FORMAT).toContain(`\`${key}\``);
     }

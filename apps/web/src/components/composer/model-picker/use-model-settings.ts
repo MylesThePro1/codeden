@@ -126,6 +126,11 @@ export function useCustomModels(): {
 
 const NO_IDS: string[] = [];
 
+/** Paid models the owner approved (`settings.providers.approvedPaidModels`). */
+export function useApprovedPaidModels(): readonly string[] {
+  return useSnapshotData((s) => s.settings.providers.approvedPaidModels, NO_IDS);
+}
+
 /**
  * `providers` without the ones turned off in Settings → Providers (`settings.providers.disabled`),
  * so nothing offers them for new work; a service turned off inside one (`servicesOff`) has its

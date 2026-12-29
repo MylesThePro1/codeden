@@ -422,6 +422,25 @@ describe("queued message delivery", () => {
   });
 });
 
+describe("a provider reports that its conversation is still running (#657)", () => {
+  it("queues the follow-up instead of failing it", async () => {
+    const { sessions } = service({
+      status: "idle",
+      send: async () => {
+        throw new RunnerCommandError(
+          "command_failed",
+          "This conversation is still running. Wait for it to finish",
+        );
+      },
+    });
+
+    await expect(
+      sessions.send("s1", { input: input("follow up"), whenBusy: "queue" }, "user"),
+    ).resolves.toEqual({ status: "queued" });
+    expect(texts()).toEqual(["follow up"]);
+  });
+});
+
 describe("a send the runner answers too late (#657)", () => {
   const timeout = () => new RunnerCommandError("timeout", "Runner command session.send timed out");
   let turns = 0;

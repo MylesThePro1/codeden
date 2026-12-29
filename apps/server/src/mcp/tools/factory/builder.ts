@@ -1,5 +1,6 @@
 import {
   cleanLessons,
+  FactoryAlreadyOnBaseReport,
   FactoryAnalysisReport,
   FactoryReproductionReport,
   LESSONS_PER_VERDICT,
@@ -24,6 +25,20 @@ export const factoryReportReproduction = defineTool({
   input: FactoryReproductionReport,
   handler: async (input, { services, sessionId }) =>
     asTool(() => services.factory.reportReproduction(services.sessionRepo.get(sessionId), input)),
+});
+
+/** `factory_report_already_on_base`: a rebuilding builder found the work already on main. */
+export const factoryReportAlreadyOnBase = defineTool({
+  name: "factory_report_already_on_base",
+  description:
+    "Report that the rebuild's change is already present on the default branch, so no replacement pull request is needed. Give a short summary of how you verified it. The factory comments on and closes the pull request being rebuilt and settles the item. Only call this while rebuilding before opening a new pull request.",
+  roles: ["agent"],
+  scope: "session",
+  alwaysLoad: true,
+  isAvailable: forSession((services, id) => services.factory.isBuilder(id)),
+  input: FactoryAlreadyOnBaseReport,
+  handler: async (input, { services, sessionId }) =>
+    asTool(() => services.factory.reportAlreadyOnBase(services.sessionRepo.get(sessionId), input)),
 });
 
 /** `factory_submit_analysis`: the feature pipeline's Analyze step. */

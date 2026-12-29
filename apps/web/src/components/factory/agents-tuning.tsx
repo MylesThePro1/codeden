@@ -18,6 +18,7 @@ import {
   TOO_OLD,
 } from "@/components/composer/model-picker/logic";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
+import { useApprovedPaidModels } from "@/components/composer/model-picker/use-model-settings";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
@@ -455,6 +456,7 @@ export function AgentPicker({
 }) {
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const custom = useSnapshotData((s) => s.settings.models.custom, {});
+  const approvedPaidModels = useApprovedPaidModels();
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
   const chosen = providers.find((p) => p.id === provider);
   const auto = provider === autoValue && !mixed;
@@ -466,6 +468,7 @@ export function AgentPicker({
           chosen,
           model,
           (custom[provider] ?? []).map((m) => m.id),
+          approvedPaidModels,
         );
   return (
     <FactoryRow
