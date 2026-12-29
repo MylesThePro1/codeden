@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ClaimPathsRequest,
   DRAIN_LIMIT_MAX_MIN,
   drainText,
   EventEnvelope,
@@ -194,6 +195,22 @@ describe("factory API contracts (§10.1)", () => {
     const sessionClaim = PathClaim.parse({ ...claim, itemId: undefined });
     expect(sessionClaim.itemId).toBeUndefined();
     expect(PathClaim.parse(JSON.parse(JSON.stringify(sessionClaim)))).toEqual(sessionClaim);
+    const agentClaim = PathClaim.parse({
+      projectId: "p1",
+      itemId: undefined,
+      sessionId: "s1",
+      path: "src/agent.ts",
+      source: "agent",
+      claimedAt: ts,
+    });
+    expect(PathClaim.parse(JSON.parse(JSON.stringify(agentClaim)))).toEqual(agentClaim);
+    expect(ClaimPathsRequest.parse({ action: "claim", paths: ["src/agent.ts"] }).action).toBe(
+      "claim",
+    );
+    expect(ClaimPathsRequest.safeParse({ action: "claim", paths: ["../outside.ts"] }).success).toBe(
+      false,
+    );
+    expect(ClaimPathsRequest.safeParse({ action: "claim", paths: [] }).success).toBe(false);
     expect(
       EventEnvelope.parse({
         seq: 1,

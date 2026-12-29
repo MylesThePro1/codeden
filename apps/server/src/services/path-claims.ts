@@ -9,12 +9,18 @@ import {
   type Session,
 } from "@codeden/contracts";
 import type { EventStore } from "../events/store";
+import { ServiceError } from "./errors";
 import { itemPaths, namedPaths } from "./factory/item-paths";
 import { pathsOverlap } from "./sessions/conflicts";
 
 export interface PathClaimSyncOptions {
   claimReason?: PathClaimReason;
   releaseReason?: PathClaimReason;
+}
+
+export interface SessionPathClaimUpdate {
+  paths: string[];
+  claims: PathClaim[];
 }
 
 /** Issue text used to infer paths for a session started on an issue. */
@@ -69,8 +75,10 @@ export class PathClaims {
 
   /** Reconcile one session's desired claims against the current in-memory set. */
   syncSession(session: Session, options: PathClaimSyncOptions = {}): void {
+    // Agent-owned claims are managed by the `claim_paths` tool, not by the session's desired paths.
     const existing = this.list().filter(
-      (claim) => claim.itemId === undefined && claim.sessionId === session.id,
+      (claim) =>
+        claim.itemId === undefined && claim.sessionId === session.id && claim.source !== "agent",
     );
     const canClaim = sessionClaimLive(session);
     if (!canClaim || !session.projectId) {
@@ -84,6 +92,49 @@ export class PathClaims {
       this.pathsForSession(session),
       existing,
       options,
+    );
+  }
+
+  /** Claim paths explicitly for one agent session, separate from factory item claims. */
+  claimSessionPaths(
+    projectId: string,
+    sessionId: string,
+    paths: readonly string[],
+  ): SessionPathClaimUpdate {
+    const normalized = normalizeClaimPaths(paths);
+    for (const path of normalized) {
+      this.claim(
+        {
+          projectId,
+          sessionId,
+          path,
+          source: "agent",
+          claimedAt: new Date().toISOString(),
+        },
+        "agent_updated",
+      );
+    }
+    return { paths: normalized, claims: this.agentClaims(projectId, sessionId) };
+  }
+
+  /** Release one agent session's matching agent-owned claims; factory claims stay intact. */
+  releaseSessionPaths(
+    projectId: string,
+    sessionId: string,
+    paths: readonly string[],
+  ): SessionPathClaimUpdate {
+    const normalized = normalizeClaimPaths(paths);
+    const wanted = new Set(normalized.map(claimPathKey));
+    for (const claim of this.list(projectId)) {
+      if (claim.sessionId !== sessionId || claim.source !== "agent") continue;
+      if (wanted.has(claimPathKey(claim.path))) this.release(claim, "agent_updated");
+    }
+    return { paths: normalized, claims: this.agentClaims(projectId, sessionId) };
+  }
+
+  private agentClaims(projectId: string, sessionId: string): PathClaim[] {
+    return this.list(projectId).filter(
+      (claim) => claim.sessionId === sessionId && claim.source === "agent",
     );
   }
 
@@ -242,6 +293,36 @@ export class PathClaims {
       },
     ]);
   }
+}
+
+/** Validate, normalize and deduplicate repository-relative claim paths, preserving first-seen order. */
+export function normalizeClaimPaths(paths: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const candidate of paths) {
+    const parsed = FactoryClaimPath.safeParse(candidate);
+    if (!parsed.success) {
+      throw new ServiceError(
+        400,
+        "invalid_claim_path",
+        parsed.error.issues[0]?.message ?? "Expected a relative repository path",
+      );
+    }
+    const normalized = pathKey(parsed.data, { platform: "linux", foldCase: false });
+    const valid = FactoryClaimPath.safeParse(normalized);
+    if (!valid.success) {
+      throw new ServiceError(
+        400,
+        "invalid_claim_path",
+        valid.error.issues[0]?.message ?? "Expected a relative repository path",
+      );
+    }
+    if (!seen.has(valid.data)) {
+      seen.add(valid.data);
+      out.push(valid.data);
+    }
+  }
+  return out;
 }
 
 /** Explicit paths take precedence when they repeat a path inferred from issue text. */

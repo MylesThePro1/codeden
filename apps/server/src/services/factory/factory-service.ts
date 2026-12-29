@@ -1,4 +1,5 @@
 import {
+  type ClaimPathsRequest,
   FACTORY_HOLD_LABEL,
   type FactoryAdmitRequest,
   type FactoryAllowLargeChangeRequest,
@@ -58,6 +59,7 @@ import type { Exec } from "../exec";
 import type { InboxService } from "../inbox-service";
 import type { LocalMove } from "../local-work/move";
 import type { NoticeDraft } from "../orchestration/notices";
+import type { SessionPathClaimUpdate } from "../path-claims";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
 import type { SessionRepo } from "../sessions/repo";
@@ -1081,6 +1083,17 @@ export class FactoryService {
   /** `factory_record_decision`: a decision an unattended agent made instead of asking. */
   recordDecision(session: Session, req: FactoryDecisionRequest) {
     return recordDecision(this.ctx, { projectId: session.projectId, sessionId: session.id }, req);
+  }
+
+  /** `claim_paths`: claim or release one agent session's own path claims. */
+  updatePathClaims(
+    projectId: string,
+    sessionId: string,
+    request: ClaimPathsRequest,
+  ): SessionPathClaimUpdate {
+    return request.action === "claim"
+      ? this.data.pathClaims.claimSessionPaths(projectId, sessionId, request.paths)
+      : this.data.pathClaims.releaseSessionPaths(projectId, sessionId, request.paths);
   }
 
   /** True when nobody answers this session's questions (dark factory PM or factory agent). */

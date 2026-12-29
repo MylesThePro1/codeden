@@ -415,18 +415,31 @@ export const FactoryItem = z.object({
 });
 export type FactoryItem = z.infer<typeof FactoryItem>;
 
-/** One path currently owned by a live work session (factory item or session-owned). */
+/** One path currently owned by a live work session (factory item, session-owned, or agent-owned). */
 export const PathClaim = z.object({
   projectId: Id,
-  /** The factory work item, when the claim belongs to one; session-owned claims leave it out. */
+  /** The factory work item, when the claim belongs to one; session-owned and agent-owned claims leave it out. */
   itemId: Id.optional(),
   sessionId: Id,
   /** Canonical repository-relative path, with `/` separators. */
   path: FactoryClaimPath,
-  source: z.enum(["inferred", "explicit"]),
+  source: z.enum(["inferred", "explicit", "agent"]),
   claimedAt: Timestamp,
 });
 export type PathClaim = z.infer<typeof PathClaim>;
+
+/** `claim_paths`: an agent claims or releases its own repository-relative paths. */
+export const ClaimPathsRequest = z.object({
+  action: z
+    .enum(["claim", "release"])
+    .describe("claim adds the paths to this session's agent-owned claims; release drops them"),
+  paths: z
+    .array(FactoryClaimPath)
+    .min(1)
+    .max(50)
+    .describe("Repository-relative paths, normalized and deduplicated"),
+});
+export type ClaimPathsRequest = z.infer<typeof ClaimPathsRequest>;
 
 /** Why a claim was added to or removed from the in-memory live set. */
 export const PathClaimReason = z.enum([
@@ -439,6 +452,7 @@ export const PathClaimReason = z.enum([
   "pr_merged",
   "project_archived",
   "restart_reconciled",
+  "agent_updated",
 ]);
 export type PathClaimReason = z.infer<typeof PathClaimReason>;
 
