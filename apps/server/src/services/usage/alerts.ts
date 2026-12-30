@@ -127,6 +127,19 @@ const PROVIDER_NAMES: Record<string, string> = {
   pi: "Pi",
 };
 
+const HOUR_MS = 3_600_000;
+
+/**
+ * Rounds a reset time to the nearest hour so the alert id stays stable while a provider reports a
+ * drifting reset. Values a few seconds either side of an hour boundary round to the same hour.
+ */
+function resetWindowId(resetsAt: string | null): string {
+  if (!resetsAt) return "unknown";
+  const ms = Date.parse(resetsAt);
+  if (!Number.isFinite(ms)) return "unknown";
+  return new Date(Math.round(ms / HOUR_MS) * HOUR_MS).toISOString();
+}
+
 /** Alerts for current windows at or above `warnPercent` (or flagged by the provider). */
 export function rateLimitAlerts(windows: RateLimitWindow[], warnPercent: number): AlertSpec[] {
   const out: AlertSpec[] = [];
@@ -139,7 +152,7 @@ export function rateLimitAlerts(windows: RateLimitWindow[], warnPercent: number)
     const limited = w.status === "limited" || (used ?? 0) >= 100;
     const reset = w.resetsAt ? ` It resets ${new Date(w.resetsAt).toUTCString()}.` : "";
     out.push({
-      id: `inbox:usage:limit:${w.provider}:${w.windowId}:${w.resetsAt ?? "unknown"}:${limited ? "limited" : "warning"}`,
+      id: `inbox:usage:limit:${w.provider}:${w.windowId}:${resetWindowId(w.resetsAt)}:${limited ? "limited" : "warning"}`,
       title: limited
         ? `${who} ${w.label.toLowerCase()} limit reached`
         : `${who} ${w.label.toLowerCase()} at ${Math.round(used ?? 0)}%`,
