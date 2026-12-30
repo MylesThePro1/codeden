@@ -148,7 +148,12 @@ export function rowToInbox(r: InboxRow): InboxItem {
 }
 
 export function memoryToRow(e: MemoryEntry): MemoryRow {
-  return { ...e, modelId: e.modelId ?? null, decidedAt: e.decidedAt ?? null };
+  return {
+    ...e,
+    modelId: e.modelId ?? null,
+    decidedAt: e.decidedAt ?? null,
+    skillPath: e.skillPath ?? null,
+  };
 }
 
 export function rowToMemory(r: MemoryRow): MemoryEntry {

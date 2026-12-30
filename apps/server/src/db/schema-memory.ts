@@ -23,6 +23,7 @@ export const memoryEntries = sqliteTable(
     createdAt: text("created_at").notNull(),
     updatedAt: text("updated_at").notNull(),
     decidedAt: text("decided_at"),
+    skillPath: text("skill_path"),
   },
   (t) => [
     index("memory_project_state").on(t.projectId, t.state),

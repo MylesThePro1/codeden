@@ -1,11 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   type ListMemoryQuery,
   type MemoryEntry,
   type MemoryEntryKind,
   type ModelDataPolicy,
   nextFreeModel,
+  PROJECT_SKILL_FILE,
+  PROJECT_SKILLS_DIR,
   type Project,
+  ProjectSkillName,
   type ProviderInfo,
   type RateLimitWindow,
   redactAndCount,
@@ -259,7 +264,12 @@ export class MemoryService {
       const autoApprove = settings.memoryFlush.autoApprove;
       const entries: MemoryEntry[] = fresh.map((p, i) => {
         const ts = new Date(now + i).toISOString();
-        const auto = autoApprove && (p.kind === "fact" || p.kind === "file_pointer");
+        // A skill_suggestion is never auto-approved (decision 284): a skill changes every
+        // later session, so it always waits staged for a person, even with autoApprove on.
+        const auto =
+          autoApprove &&
+          p.kind !== "skill_suggestion" &&
+          (p.kind === "fact" || p.kind === "file_pointer");
         return {
           id: `memory-${randomUUID()}`,
           projectId: project.id,
@@ -276,6 +286,7 @@ export class MemoryService {
           createdAt: ts,
           updatedAt: ts,
           decidedAt: auto ? ts : null,
+          skillPath: null,
         };
       });
       this.deps.store.append(
@@ -468,7 +479,29 @@ export class MemoryService {
 
   /** Promote a staged entry to durable project memory (the distillation step, #84). */
   approve(id: string): MemoryEntry {
-    return this.decide(id, "durable");
+    const entry = this.staged(id);
+    // A skill_suggestion's approval is the one memory approval that also acts on disk
+    // (decision 284): it writes the proposed `.codeden/skills/<name>/SKILL.md` once, inside
+    // the project folder, and records the path on the now-durable entry. Every failure
+    // leaves the entry staged.
+    const skillPath = entry.kind === "skill_suggestion" ? this.writeSuggestedSkill(entry) : null;
+    try {
+      const now = new Date().toISOString();
+      const next: MemoryEntry = {
+        ...entry,
+        state: "durable",
+        decidedAt: now,
+        updatedAt: now,
+        skillPath,
+      };
+      this.save(next);
+      return next;
+    } catch (error) {
+      // The entry stays staged: a saved entry whose file is missing would be memory that
+      // points at nothing. The write itself reported its own failure before this.
+      if (skillPath) this.removeSuggestedSkill(skillPath);
+      throw error;
+    }
   }
 
   /**
@@ -531,12 +564,56 @@ export class MemoryService {
     return entry;
   }
 
-  private decide(id: string, state: "durable" | "rejected"): MemoryEntry {
-    const entry = this.staged(id);
-    const now = new Date().toISOString();
-    const next: MemoryEntry = { ...entry, state, decidedAt: now, updatedAt: now };
-    this.save(next);
-    return next;
+  /**
+   * Write the SKILL.md a staged `skill_suggestion` proposes, once, and return its absolute
+   * path. The entry's text names the skill first (`<name>: <content>`); the name must parse
+   * as a `ProjectSkillName` and no skill of that name may exist yet — otherwise the entry
+   * stays staged and the caller reports why. The content is the rest of the entry's text,
+   * already redacted and capped like every entry.
+   */
+  private writeSuggestedSkill(entry: MemoryEntry): string {
+    const project = this.deps.projects.get(entry.projectId);
+    const proposed = parseSkillSuggestion(entry.text);
+    if (!proposed) {
+      throw conflict(
+        'This skill suggestion does not name a skill. Edit it to start with "name: content" — for example "release-check: the steps to check before a release" — then approve it again.',
+        "memory_skill_name_missing",
+      );
+    }
+    const name = ProjectSkillName.safeParse(proposed.name);
+    if (!name.success) {
+      throw conflict(
+        `"${proposed.name}" is not a valid skill name: use letters, digits, dots, dashes or underscores, at most 64 characters. Edit the entry and approve it again; nothing was written.`,
+        "memory_skill_name_invalid",
+      );
+    }
+    const dir = join(project.path, PROJECT_SKILLS_DIR, name.data);
+    const file = join(dir, PROJECT_SKILL_FILE);
+    if (existsSync(file)) {
+      throw conflict(
+        `A project skill "${name.data}" already exists (${file}); approving this suggestion would overwrite it. Edit the entry to propose another name, or reject it.`,
+        "memory_skill_exists",
+      );
+    }
+    try {
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(file, proposed.content, "utf8");
+    } catch (error) {
+      throw conflict(
+        `Writing the skill file failed: ${errorMessage(error)}. The entry stays staged; fix the problem and approve it again.`,
+        "memory_skill_write_failed",
+      );
+    }
+    return file;
+  }
+
+  /** Undo a skill write whose entry could not be promoted (the entry stays staged). */
+  private removeSuggestedSkill(file: string): void {
+    try {
+      rmSync(file);
+    } catch {
+      // Best effort: the file is inside the project's skills folder either way.
+    }
   }
 
   private save(entry: MemoryEntry): void {
@@ -549,11 +626,12 @@ export class MemoryService {
 /** How the flush asks the utility model to distil: one tagged bullet per durable fact. */
 const FLUSH_SYSTEM = [
   "You distil durable project knowledge from a coding session transcript, for memory that later sessions in the same project will recall.",
-  "Reply with only bullet lines, one per durable item, in exactly this form: `- decision: <what was decided>`, `- fact: <a lasting fact about the project, its build or its tools>`, `- open_thread: <work left unfinished or a problem still open>`, or `- file_pointer: <where something important lives>`.",
-  "Include only what a future session would need and cannot cheaply rediscover: decisions and why, build/test/tool facts, open threads, and file pointers. Leave out transient progress, chit-chat and anything the transcript does not show. Never include secrets, tokens or credentials. No preamble, no closing remarks.",
+  "Reply with only bullet lines, one per durable item, in exactly this form: `- decision: <what was decided>`, `- fact: <a lasting fact about the project, its build or its tools>`, `- open_thread: <work left unfinished or a problem still open>`, `- file_pointer: <where something important lives>`, or at most one `- skill_suggestion: <name>: <what the skill should do>` when the transcript shows a repeatable workflow worth turning into a project skill.",
+  "A skill_suggestion's content names the proposed skill first, then what it should contain; it is staged for review and nothing is written until a person approves it. Include only what a future session would need and cannot cheaply rediscover: decisions and why, build/test/tool facts, open threads, file pointers, and at most one skill suggestion. Leave out transient progress, chit-chat and anything the transcript does not show. Never include secrets, tokens or credentials. No preamble, no closing remarks.",
 ].join(" ");
 
-const KIND_LINE = /^\s*(?:[-*•]\s*)?(decision|fact|open[-_ ]thread|file[-_ ]pointer)\s*:\s*(.+)$/i;
+const KIND_LINE =
+  /^\s*(?:[-*•]\s*)?(decision|fact|open[-_ ]thread|file[-_ ]pointer|skill[-_ ]suggestion|skill)\s*:\s*(.+)$/i;
 const BULLET_LINE = /^\s*[-*•]\s+(.+)$/;
 
 /** Parse the model's answer into capped, deduped, secret-redacted entries (most kinds first). */
@@ -563,12 +641,19 @@ export function parseFlushAnswer(
 ): Array<{ kind: MemoryEntryKind; text: string }> {
   const seen = new Set<string>();
   const out: Array<{ kind: MemoryEntryKind; text: string }> = [];
+  let suggestion = false;
   for (const line of text.split("\n")) {
     if (out.length >= caps.maxEntriesPerFlush) break;
     const tagged = KIND_LINE.exec(line);
     const kind = tagged ? normalizeKind(tagged[1] ?? "") : BULLET_LINE.test(line) ? "fact" : null;
     const raw = tagged ? (tagged[2] ?? "") : (BULLET_LINE.exec(line)?.[1] ?? "");
     if (!kind || !raw.trim()) continue;
+    // At most one skill suggestion per flush (decision 284): a repeatable workflow is one
+    // proposal, not a list; further suggestions are dropped like any other surplus.
+    if (kind === "skill_suggestion") {
+      if (suggestion) continue;
+      suggestion = true;
+    }
     const cleaned = redactAndCount(raw.replace(/\s+/g, " ").trim()).text.slice(
       0,
       caps.maxEntryChars,
@@ -603,5 +688,30 @@ function normalizeKind(raw: string): MemoryEntryKind {
   if (k === "open_thread") return "open_thread";
   if (k === "file_pointer") return "file_pointer";
   if (k === "decision") return "decision";
+  if (k === "skill_suggestion" || k === "skill") return "skill_suggestion";
   return "fact";
+}
+
+/**
+ * Split a `skill_suggestion` entry's text into the proposed skill's name and content: the
+ * text names the skill first, `name: content` (the flush's own form), with a bare
+ * `name — content` or a leading markdown heading accepted too. Null when no name can be
+ * read; the entry then stays staged with a visible error on approval.
+ */
+export function parseSkillSuggestion(text: string): { name: string; content: string } | null {
+  const lines = text.split("\n");
+  const first = lines.findIndex((l) => l.trim());
+  if (first < 0) return null;
+  const m =
+    /^\s*(?:#{1,6}\s*)?\**\s*([A-Za-z0-9][A-Za-z0-9._ -]{0,63}?)\s*\**\s*(?::|—|--)\s*(.*)$/.exec(
+      lines[first] ?? "",
+    );
+  const name = m?.[1]?.trim().replace(/\s+/g, "-").toLowerCase();
+  if (!name || !m) return null;
+  const rest = lines
+    .slice(first + 1)
+    .join("\n")
+    .trim();
+  const content = [m[2]?.trim(), rest].filter(Boolean).join("\n");
+  return { name, content };
 }
