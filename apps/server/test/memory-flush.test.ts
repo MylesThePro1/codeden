@@ -1,4 +1,9 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { PROJECT_SKILLS_DIR } from "@codeden/contracts";
 import { describe, expect, it, vi } from "vitest";
+import { listProjectSkills } from "../src/services/agent-config/project-skills";
+import { parseFlushAnswer, parseSkillSuggestion } from "../src/services/memory/memory-service";
 import {
   createMemoryEnv,
   fakeInfo,
@@ -24,6 +29,8 @@ const DISTILLED = [
   "- open_thread: The Gradle daemon still leaks memory on CI.",
   "- file_pointer: Build incantations live in docs/build.md.",
 ].join("\n");
+
+const DISTILLED_LINES = DISTILLED.split("\n");
 
 function longSession(env: MemoryEnv): string {
   const id = env.newSession();
@@ -374,6 +381,303 @@ describe("pre-compaction memory flush (#84)", () => {
       expect(staged).toHaveLength(3);
       expect(staged.every((e) => e.text.length <= 50)).toBe(true);
       expect(staged[0]?.inputChars).toBeLessThanOrEqual(24_000);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("stages a skill suggestion and writes nothing until a person approves it", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () =>
+        [
+          ...DISTILLED_LINES,
+          "- skill_suggestion: release-check: the steps to check before a release, in order.",
+        ].join("\n");
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      const suggestion = staged.find((e) => e.kind === "skill_suggestion");
+      expect(suggestion?.text).toContain("release-check");
+      expect(suggestion?.skillPath).toBeNull();
+      // Staged only: no file exists anywhere in the project's skills folder.
+      expect(existsSync(join(env.env.githubProject.path, PROJECT_SKILLS_DIR))).toBe(false);
+      expect(listProjectSkills(env.env.githubProject.path)).toEqual([]);
+      // The inbox notice shows the suggestion like every other staged entry.
+      const notice = env.env.inbox
+        .list({ projectId: env.env.githubProject.id })
+        .find((i) => /memory/i.test(i.title));
+      expect(notice?.body).toContain("[skill_suggestion]");
+
+      // Rejecting it writes nothing either.
+      env.memory.reject(suggestion?.id ?? "");
+      expect(existsSync(join(env.env.githubProject.path, PROJECT_SKILLS_DIR))).toBe(false);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("parses every skill_suggestion spelling, keeps one suggestion per flush and keeps the caps", () => {
+    const caps = { maxEntriesPerFlush: 8, maxEntryChars: 500 };
+    // All spellings normalise; per flush only the first suggestion is kept (decision 284),
+    // and the other kinds are untouched.
+    expect(
+      parseFlushAnswer(
+        [
+          "- skill_suggestion: alpha: first spelling.",
+          "* skill-suggestion: beta: second spelling.",
+          "- skill: gamma: shortest spelling.",
+          "- Skill: delta: case does not matter.",
+          "- decision: something else entirely.",
+        ].join("\n"),
+        caps,
+      ),
+    ).toEqual([
+      { kind: "skill_suggestion", text: "alpha: first spelling." },
+      { kind: "decision", text: "something else entirely." },
+    ]);
+    // A bullet with no kind tag stays a fact, as before.
+    expect(parseFlushAnswer("- just a fact without a tag", caps)).toEqual([
+      { kind: "fact", text: "just a fact without a tag" },
+    ]);
+    // At most one suggestion per flush (decision 284); the first proposal wins.
+    expect(
+      parseFlushAnswer(
+        "- decision: keep me.\n- skill_suggestion: first: wins.\n- skill: second: dropped.",
+        caps,
+      ),
+    ).toEqual([
+      { kind: "decision", text: "keep me." },
+      { kind: "skill_suggestion", text: "first: wins." },
+    ]);
+    // The one-suggestion cap holds even where the entry cap would allow more, and the entry
+    // cap itself is untouched.
+    expect(
+      parseFlushAnswer(
+        Array.from({ length: 10 }, (_, i) => `- skill_suggestion: n${i}: content ${i}.`).join("\n"),
+        { maxEntriesPerFlush: 2, maxEntryChars: 50 },
+      ),
+    ).toHaveLength(1);
+    expect(
+      parseFlushAnswer(
+        Array.from({ length: 10 }, (_, i) => `- fact: plain fact number ${i}.`).join("\n"),
+        { maxEntriesPerFlush: 2, maxEntryChars: 50 },
+      ),
+    ).toHaveLength(2);
+    expect(
+      parseFlushAnswer(`- skill_suggestion: name: ${"x".repeat(200)}`, {
+        maxEntriesPerFlush: 8,
+        maxEntryChars: 50,
+      })[0]?.text.length,
+    ).toBeLessThanOrEqual(50);
+  });
+
+  it("parses a proposed skill name and content out of a suggestion's text", () => {
+    expect(parseSkillSuggestion("release-check: the steps to check before a release.")).toEqual({
+      name: "release-check",
+      content: "the steps to check before a release.",
+    });
+    // Spaces in the proposed name become dashes; case is lowered; markdown trimmings go.
+    expect(parseSkillSuggestion("## Release Check — the steps to check before a release.")).toEqual(
+      {
+        name: "release-check",
+        content: "the steps to check before a release.",
+      },
+    );
+    expect(parseSkillSuggestion("**build_docs**: how to build the docs site.")).toEqual({
+      name: "build_docs",
+      content: "how to build the docs site.",
+    });
+    // Content may continue on later lines; the first line names the skill.
+    expect(parseSkillSuggestion("tidy-up:\nstep one\nstep two")).toEqual({
+      name: "tidy-up",
+      content: "step one\nstep two",
+    });
+    expect(parseSkillSuggestion("tidy-up: step one\nstep two")).toEqual({
+      name: "tidy-up",
+      content: "step one\nstep two",
+    });
+    // No readable name: null (the approval then refuses, leaving the entry staged).
+    expect(parseSkillSuggestion("just some words, no separator")).toBeNull();
+    expect(parseSkillSuggestion(".hidden: starts with a dot")).toBeNull();
+  });
+
+  it("never auto-approves a skill suggestion, even with autoApprove on", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.settings.update({ memoryFlush: { enabled: true, autoApprove: true } });
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () =>
+        [
+          ...DISTILLED_LINES,
+          "- skill_suggestion: release-check: the steps to check before a release, in order.",
+        ].join("\n");
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+
+      // Facts and file pointers promote; the skill suggestion waits staged (decision 284),
+      // and no file was written either.
+      expect(env.memory.durableForProject(env.env.githubProject.id).map((e) => e.kind)).toEqual([
+        "fact",
+        "file_pointer",
+      ]);
+      expect(
+        env.memory
+          .list({ projectId: env.env.githubProject.id, state: "staged" })
+          .map((e) => e.kind),
+      ).toEqual(["decision", "open_thread", "skill_suggestion"]);
+      expect(existsSync(join(env.env.githubProject.path, PROJECT_SKILLS_DIR))).toBe(false);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("approving a skill suggestion writes the SKILL.md once and records its path", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () =>
+        [
+          ...DISTILLED_LINES,
+          "- skill_suggestion: release-check: the steps to check before a release, in order.",
+        ].join("\n");
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      const suggestion = staged.find((e) => e.kind === "skill_suggestion");
+      if (!suggestion) throw new Error("expected a staged skill_suggestion");
+
+      const approved = env.memory.approve(suggestion.id);
+      expect(approved.state).toBe("durable");
+      const skillFile = join(
+        env.env.githubProject.path,
+        PROJECT_SKILLS_DIR,
+        "release-check",
+        "SKILL.md",
+      );
+      expect(approved.skillPath).toBe(skillFile);
+      expect(existsSync(skillFile)).toBe(true);
+      // listProjectSkills sees it, so the composer's `/` menu picks it up.
+      const skills = listProjectSkills(env.env.githubProject.path);
+      expect(skills.map((s) => s.name)).toEqual(["release-check"]);
+      expect(skills[0]?.file).toBe(skillFile);
+      // Exactly one file, written once: approving again is refused (it is durable now).
+      expect(() => env.memory.approve(suggestion.id)).toThrow();
+      expect(existsSync(skillFile)).toBe(true);
+
+      // Rejecting (retracting) the approved suggestion removes nothing from disk: the file
+      // the person approved stays; only the memory entry is dropped.
+      const retracted = env.memory.reject(approved.id);
+      expect(retracted.state).toBe("rejected");
+      expect(existsSync(skillFile)).toBe(true);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("refuses an invalid skill name without writing anything", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () =>
+        [
+          ...DISTILLED_LINES,
+          "- skill_suggestion: this proposed name is far too long to be a skill name because it goes past the sixty-four character limit: more text here.",
+        ].join("\n");
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      const suggestion = staged.find((e) => e.kind === "skill_suggestion");
+      if (!suggestion) throw new Error("expected a staged skill_suggestion");
+      // The approval is refused with a visible reason (the text names no valid skill), the
+      // entry stays staged, and no file exists under the project's skills folder.
+      expect(() => env.memory.approve(suggestion.id)).toThrow(/does not name a skill/i);
+      expect(env.memory.get(suggestion.id).state).toBe("staged");
+      expect(env.memory.get(suggestion.id).skillPath).toBeNull();
+      expect(existsSync(join(env.env.githubProject.path, PROJECT_SKILLS_DIR))).toBe(false);
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("refuses a skill suggestion whose name already exists, without overwriting it", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () =>
+        [
+          ...DISTILLED_LINES,
+          "- skill_suggestion: release-check: the steps to check before a release, in order.",
+        ].join("\n");
+      // The skill already exists from an earlier approval.
+      const existing = join(
+        env.env.githubProject.path,
+        PROJECT_SKILLS_DIR,
+        "release-check",
+        "SKILL.md",
+      );
+      mkdirSync(join(existing, ".."), { recursive: true });
+      writeFileSync(existing, "# The original", "utf8");
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      const suggestion = staged.find((e) => e.kind === "skill_suggestion");
+      if (!suggestion) throw new Error("expected a staged skill_suggestion");
+
+      expect(() => env.memory.approve(suggestion.id)).toThrow(/already exists/);
+      expect(env.memory.get(suggestion.id).state).toBe("staged");
+      // The original file is untouched.
+      expect(readFileSync(existing, "utf8")).toBe("# The original");
+    } finally {
+      await env.close();
+    }
+  });
+
+  it("leaves the entry staged with a visible error when the skill write fails", async () => {
+    const env = createMemoryEnv();
+    try {
+      const session = longSession(env);
+      env.enableFlush();
+      env.setUtilityModel("fake", "fake-1");
+      env.oneShotReply = () =>
+        [
+          ...DISTILLED_LINES,
+          "- skill_suggestion: release-check: the steps to check before a release, in order.",
+        ].join("\n");
+      // A file occupies the skills folder's own path, so creating the skill's folder under
+      // it fails on this platform.
+      mkdirSync(join(env.env.githubProject.path, ".codeden"), { recursive: true });
+      writeFileSync(
+        join(env.env.githubProject.path, PROJECT_SKILLS_DIR),
+        "a file, not a folder",
+        "utf8",
+      );
+
+      await env.sessions.compact(session);
+      await until(() => env.repo.get(session).status === "idle");
+      const staged = env.memory.list({ projectId: env.env.githubProject.id, state: "staged" });
+      const suggestion = staged.find((e) => e.kind === "skill_suggestion");
+      if (!suggestion) throw new Error("expected a staged skill_suggestion");
+
+      expect(() => env.memory.approve(suggestion.id)).toThrow(/failed/i);
+      expect(env.memory.get(suggestion.id).state).toBe("staged");
+      expect(env.memory.get(suggestion.id).skillPath).toBeNull();
     } finally {
       await env.close();
     }

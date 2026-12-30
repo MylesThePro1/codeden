@@ -10,7 +10,13 @@ import { ModelDataPolicy } from "./provider";
  */
 
 /** What a memory entry remembers. */
-export const MemoryEntryKind = z.enum(["decision", "fact", "open_thread", "file_pointer"]);
+export const MemoryEntryKind = z.enum([
+  "decision",
+  "fact",
+  "open_thread",
+  "file_pointer",
+  "skill_suggestion",
+]);
 export type MemoryEntryKind = z.infer<typeof MemoryEntryKind>;
 
 /** Staged: distilled, waiting for review. Durable: approved project memory. Rejected: dropped. */
@@ -45,6 +51,12 @@ export const MemoryEntry = z.object({
   updatedAt: Timestamp,
   /** When a staged entry was approved (durable) or rejected; null while staged. */
   decidedAt: Timestamp.nullable(),
+  /**
+   * For an approved `skill_suggestion` (decision 284): the absolute path of the `SKILL.md` the approval
+   * wrote, once, inside the project folder. Null while staged (nothing is written before a
+   * person approves) and for every other kind.
+   */
+  skillPath: z.string().nullable().default(null),
 });
 export type MemoryEntry = z.infer<typeof MemoryEntry>;
 
@@ -75,9 +87,10 @@ export const MemoryFlushSettings = z.object({
    * Promote some flushed entries straight to durable memory without a review step. Off by
    * default, and worth turning on only when manual approvals become the fatigue the flush was
    * meant to remove: even then only low-risk kinds (`fact`, `file_pointer`) auto-approve —
-   * `decision` and `open_thread` entries always wait staged for a person. Auto-approved
-   * entries are still shown in the inbox and can be rejected (retracted) there; nothing
-   * auto-acts invisibly.
+   * `decision` and `open_thread` entries always wait staged for a person, and a
+   * `skill_suggestion` does too (a skill changes every later session, so it always needs a
+   * person, decision 284). Auto-approved entries are still shown in the inbox and can be rejected
+   * (retracted) there; nothing auto-acts invisibly.
    */
   autoApprove: z.boolean().default(false),
   /**

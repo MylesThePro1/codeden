@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "687d1409-69d1-43cf-9816-af7921f28c66",
+  "id": "8af0fd8f-a946-4e59-a53b-2743abac8f61",
   "prevIds": [
-    "cdf98996-9c54-4c6a-bc76-8eb8e2e045fb"
+    "687d1409-69d1-43cf-9816-af7921f28c66"
   ],
   "ddl": [
     {
@@ -3473,6 +3473,16 @@
     {
       "table": "memory_entries",
       "name": "decided_at",
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "entityType": "columns"
+    },
+    {
+      "table": "memory_entries",
+      "name": "skill_path",
       "type": "text",
       "notNull": false,
       "autoincrement": false,

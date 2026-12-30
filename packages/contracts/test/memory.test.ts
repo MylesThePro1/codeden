@@ -36,6 +36,7 @@ const entry = {
   createdAt: "2026-12-14T10:00:00.000Z",
   updatedAt: "2026-12-14T10:00:00.000Z",
   decidedAt: null,
+  skillPath: null,
 };
 
 // #84: staged/durable project memory flushed before compaction.
@@ -51,6 +52,21 @@ describe("memory entries (#84)", () => {
     expect(MemoryEntry.safeParse({ ...entry, kind: "diary" }).success).toBe(false);
     expect(MemoryEntry.safeParse({ ...entry, state: "approved" }).success).toBe(false);
     expect(MemoryEntry.safeParse({ ...entry, text: "" }).success).toBe(false);
+  });
+
+  it("accepts skill_suggestion (decision 284) and defaults skillPath to null", () => {
+    const suggestion = roundTrip(MemoryEntry, { ...entry, kind: "skill_suggestion" });
+    expect(suggestion.skillPath).toBeNull();
+    expect(MemoryEntry.parse({ ...entry }).skillPath).toBeNull();
+    expect(
+      roundTrip(MemoryEntry, {
+        ...entry,
+        kind: "skill_suggestion",
+        state: "durable",
+        decidedAt: entry.createdAt,
+        skillPath: "E:\\proj\\.codeden\\skills\\release-check\\SKILL.md",
+      }).skillPath,
+    ).toContain("release-check");
   });
 
   it("round-trips the memory.entry event and the list query", () => {
