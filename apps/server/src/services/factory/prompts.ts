@@ -216,8 +216,14 @@ function analyzeStep(item: FactoryItem, plain: boolean): string {
     "**Analyze** (step 1): don't assume the request is valid, or still missing.",
     ...(asked
       ? [
-          `A person reviewed an earlier spec for this work and asked for changes: <feedback>${asked}</feedback>`,
-          "Write the spec to address them.",
+          "Current spec:",
+          item.investigation?.details?.trim() || "(no spec on record)",
+          "",
+          "Current acceptance criteria:",
+          ...item.acceptanceCriteria.map((criterion) => `- ${criterion}`),
+          "",
+          `A person reviewed this spec and asked for changes: <feedback>${asked}</feedback>`,
+          "Revise the spec and criteria to address the feedback.",
         ]
       : []),
     "- Check whether it already exists or can already be done; write and run a small probe if that settles it.",
@@ -239,7 +245,9 @@ function analyzeStep(item: FactoryItem, plain: boolean): string {
  */
 function featureStep(item: FactoryItem, plain = false): string {
   if (item.specApproval?.state === "pending") return SPEC_PENDING_STEP;
-  return item.investigation && !specFeedback(item)
+  return item.investigation &&
+    !specFeedback(item) &&
+    item.specApproval?.state !== "changes_requested"
     ? implementStep(item, plain)
     : analyzeStep(item, plain);
 }
