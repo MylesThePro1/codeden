@@ -63,6 +63,8 @@ interface Program {
   isElsewhere?: boolean;
   /** The shell that starts it goes on, or has ended before anybody looks. */
   shell?: "stays" | "ends";
+  /** Wait before starting it, to cover a child spawned between tree snapshots. */
+  startAfterMs?: number;
 }
 
 /**
@@ -74,7 +76,7 @@ const note = (as: string) =>
 
 /** The code that starts a program and notes its pid under its key. */
 function starting(cwd: string, key: string, program: Program): string {
-  const { name, args = [], file, isElsewhere, shell } = program;
+  const { name, args = [], file, isElsewhere, shell, startAfterMs } = program;
   const run = (exe: string, given: string, at = "process.cwd()") =>
     `require("child_process").spawn(${exe}, ${given}, { cwd: ${at}, stdio: "ignore", detached: true, windowsHide: true }).unref();`;
   const code = `${note(key)}${IDLE}`;
@@ -84,9 +86,11 @@ function starting(cwd: string, key: string, program: Program): string {
     : JSON.stringify(["-e", code, "--", ...args]);
   const exe = name ? JSON.stringify(called(name)) : "process.execPath";
   const start = run(exe, given, isElsewhere ? 'require("os").tmpdir()' : undefined);
-  if (!shell) return start;
+  const later =
+    startAfterMs === undefined ? start : `setTimeout(() => { ${start} }, ${startAfterMs});`;
+  if (!shell) return later;
   const goesOn = shell === "stays" ? `${note(`${key}-shell`)}${IDLE}` : "";
-  return run("process.execPath", JSON.stringify(["-e", `${start}${goesOn}`]));
+  return run("process.execPath", JSON.stringify(["-e", `${later}${goesOn}`]));
 }
 
 interface Standin {
@@ -104,6 +108,12 @@ interface Standin {
   command?: { text: string; isEnded: boolean; programs: Record<string, Program> };
   /** It was told to start an MCP server, which ignores that the agent is gone. */
   hasTools?: boolean;
+  /** The provider event stream ends before the agent process exits naturally. */
+  endsEventsAfterMs?: number;
+  /** The agent exits naturally, ending its provider session without an explicit stop. */
+  endsNaturallyAfterMs?: number;
+  /** The provider event stream fails while the agent is still running. */
+  failsEventsAfterMs?: number;
 }
 
 /** Sessions of a stand-in for an agent, the way a provider hosts one. */
@@ -141,7 +151,8 @@ function hostOf({ onTestFinished }: Finished, standin: Standin) {
     const agent = `${all(standin.programs).join("")}${tools}
       ${note("agent")}${IDLE}
       ${runs}
-      ${endsAfterMs === null ? "" : `process.stdin.on("end", () => setTimeout(() => process.exit(0), ${endsAfterMs}));`}`;
+      ${endsAfterMs === null ? "" : `process.stdin.on("end", () => setTimeout(() => process.exit(0), ${endsAfterMs}));`}
+      ${standin.endsNaturallyAfterMs === undefined ? "" : `setTimeout(() => process.exit(0), ${standin.endsNaturallyAfterMs});`}`;
     const child = spawn(process.execPath, ["-e", agent], {
       cwd,
       env: { ...process.env, NOTES: cwd },
@@ -154,6 +165,28 @@ function hostOf({ onTestFinished }: Finished, standin: Standin) {
     const queue: AgentEvent[] = [];
     let wake = () => {};
     let isOver = false;
+    let failure: Error | undefined;
+    let failTimer: NodeJS.Timeout | undefined;
+    let endTimer: NodeJS.Timeout | undefined;
+    if (standin.endsEventsAfterMs !== undefined) {
+      endTimer = setTimeout(() => {
+        isOver = true;
+        wake();
+      }, standin.endsEventsAfterMs);
+    }
+    if (standin.failsEventsAfterMs !== undefined) {
+      failTimer = setTimeout(() => {
+        failure = new Error("provider event stream crashed");
+        isOver = true;
+        wake();
+      }, standin.failsEventsAfterMs);
+    }
+    if (standin.endsNaturallyAfterMs !== undefined) {
+      child.once("exit", () => {
+        isOver = true;
+        wake();
+      });
+    }
     const say = (...said: unknown[]) => {
       queue.push(...(said as AgentEvent[]));
       wake();
@@ -165,8 +198,10 @@ function hostOf({ onTestFinished }: Finished, standin: Standin) {
           for (;;) {
             const next = queue.shift();
             if (next) yield next;
-            else if (isOver) return;
-            else
+            else if (isOver) {
+              if (failure) throw failure;
+              return;
+            } else
               await new Promise<void>((resolve) => {
                 wake = resolve;
               });
@@ -200,6 +235,8 @@ function hostOf({ onTestFinished }: Finished, standin: Standin) {
         say({ type: "item.completed", ...at, item }, { type: "turn.interrupted", ...at });
       },
       close: async () => {
+        clearTimeout(failTimer);
+        clearTimeout(endTimer);
         isOver = true;
         wake();
         child.stdin.end();
@@ -459,6 +496,25 @@ describe.concurrent("what a stop ends of what the agent started", { timeout: 60_
     expect(isAlive(pid)).toBe(true);
     const rows = await endThenList([{ pid, startedAt }]);
     expect([isAlive(pid), rows.some((r) => r.pid === pid)]).toEqual([false, false]);
+  });
+});
+
+describe("session completion cleanup", { timeout: 60_000 }, () => {
+  it("ends worktree programs when a session completes or its provider stream crashes", async (test) => {
+    for (const [id, standin] of [
+      ["natural", { endsEventsAfterMs: 1_000, endsNaturallyAfterMs: 1_800 }],
+      ["crashed", { failsEventsAfterMs: 1_500 }],
+    ] as const) {
+      const { host, start } = hostOf(test, {
+        endsAfterMs: null,
+        programs: { server: { shell: "stays", startAfterMs: 700 } },
+        ...standin,
+      });
+      const { opening, pids } = await start(id);
+      await opening;
+      await waitUntil(() => host.list().length === 0, 30_000);
+      expect(alive(pids)).toEqual([]);
+    }
   });
 });
 

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { isSameStart } from "./end";
 import type { ProcessRow } from "./inside";
 import { killTree } from "./tree";
 
@@ -22,13 +23,14 @@ export function buildDaemonKind(row: ProcessRow): BuildDaemon["kind"] | null {
   return null;
 }
 
-/** The build daemons among `pids` (the processes a session started), in table order. */
+/** The build daemons among `owned` (the processes a session started), in table order. */
 export function buildDaemonsIn(
   rows: readonly ProcessRow[],
-  pids: ReadonlySet<number>,
+  owned: ReadonlyMap<number, number>,
 ): BuildDaemon[] {
   return rows.flatMap((row) => {
-    if (!pids.has(row.pid)) return [];
+    const startedAt = owned.get(row.pid);
+    if (startedAt === undefined || !isSameStart(row.startedAt, startedAt)) return [];
     const kind = buildDaemonKind(row);
     return kind ? [{ pid: row.pid, kind }] : [];
   });
@@ -92,8 +94,8 @@ export interface StopBuildDaemonsOptions {
   cwd: string;
   /** The process table after the session stopped. */
   rows: readonly ProcessRow[];
-  /** Processes the session started (its runner descendants and what its stop cut off). */
-  owned: ReadonlySet<number>;
+  /** Processes the session started (pid and start time, so reused ids are never its own). */
+  owned: ReadonlyMap<number, number>;
   log?: (message: string) => void;
   /** Reads the daemon states (tests). */
   status?: (cwd: string) => Promise<string | null>;

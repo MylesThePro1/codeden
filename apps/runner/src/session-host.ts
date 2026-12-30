@@ -282,6 +282,7 @@ export class SessionHost {
         args: args.map(expanded),
       })),
       changed: () => this.saveAgents(),
+      stopIdleBuildDaemons: (owned) => this.endBuildDaemons(agent, owned),
       // The same session's next agent too, which may have been started while this one was ended.
       spared: () => [...(spared?.() ?? []), ...pidsOf(this.agents().filter((a) => a !== agent))],
     });
@@ -846,7 +847,7 @@ export class SessionHost {
         ?.release(sessionId)
         .catch(() => undefined);
     }
-    if (seen) void this.endBuildDaemons(agent, seen);
+    await this.endBuildDaemons(agent, mergeOwned(seen, agent.ownedBuildDaemons));
     if (this.stopping.get(sessionId) === agent) this.stopping.delete(sessionId);
     // The session of this agent, never the one that a message started again meanwhile.
     const now = this.sessions.get(sessionId);
@@ -856,24 +857,33 @@ export class SessionHost {
   }
 
   /** What a session's own worktree has running under its agent, before a stop cuts it off. */
-  private async descendants(agent: SessionAgent): Promise<ReadonlySet<number> | undefined> {
+  private async descendants(agent: SessionAgent): Promise<ReadonlyMap<number, number> | undefined> {
     if (!agent.isInWorktree || this.isShared(agent)) return undefined;
     const roots = new Set(agent.processes.running().map((own) => own.pid));
     if (roots.size === 0) return undefined;
     const rows = await processTable().catch(() => []);
     for (let grew = true; grew; ) {
       grew = false;
-      for (const { pid, ppid } of rows) {
-        if (roots.has(pid) || !roots.has(ppid)) continue;
+      for (const { pid, ppid, startedAt } of rows) {
+        if (startedAt === null || roots.has(pid) || !roots.has(ppid)) continue;
         roots.add(pid);
         grew = true;
       }
     }
-    return roots;
+    const owned = new Map(
+      rows.flatMap(({ pid, startedAt }) =>
+        roots.has(pid) && startedAt !== null ? [[pid, startedAt] as const] : [],
+      ),
+    );
+    return owned.size > 0 ? owned : undefined;
   }
 
   /** Gradle and Kotlin daemons live outside the worktree, so no folder rule ever finds them. */
-  private async endBuildDaemons(agent: SessionAgent, owned: ReadonlySet<number>): Promise<void> {
+  private async endBuildDaemons(
+    agent: SessionAgent,
+    owned: ReadonlyMap<number, number>,
+  ): Promise<void> {
+    if (!agent.isInWorktree || this.isShared(agent) || owned.size === 0) return;
     const rows = await processTable().catch(() => []);
     await stopBuildDaemons({ cwd: agent.cwd, rows, owned, log: this.opts.log }).catch(
       () => undefined,
@@ -1072,7 +1082,13 @@ export class SessionHost {
       await hosted.checkpointChain;
       // Its events end before its agent does, and only then is it over. A runner that goes away
       // tells at once: the session goes on elsewhere, and nobody would hear it later.
-      if (hosted.closeReason !== "runner_exit") await hosted.agent.processes.gone();
+      if (hosted.closeReason !== "runner_exit") {
+        await hosted.agent.look();
+        await hosted.agent.processes.gone();
+        const remains = await hosted.agent.stop();
+        await this.endBuildDaemons(hosted.agent, hosted.agent.ownedBuildDaemons);
+        this.after.stopped(hosted.agent, remains, hosted, false);
+      }
       this.emit({
         ...exited(sessionId, hosted.closeReason ?? "ended"),
         ...(hosted.closeReason === "runner_exit"
@@ -1082,7 +1098,10 @@ export class SessionHost {
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       hosted.state = "closing";
+      await hosted.agent.look();
+      const seen = await this.descendants(hosted.agent);
       const remains = await hosted.agent.stop().catch(() => undefined);
+      await this.endBuildDaemons(hosted.agent, mergeOwned(seen, hosted.agent.ownedBuildDaemons));
       if (remains) this.after.stopped(hosted.agent, remains, hosted, false);
       this.emit({
         kind: "session.process",
@@ -1157,6 +1176,10 @@ export class SessionHost {
 
 const pidsOf = (agents: readonly SessionAgent[]) =>
   agents.flatMap((agent) => agent.processes.running().map((own) => own.pid));
+
+const mergeOwned = (
+  ...sources: (ReadonlyMap<number, number> | undefined)[]
+): ReadonlyMap<number, number> => new Map(sources.flatMap((source) => [...(source ?? [])]));
 
 const stopped = (sessionId: string) =>
   new CommandError("stopped", `Session ${sessionId} was stopped while it opened`);
