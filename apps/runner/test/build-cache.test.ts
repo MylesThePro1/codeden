@@ -45,6 +45,22 @@ describe("shared build cache environment (#100)", () => {
     expect(buildCacheProcessEnv(cache({ sccache: true }), "C:/home", { PATH: "" })).toEqual({});
   });
 
+  it("points uv at the project's shared cache under the runner's home, and makes it", () => {
+    const home = mkdtempSync(join(tmpdir(), "codeden-uv-"));
+    const target = join(home, "cache", "p1", "uv");
+    expect(buildCacheProcessEnv(cache({ uv: true }), home, {})).toEqual({
+      UV_CACHE_DIR: target,
+    });
+    expect(existsSync(target)).toBe(true);
+    expect(buildCacheProcessEnv(cache({ uv: true, projectId: "p2" }), home, {})).toEqual({
+      UV_CACHE_DIR: join(home, "cache", "p2", "uv"),
+    });
+  });
+
+  it("sets no UV_CACHE_DIR when uv is off", () => {
+    expect(buildCacheProcessEnv(cache({}), "C:/home", {})).not.toHaveProperty("UV_CACHE_DIR");
+  });
+
   it.skipIf(!hasCargo)("a second worktree reuses the dependency built in the shared target", () => {
     const home = mkdtempSync(join(tmpdir(), "codeden-cargo-build-"));
     // One dependency, outside the worktrees, so both build the exact same package.
