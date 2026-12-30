@@ -22,7 +22,9 @@ import {
   FsListResponse,
   GameToolchainResponse,
   GitCommitResponse,
+  GitCommitsResponse,
   GitPushResponse,
+  GitStashList,
   GitStatusResponse,
   GpuProbe,
   HandoffSessionResponse,
@@ -74,6 +76,7 @@ import {
   UpdateStatus,
   WorkspaceResult,
   WorktreeCleanupReport,
+  WriteSessionFileResponse,
 } from "@codeden/contracts";
 import { httpAutomationsApi } from "./automations-api";
 import { httpChatBridgeApi } from "./chat-bridge-api";
@@ -92,6 +95,7 @@ import { httpGithubApi, httpOrchestrationApi, httpSessionConflictApi } from "./h
 import { httpAuthApi, httpNetworkApi } from "./network-api";
 import { httpQueueApi } from "./queue-api";
 import { RealtimeSocket } from "./realtime-socket";
+import { httpRemoteAgentsApi } from "./remote-agents-api";
 import { openTerminalSocket } from "./terminal-channel";
 import { httpTutorialApi } from "./tutorial-api";
 import type { MentionCandidate } from "./types";
@@ -317,6 +321,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     routers: httpRoutersApi(http),
     network: httpNetworkApi(http),
     chatBridge: httpChatBridgeApi(http),
+    remoteAgents: httpRemoteAgentsApi(http),
     auth: httpAuthApi(origin),
 
     getSetupStatus: (o) =>
@@ -399,14 +404,25 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     restoreFiles: (id, req) =>
       post(`/sessions/${enc(id)}/restore`, req, (v) => RestoreFilesResponse.parse(v)),
     gitStatus: (id) => get(`/sessions/${enc(id)}/git/status`, (v) => GitStatusResponse.parse(v)),
+    gitCommits: (id, limit) =>
+      get(`/sessions/${enc(id)}/git/commits${limit ? `?limit=${enc(String(limit))}` : ""}`, (v) =>
+        GitCommitsResponse.parse(v),
+      ),
     gitCommit: (id, req) =>
       post(`/sessions/${enc(id)}/git/commit`, req, (v) => GitCommitResponse.parse(v)),
     gitPush: (id, req) =>
       post(`/sessions/${enc(id)}/git/push`, req, (v) => GitPushResponse.parse(v)),
+    gitStashes: (id) => get(`/sessions/${enc(id)}/git/stashes`, (v) => GitStashList.parse(v)),
+    gitStash: (id, req) =>
+      post(`/sessions/${enc(id)}/git/stash`, req, (v) => GitStashList.parse(v)),
     listFiles: (id) => get(`/sessions/${enc(id)}/files`, (v) => SessionFileList.parse(v)),
     readFile: (id, path) =>
       get(`/sessions/${enc(id)}/files/content?path=${enc(path)}`, (v) =>
         SessionFileContent.parse(v),
+      ),
+    writeFile: (id, req) =>
+      call("PUT", `/sessions/${enc(id)}/files/content`, req, (v) =>
+        WriteSessionFileResponse.parse(v),
       ),
     searchMentions: (id, query) => mentionsFrom(`/sessions/${enc(id)}/files`, query),
     listSlashCommands: (id) =>

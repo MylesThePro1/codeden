@@ -111,6 +111,7 @@ import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
 import { SessionLoops } from "./sessions/loop";
+import { MachinePressureMonitor } from "./sessions/machine-pressure";
 import { McpOutputs } from "./sessions/mcp-outputs";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
@@ -273,8 +274,10 @@ export interface AppServices {
   sessions: SessionService;
   /** The shared turn limit across every project and runner (#3). */
   turnLimit: SharedTurnLimit;
-  /** One sampler for the System panel and the turn limit's machine reading. */
+  /** One sampler for the System panel and admission pressure for turns and heavy builds. */
   systemUsage: SystemUsageSampler;
+  /** Cached machine pressure shared by turn and build admission. */
+  machinePressure: MachinePressureMonitor;
   /** Bounded graphics-adapter probes for Settings → Hardware and `codeden doctor`. */
   gpu: GpuProbeService;
   /** Read-only counts and tool latency for `/api/diagnostics`. */
@@ -647,8 +650,19 @@ export function createServices(opts: ServicesOptions): AppServices {
     },
     log: opts.log,
   });
-  // One sampler for the System panel and for what Automatic may run on.
+  // One sampler for the System panel and admission pressure for turns and heavy builds.
   const systemUsage = new SystemUsageSampler();
+  const machinePressure = new MachinePressureMonitor({
+    probe: async () => {
+      const usage = await systemUsage.sample();
+      return {
+        cpuPercent: usage.cpu.percent,
+        availableBytes: Math.max(0, usage.memory.totalBytes - usage.memory.usedBytes),
+        totalBytes: usage.memory.totalBytes,
+      };
+    },
+    log: opts.log,
+  });
   // Detection only: the GPU probe never installs a driver or a runtime.
   const gpu = new GpuProbeService({ exec });
   const diagnostics = new DiagnosticsService(opts.db);
@@ -664,6 +678,8 @@ export function createServices(opts: ServicesOptions): AppServices {
           cores: usage.cpu.cores,
         };
       }),
+    pressure: () => machinePressure.snapshot(),
+    onPressureChange: (listener) => machinePressure.onChange(() => listener()),
     parallelTurns: (session) => {
       const provider = runners
         .forSession(session.id)
@@ -723,6 +739,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       }
     },
     () => resolveBuildLanes(opts.settings.get().limits.buildLanes),
+    () => machinePressure.snapshot(),
+    (listener) => machinePressure.onChange(() => listener()),
   );
   const checksLoop = new ChecksLoop({
     db: opts.db,
@@ -1282,6 +1300,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     sessions,
     turnLimit,
     systemUsage,
+    machinePressure,
     gpu,
     diagnostics,
     queue,
@@ -1420,6 +1439,8 @@ export function createServices(opts: ServicesOptions): AppServices {
       canSteer: (id) => sessions.canSteer(id),
       interrupt: (id) => sessions.interruptKeepingQueue(id),
       hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
+      issueBody: (projectId, number) => github.data.issue(projectId, number)?.body ?? null,
+      run: (id) => automations.runs.find(id),
       log: opts.log,
     }),
     buildLanes,

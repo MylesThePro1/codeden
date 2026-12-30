@@ -277,7 +277,7 @@ export function builderPrompt(
     ...(old
       ? [
           "",
-          `**Rebuild**: pull request #${old.number} (${old.url}) did this work before, but it kept conflicting with the default branch after three requests to rebase it. Redo the work in this fresh worktree, which starts from the latest default branch: look at #${old.number} for what it did, but write the change against the current code and open a new pull request. The factory closes #${old.number} once yours is open.`,
+          `**Rebuild**: pull request #${old.number} (${old.url}) did this work before, but it kept conflicting with the default branch after three requests to rebase it. Redo the work in this fresh worktree, which starts from the latest default branch: look at #${old.number} for what it did, but write the change against the current code. ${plain ? `If you find the work is already on the default branch, don't open a new pull request: end your reply with this json block:\n${plainBlock("factory_report_already_on_base", '{"summary": "how you verified it is already on the default branch"}')}\nOtherwise open a new pull request.` : `If you find the work is already on the default branch, call \`factory_report_already_on_base\` with a short summary instead of opening a new pull request. Otherwise open a new pull request.`} The factory closes #${old.number} either way, once your replacement is open or when the change is already on the default branch.`,
         ]
       : []),
     "",

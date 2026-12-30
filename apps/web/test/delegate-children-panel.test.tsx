@@ -5,15 +5,17 @@ import { DelegateChildrenPanel } from "@/components/session/delegate-children-pa
 import { createMockClient } from "@/lib/api/mock";
 import { renderWithClient } from "./utils";
 
-function makeChild(n: number) {
+function makeChild(n: number, status: string = "running", progress?: string) {
   return {
     session: {
       id: `child-${n}`,
-      status: "running",
+      status,
       title: `Child ${n}`,
       purpose: `Child ${n}`,
       provider: "codex",
       model: "gpt-5",
+      progress: progress ? { text: progress, at: "2026-04-01T12:00:00.000Z" } : null,
+      limited: false,
     },
     record: {
       id: `d-${n}`,
@@ -31,10 +33,50 @@ function makeChild(n: number) {
 }
 
 describe("DelegateChildrenPanel", () => {
+  it("shows progress only for running and waiting children and preserves child details", async () => {
+    const client = createMockClient();
+    vi.spyOn(client, "getDelegateChildren").mockResolvedValue([
+      {
+        ...makeChild(1, "running", "Inspecting the failing test"),
+        record: { ...makeChild(1).record, goal: "Fix the bug", resultText: null },
+      },
+      {
+        ...makeChild(2, "waiting", "Waiting for approval"),
+        record: { ...makeChild(2).record, goal: "Review permissions", resultText: null },
+      },
+      {
+        ...makeChild(3, "running"),
+        record: { ...makeChild(3).record, goal: "No progress available", resultText: null },
+      },
+      {
+        ...makeChild(4, "completed", "Stale progress should be hidden"),
+        record: { ...makeChild(4).record, goal: "Completed goal", resultText: "Finished result" },
+      },
+    ] as unknown as DelegateChild[]);
+
+    renderWithClient(<DelegateChildrenPanel sessionId="parent-1" />, client, {
+      withRouter: true,
+    });
+
+    expect(await screen.findByText("Inspecting the failing test")).toBeTruthy();
+    expect(screen.getByText("Waiting for approval")).toBeTruthy();
+    expect(screen.queryByText("Stale progress should be hidden")).toBeNull();
+    expect(screen.getByText("Fix the bug")).toBeTruthy();
+    expect(screen.getByText("Review permissions")).toBeTruthy();
+    expect(screen.getByText("No progress available")).toBeTruthy();
+    expect(screen.getByText("Finished result")).toBeTruthy();
+    expect(screen.getAllByText("Working")).toHaveLength(2);
+    expect(screen.getByText("Needs you")).toBeTruthy();
+    expect(screen.getByText("Done")).toBeTruthy();
+    expect(screen.getByText("$0.01")).toBeTruthy();
+    expect(screen.getByText("$0.02")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: /open/i })).toHaveLength(4);
+  });
+
   it("caps panel height and scrolls its own overflow when there are several children", async () => {
     const client = createMockClient();
     vi.spyOn(client, "getDelegateChildren").mockResolvedValue(
-      [1, 2, 3, 4, 5].map(makeChild) as unknown as DelegateChild[],
+      [1, 2, 3, 4, 5].map((n) => makeChild(n)) as unknown as DelegateChild[],
     );
 
     const { container } = renderWithClient(<DelegateChildrenPanel sessionId="parent-1" />, client, {

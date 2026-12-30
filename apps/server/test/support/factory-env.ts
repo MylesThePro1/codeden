@@ -163,6 +163,8 @@ export function createFactoryEnv(
     exec?: Exec;
     /** Other parts for the factory, over this environment's own database (`local-env.ts`). */
     parts?: (env: FactoryParts) => Partial<FactoryServiceDeps>;
+    /** Injected shared build lanes, for deterministic capacity and pressure tests. */
+    lanes?: BuildLanes;
   } = {},
 ): FactoryEnv {
   // Before anything is stamped: the project, its events and every session run on this clock.
@@ -382,9 +384,11 @@ export function createFactoryEnv(
       sessions,
       runner,
       // The project's own heavy-build limit, as the server reads it: from its folder.
-      lanes: new BuildLanes(
-        () => readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT,
-      ),
+      lanes:
+        opts.lanes ??
+        new BuildLanes(
+          () => readProjectConfig(project.path)?.maxConcurrentBuilds ?? DEFAULT_BUILD_LIMIT,
+        ),
       runCheck: async (_builder, check) => {
         env.checkRuns.push(check);
         const label = checkLabel(check);

@@ -578,6 +578,16 @@ describe("merge checks (§10.1 step 4)", () => {
         },
       }),
     ).toMatchObject({ state: "pending", detail: "Waiting for a build slot (next in line)" });
+    // Pressure keeps the project-line position and makes the resource blocker explicit.
+    const pressureWait = {
+      ...gate(null),
+      waiting:
+        "Waiting for a build slot (next in line); CPU pressure (CPU 92%); work starts automatically when the machine recovers",
+    };
+    expect(tests({ projectChecks: pressureWait })).toMatchObject({
+      state: "pending",
+      detail: pressureWait.waiting,
+    });
     // Opted in, nothing configured: said, never a silent pass.
     expect(tests({ projectChecks: gate(null, []) })).toMatchObject({
       state: "skipped",

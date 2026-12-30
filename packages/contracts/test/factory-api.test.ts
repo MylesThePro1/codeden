@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  ClaimPathsRequest,
   DRAIN_LIMIT_MAX_MIN,
   drainText,
   EventEnvelope,
   FactoryAllowLargeChangeRequest,
+  FactoryAlreadyOnBaseReport,
   FactoryDecisionRequest,
   FactoryDigest,
   FactoryFileFollowUpRequest,
@@ -104,9 +106,11 @@ const item: FactoryItem = {
   stop: null,
   failureKind: null,
   rebuiltFrom: null,
+  alreadyOnBase: null,
   note: null,
   mergeSha: null,
   mergePath: null,
+  mergeBatch: null,
   revertOf: null,
   triageRequestedAt: ts,
   dueAt: null,
@@ -194,6 +198,22 @@ describe("factory API contracts (§10.1)", () => {
     const sessionClaim = PathClaim.parse({ ...claim, itemId: undefined });
     expect(sessionClaim.itemId).toBeUndefined();
     expect(PathClaim.parse(JSON.parse(JSON.stringify(sessionClaim)))).toEqual(sessionClaim);
+    const agentClaim = PathClaim.parse({
+      projectId: "p1",
+      itemId: undefined,
+      sessionId: "s1",
+      path: "src/agent.ts",
+      source: "agent",
+      claimedAt: ts,
+    });
+    expect(PathClaim.parse(JSON.parse(JSON.stringify(agentClaim)))).toEqual(agentClaim);
+    expect(ClaimPathsRequest.parse({ action: "claim", paths: ["src/agent.ts"] }).action).toBe(
+      "claim",
+    );
+    expect(ClaimPathsRequest.safeParse({ action: "claim", paths: ["../outside.ts"] }).success).toBe(
+      false,
+    );
+    expect(ClaimPathsRequest.safeParse({ action: "claim", paths: [] }).success).toBe(false);
     expect(
       EventEnvelope.parse({
         seq: 1,
@@ -235,6 +255,18 @@ describe("factory API contracts (§10.1)", () => {
       rebuiltFrom: { number: 4, url: "https://github.com/acme/app/pull/4", state: "closed" },
     };
     expect(FactoryItem.parse(JSON.parse(JSON.stringify(rebuilt)))).toEqual(rebuilt);
+    const already = {
+      ...item,
+      stage: "rejected" as const,
+      alreadyOnBase: {
+        summary: "Already on main",
+        reportedAt: ts,
+        closedAt: null,
+      },
+    };
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(already)))).toEqual(already);
+    const report = FactoryAlreadyOnBaseReport.parse({ summary: "Already on main" });
+    expect(FactoryAlreadyOnBaseReport.parse(JSON.parse(JSON.stringify(report)))).toEqual(report);
     expect(FactoryItem.safeParse({ ...item, failureKind: "flaky" }).success).toBe(false);
     const loop = FactoryLoop.parse({
       projectId: "p1",
@@ -280,6 +312,7 @@ describe("factory API contracts (§10.1)", () => {
       specApproval: _spec,
       failureKind: _fk,
       rebuiltFrom: _rf,
+      alreadyOnBase: _aob,
       stepSince: _ss,
       mergePath: _mp,
       followUps: _fu,
@@ -300,6 +333,7 @@ describe("factory API contracts (§10.1)", () => {
       mergePath: null,
       failureKind: null,
       rebuiltFrom: null,
+      alreadyOnBase: null,
       stepSince: null,
       largeChange: null,
       sessionsArchivedAt: null,
@@ -572,6 +606,31 @@ describe("factory API contracts (§10.1)", () => {
     const held = FactoryLoop.parse({ ...base, fastMergeHold: "CI on main failed after #12" });
     expect(FactoryLoop.parse(JSON.parse(JSON.stringify(held)))).toEqual(held);
     expect(held.fastMergeHold).toBe("CI on main failed after #12");
+  });
+
+  it("round-trips a batched re-test and reads old items with none (#599)", () => {
+    const batch = {
+      id: "batch-12",
+      position: 1,
+      size: 3,
+      reason: "clash:dependencies",
+      preHead: "head13",
+      headSha: "head13-st2",
+      stackHead: "head14-st3",
+    };
+    const batched = { ...item, mergeBatch: batch };
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(batched)))).toEqual(batched);
+    // A stack still being built: its stacked heads aren't known yet.
+    const building = {
+      ...item,
+      mergeBatch: { ...batch, headSha: null, stackHead: null },
+    };
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(building)))).toEqual(building);
+    expect(FactoryItem.safeParse({ ...item, mergeBatch: { ...batch, size: 0 } }).success).toBe(
+      false,
+    );
+    const { mergeBatch: _mb, ...old } = item;
+    expect(FactoryItem.parse(old).mergeBatch).toBeNull();
   });
 
   it("round-trips the kill switch's modes and a loop's drain (#286)", () => {

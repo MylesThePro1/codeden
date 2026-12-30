@@ -7,6 +7,7 @@ import {
   type DiffResult,
   type GameEngineDetection,
   type GameToolchainReport,
+  type GitStashEntry,
   type GpuProbe,
   type IosToolchainReport,
   type LinuxToolchainReport,
@@ -19,6 +20,7 @@ import {
 import { mockChatBridgeApi } from "../chat-bridge-api";
 import type { CodeDenClient } from "../client";
 import { mockAuthApi, mockNetworkApi } from "../network-api";
+import { mockRemoteAgentsApi } from "../remote-agents-api";
 import { mockUpdatesApi } from "../updates-api";
 import { mockTerminal } from "./channels";
 import {
@@ -45,6 +47,14 @@ const joinPath = (parent: string, name: string): string => {
   const sep = parent.includes("\\") ? "\\" : "/";
   return `${parent.replace(/[\\/]$/, "")}${sep}${name}`;
 };
+
+/** One demo stash for the workbench git bar's Stashes list. */
+const demoStash = (): GitStashEntry => ({
+  index: 0,
+  sha: "9f2c4b7e01a6d8f3c5b2a1d0e9f8c7b6a5d4e3f2",
+  message: "On codeden/fix-checkout-flake: WIP before the checkout retry",
+  createdAt: new Date(Date.now() - 14 * 60_000).toISOString(),
+});
 
 /** Providers whose (mock) history was hidden in this page load. */
 const hiddenHistory = new Set<string>();
@@ -80,6 +90,7 @@ type WorkbenchApi = Pick<
   | "updates"
   | "network"
   | "chatBridge"
+  | "remoteAgents"
   | "auth"
   | "loginCommand"
   | "refreshModels"
@@ -94,11 +105,15 @@ type WorkbenchApi = Pick<
   | "getDiff"
   | "restoreFiles"
   | "gitStatus"
+  | "gitCommits"
   | "gitCommit"
   | "gitPush"
+  | "gitStashes"
+  | "gitStash"
   | "speechSummary"
   | "listFiles"
   | "readFile"
+  | "writeFile"
   | "searchMentions"
   | "getLoop"
   | "startLoop"
@@ -790,6 +805,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     updates: mockUpdatesApi(),
     network: mockNetworkApi(),
     chatBridge: mockChatBridgeApi(),
+    remoteAgents: mockRemoteAgentsApi(),
     auth: mockAuthApi(),
     loginCommand: (tool) => {
       if (tool === "codex") codexFixed = true;
@@ -881,7 +897,27 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         ],
       }),
     gitCommit: () => delay({ commit: "4f2a91c" }, 400),
+    gitCommits: () =>
+      delay(
+        {
+          commits: [
+            {
+              sha: "4f2a91c000000000000000000000000000000000",
+              subject: "Fix checkout flake",
+              date: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+            },
+            {
+              sha: "3e1b2a0000000000000000000000000000000000",
+              subject: "Add tests",
+              date: new Date(Date.now() - 5 * 60 * 60 * 1000).toISOString(),
+            },
+          ],
+        },
+        300,
+      ),
     gitPush: () => delay({ remote: "origin", branch: "codeden/fix-checkout-flake" }, 600),
+    gitStashes: () => delay({ stashes: [demoStash()] }, 120),
+    gitStash: () => delay({ stashes: [demoStash()] }, 120),
     speechSummary: (text) =>
       delay({
         text: speechExcerpt(text, READ_ALOUD_SUMMARY_MAX_CHARS, 2),
@@ -899,6 +935,10 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
         fileContents[path] ??
         `// ${path}\n// (mock) File contents are loaded from the session worktree.\n\nexport {};\n`;
       return delay({ path, content, sizeBytes: content.length, binary: false, truncated: false });
+    },
+    writeFile: (_sessionId, req) => {
+      world.files.set(req.path, req.content);
+      return delay({ path: req.path, sizeBytes: req.content.length });
     },
     searchMentions: (_sessionId, query) => delay(mentionHits(query), 40),
     getLoop: () => delay(null, 20),

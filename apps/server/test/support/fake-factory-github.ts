@@ -108,6 +108,12 @@ export class FakeFactoryGithub implements FactoryGithub {
   viewer: string | null = "codeden";
   /** `update-branch` calls, in order. */
   updates: Array<{ number: number; expectedHeadSha: string }> = [];
+  /** `stackBranch` calls (batched re-tests), in order. */
+  stacks: Array<{ number: number; headSha: string; expectedHeadSha: string }> = [];
+  /** `restoreBranch` calls (a batch fell back), in order. */
+  restores: Array<{ number: number; headSha: string; expectedHeadSha: string }> = [];
+  /** What each stacked head replaced, so `restoreBranch` puts the base back as it was. */
+  private stackedFrom = new Map<string, { headSha: string; baseSha: string }>();
   /** PRs closed through `closePr`, with their comment. */
   closed: Array<{ number: number; comment: string }> = [];
   /** `closePr` calls, refused ones included. */
@@ -430,6 +436,56 @@ export class FakeFactoryGithub implements FactoryGithub {
       headSha: `${pr.headSha}-up${this.updates.length}`,
       baseSha: this.main.sha,
       checks: this.ciAfterUpdate,
+    });
+  }
+
+  async stackBranch(
+    _projectId: string,
+    number: number,
+    headSha: string,
+    expectedHeadSha: string,
+  ): Promise<void> {
+    const pr = this.prs.get(number);
+    if (!pr) throw new Error(`no PR ${number}`);
+    if (pr.headSha !== expectedHeadSha)
+      throw new ServiceError(
+        422,
+        "github_validation",
+        "expected head sha didn't match current head",
+      );
+    if (pr.mergeable === "conflicting")
+      throw new ServiceError(422, "github_validation", "merge conflict between base and head");
+    this.stacks.push({ number, headSha, expectedHeadSha });
+    const previous = { headSha: pr.headSha, baseSha: pr.baseSha };
+    const next = `${pr.headSha}-st${this.stacks.length}`;
+    this.stackedFrom.set(next, previous);
+    Object.assign(pr, {
+      headSha: next,
+      baseSha: this.main.sha,
+      checks: this.ciAfterUpdate,
+    });
+  }
+
+  async restoreBranch(
+    _projectId: string,
+    number: number,
+    headSha: string,
+    expectedHeadSha: string,
+  ): Promise<void> {
+    const pr = this.prs.get(number);
+    if (!pr) throw new Error(`no PR ${number}`);
+    if (pr.headSha !== expectedHeadSha)
+      throw new ServiceError(
+        422,
+        "github_validation",
+        "expected head sha didn't match current head",
+      );
+    this.restores.push({ number, headSha, expectedHeadSha });
+    const before = this.stackedFrom.get(expectedHeadSha);
+    Object.assign(pr, {
+      headSha,
+      baseSha: before?.headSha === headSha ? before.baseSha : pr.baseSha,
+      checks: "success",
     });
   }
 

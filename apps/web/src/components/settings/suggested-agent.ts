@@ -1,4 +1,5 @@
 import {
+  type ApprovedPaidModels,
   freeModelBlockReason,
   freeModels,
   type ModelInfo,
@@ -7,6 +8,7 @@ import {
   type RoleDefaults,
   type SetupCheck,
 } from "@codeden/contracts";
+import { useApprovedPaidModels } from "@/components/composer/model-picker/use-model-settings";
 import { useSetupStatus, useSnapshotData } from "@/lib/queries";
 
 /** What is suggested for every job, best first: the newest model of a family, thinking hard. */
@@ -45,14 +47,15 @@ function newestOf(models: readonly ModelInfo[], family: string): ModelInfo | und
 }
 
 /**
- * One of the families above, else the first free model of what is set up: agents run on free
- * models only, and the server refuses any other choice. Null when there is none: then the person
- * picks from what they have.
+ * One of the families above, else the first model that may run (free, or a paid model the owner
+ * approved) of what is set up: the server refuses any other choice. Null when there is none:
+ * then the person picks from what they have.
  */
 export function suggestAgent(
   providers: readonly ProviderInfo[],
   checks: readonly SetupCheck[] | undefined,
   disabled: readonly string[],
+  approvedPaidModels?: ApprovedPaidModels,
 ): SuggestedAgent | null {
   if (!checks) return null;
   const isSetUp = (id: string) => {
@@ -74,9 +77,12 @@ export function suggestAgent(
     const model = newestOf(provider.models, family);
     // An account without that model: the provider's own default.
     const runs = model ?? provider.models.find((m) => m.isDefault) ?? provider.models[0];
-    if (freeModelBlockReason(runs, id) === null) return suggest(provider, model, runs);
+    if (freeModelBlockReason(runs, id, approvedPaidModels) === null)
+      return suggest(provider, model, runs);
   }
-  const free = freeModels(providers).find(({ provider }) => isSetUp(provider.id));
+  const free = freeModels(providers, approvedPaidModels).find(({ provider }) =>
+    isSetUp(provider.id),
+  );
   return free ? suggest(free.provider, free.model) : null;
 }
 
@@ -84,6 +90,7 @@ export function suggestAgent(
 export function useSuggestedAgent(): SuggestedAgent | null {
   const providers = useSnapshotData((s) => s.runner.providers, []);
   const disabled = useSnapshotData((s) => s.settings.providers.disabled, []);
+  const approvedPaidModels = useApprovedPaidModels();
   const checks = useSetupStatus({ staleTime: 60_000 }).data?.checks;
-  return suggestAgent(providers, checks, disabled);
+  return suggestAgent(providers, checks, disabled, approvedPaidModels);
 }

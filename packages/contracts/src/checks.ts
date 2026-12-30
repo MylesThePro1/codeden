@@ -116,6 +116,15 @@ export const CheckRunData = z.object({
    * runs are ahead of it in the fair order, and how many lanes run at once across all projects.
    */
   globalWaiting: z.object({ ahead: z.int().nonnegative(), lanes: z.int().positive() }).optional(),
+  /** Machine pressure holding a build lane; absent once healthy or while a build is running. */
+  pressure: z
+    .object({
+      reason: z.enum(["cpu", "memory", "cpu_memory"]),
+      cpuPercent: z.number().min(0).max(100).optional(),
+      availableBytes: z.number().nonnegative().optional(),
+      totalBytes: z.number().positive().optional(),
+    })
+    .optional(),
   /** Set once the run has ended. */
   outcome: CheckRunOutcome.optional(),
 });

@@ -1,8 +1,9 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   CheckpointList,
   DiffResult,
+  GitStashList,
   GitStatusResponse,
   RestoreFilesResponse,
   TERMINAL_CONTROL_PREFIX,
@@ -86,6 +87,53 @@ describe("checkpoints, diffs and git", () => {
       remote: "--receive-pack=calc",
     });
     expect(injected).toMatchObject({ status: 400, body: { error: { code: "bad_request" } } });
+  });
+
+  it("stashes, pops, applies and drops stashes in the worktree", async () => {
+    writeFileSync(join(worktree, "stash-a.txt"), "a\n");
+    const push = await h.api("POST", `/sessions/${sessionId}/git/stash`, {
+      action: "push",
+      message: "my stash",
+    });
+    expect(push.status).toBe(200);
+    const list = GitStashList.parse(
+      (await h.api("GET", `/sessions/${sessionId}/git/stashes`)).body,
+    );
+    expect(list.stashes).toHaveLength(1);
+    expect(list.stashes[0]?.index).toBe(0);
+    expect(list.stashes[0]?.message).toContain("my stash");
+    // Pop restores the file and removes the stash.
+    const pop = await h.api("POST", `/sessions/${sessionId}/git/stash`, {
+      action: "pop",
+      index: 0,
+    });
+    expect(pop.status).toBe(200);
+    expect(existsSync(join(worktree, "stash-a.txt"))).toBe(true);
+    expect(
+      GitStashList.parse((await h.api("GET", `/sessions/${sessionId}/git/stashes`)).body).stashes,
+    ).toEqual([]);
+    unlinkSync(join(worktree, "stash-a.txt"));
+    // A push on the clean tree is an explicit "nothing to stash", not a failure.
+    const nothing = await h.api("POST", `/sessions/${sessionId}/git/stash`, { action: "push" });
+    expect(nothing.status).toBe(200);
+    expect((nothing.body as { nothingToStash?: boolean }).nothingToStash).toBe(true);
+    // A push without a message, then apply (the file returns, the stash stays), then drop.
+    writeFileSync(join(worktree, "stash-b.txt"), "b\n");
+    expect(
+      (await h.api("POST", `/sessions/${sessionId}/git/stash`, { action: "push" })).status,
+    ).toBe(200);
+    expect(
+      (await h.api("POST", `/sessions/${sessionId}/git/stash`, { action: "apply", index: 0 }))
+        .status,
+    ).toBe(200);
+    expect(existsSync(join(worktree, "stash-b.txt"))).toBe(true);
+    expect(
+      (await h.api("POST", `/sessions/${sessionId}/git/stash`, { action: "drop", index: 0 }))
+        .status,
+    ).toBe(200);
+    expect(
+      GitStashList.parse((await h.api("GET", `/sessions/${sessionId}/git/stashes`)).body).stashes,
+    ).toEqual([]);
   });
 
   it("rejects unknown sessions and bad scopes", async () => {

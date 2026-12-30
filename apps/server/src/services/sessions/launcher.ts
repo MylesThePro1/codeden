@@ -150,9 +150,10 @@ export interface LauncherDeps extends RunnerDeps {
    * on the runner and core count, measured from when the start's slot was taken.
    */
   startTimeoutMs?: number;
-  /** Pins a start's wait for a free slot (#5); without it the wait is adaptive, capped. */
-  startQueueTimeoutMs?: number;
-  /** Pins the hard deadline of one start attempt (#5); without it {@link START_HARD_CAP_MS}. */
+  /**
+   * Pins the hard deadline of one start attempt's real work (#5); without it
+   * {@link START_HARD_CAP_MS}. Waiting for a free start slot is never timed.
+   */
   startHardTimeoutMs?: number;
   /** Owner decisions (#216) injected into every session's system prompt. */
   decisions?: Pick<DecisionsService, "activeForSession">;
@@ -193,16 +194,9 @@ export const START_BUDGET_FLOOR_MS = 5 * 60_000;
 export const START_BUDGET_CAP_MS = 15 * 60_000;
 
 /**
- * How long a start may wait for a free slot before it gives up (#5): never eternal behind
- * boots that hang. The floor covers a few slow boots ahead; each round of the line adds one,
- * up to the cap. A start next in line is never failed for the wait itself.
- */
-export const START_QUEUE_FLOOR_MS = 5 * 60_000;
-export const START_QUEUE_CAP_MS = 15 * 60_000;
-
-/**
- * The hard wall of one start attempt (#5): whatever step it is on, a start ends by this.
- * It is the backstop above the step budgets (queue + prepare + open), never the first timer.
+ * The hard wall of one start attempt's real work (#5): whatever step it is on, a start ends by
+ * this, counted from when its start slot is taken. Time waiting for a free slot never counts
+ * (#633). It is the backstop above the step budgets (prepare, open), never the first timer.
  */
 export const START_HARD_CAP_MS = 30 * 60_000;
 
@@ -477,10 +471,10 @@ export class SessionLauncher {
    * (`docs/remote-runners.md` §8). A start that fails after that removes the container again
    * and forgets it, so the next message starts over in a new one rather than anywhere else.
    *
-   * The whole attempt is supervised (#5): one start per session, every await under a step
-   * budget and a hard deadline, and its progress marker shown on the session. A start that
-   * runs out of time is cancelled on the runner and its slot released; it can never stay
-   * "starting" with no timer.
+   * The whole attempt is supervised (#5): one start per session, every timed step under a
+   * budget and a hard deadline counted from the slot, and its progress marker shown on the
+   * session. Waiting for a start slot has no deadline (#633). A start that runs out of time is
+   * cancelled on the runner and its slot released; no real step can hang without a timer.
    */
   private async start(sessionId: string, opts: LaunchOptions): Promise<void> {
     const attempt = this.beginAttempt(sessionId);
@@ -540,7 +534,8 @@ export class SessionLauncher {
   /**
    * Prepare the session's workspace on its runner, record it on the session, then open the
    * provider session. Throws on failure; nothing reaches the provider when the workspace could
-   * not be prepared. Every await is under the attempt's step budget (#5).
+   * not be prepared. Every timed step is under the attempt's budget (#5); waiting for a start
+   * slot has no deadline (#633).
    */
   private async startOn(
     session: Session,
@@ -554,7 +549,9 @@ export class SessionLauncher {
     attempt.begin("waiting", "connecting to the runner", 30_000);
     await attempt.run(this.requireRunner(runner));
     const release = await this.takeStartSlot(runner, attempt, session.role);
-    // The start's budget clock begins here, at its slot: queue time is not charged (§114).
+    // The hard wall and the start's budget clock begin here, at its slot: queue time is never
+    // charged (§114, #633).
+    attempt.armHard();
     const bootBegan = Date.now();
     try {
       // Stopped while it waited for a slot: no workspace work for a session nobody will open.
@@ -671,9 +668,11 @@ export class SessionLauncher {
   }
 
   /**
-   * Take one of the runner's start slots (#5; agents only), showing "waiting for a start slot" while
-   * others are open. The release is idempotent. The wait is bounded and cancellable: a
-   * stopped session or an expired start leaves the line instead of taking a slot later.
+   * Take one of the runner's start slots (#5; agents only), showing "waiting for a start slot"
+   * while others are open. The release is idempotent. The wait has no deadline (#633): it
+   * ends only when the session is stopped or archived, or a newer start supersedes it (the
+   * attempt's signal), leaving the line without taking a slot later. A waiting start opens when
+   * a slot frees.
    */
   private async takeStartSlot(
     runner: RunnerPort,
@@ -682,26 +681,17 @@ export class SessionLauncher {
   ): Promise<() => void> {
     // The orchestrator and PMs only direct work: they never wait behind agent starts.
     if (role !== "agent") return () => {};
-    const budget = this.queueBudget();
-    attempt.begin("waiting", undefined, budget);
+    attempt.show("waiting");
     return attempt.run(
       this.slots.acquire(slotKey(runner), {
         signal: attempt.signal,
         onWait: (ahead) =>
-          attempt.begin(
+          attempt.show(
             "waiting",
             ahead > 0 ? `${ahead} start${ahead === 1 ? "" : "s"} ahead` : undefined,
-            this.queueBudget(ahead),
           ),
       }),
     );
-  }
-
-  /** A start's wait for a slot: pinned, or the floor plus one boot per round of the line. */
-  private queueBudget(ahead = 0): number {
-    if (this.deps.startQueueTimeoutMs !== undefined) return this.deps.startQueueTimeoutMs;
-    const rounds = Math.floor(ahead / Math.max(1, this.slots.limit));
-    return Math.min(START_QUEUE_CAP_MS, START_QUEUE_FLOOR_MS + rounds * START_BUDGET_FLOOR_MS);
   }
 
   /**
@@ -724,6 +714,11 @@ export class SessionLauncher {
   private endAttempt(sessionId: string, attempt: StartAttempt): void {
     attempt.end();
     if (this.starts.get(sessionId) === attempt) this.starts.delete(sessionId);
+  }
+
+  /** Whether a start attempt is in flight for this session (it may wait for a start slot). */
+  isStarting(sessionId: string): boolean {
+    return this.starts.has(sessionId);
   }
 
   /**
@@ -803,6 +798,7 @@ export class SessionLauncher {
       attempt.begin("waiting", "connecting to the runner", 30_000);
       await attempt.run(this.requireRunner(runner));
       const release = await this.takeStartSlot(runner, attempt, session.role);
+      attempt.armHard();
       const bootBegan = Date.now();
       try {
         this.throwIfStopped(session.id, isStopped);

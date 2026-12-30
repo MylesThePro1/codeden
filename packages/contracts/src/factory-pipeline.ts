@@ -125,6 +125,32 @@ export const FactoryAnalysisReport = z
 export type FactoryAnalysisReport = z.infer<typeof FactoryAnalysisReport>;
 
 /**
+ * `factory_report_already_on_base`: a rebuild found the requested change already on the default
+ * branch, so no replacement pull request is needed.
+ */
+export const FactoryAlreadyOnBaseReport = z.object({
+  summary: z
+    .string()
+    .trim()
+    .min(1)
+    .max(2_000)
+    .describe("How you found the change is already on the default branch"),
+});
+export type FactoryAlreadyOnBaseReport = z.infer<typeof FactoryAlreadyOnBaseReport>;
+
+/**
+ * A rebuild's report that its change is already on the default branch. `closedAt` is set only
+ * once GitHub accepted the close of the pull request it was replacing, so the loop retries a
+ * failed close on later ticks without repeating the report.
+ */
+export const AlreadyOnBase = z.object({
+  summary: z.string().max(2_000),
+  reportedAt: Timestamp,
+  closedAt: Timestamp.nullable().default(null),
+});
+export type AlreadyOnBase = z.infer<typeof AlreadyOnBase>;
+
+/**
  * Where a feature's spec is in its approval (`FactoryTuning.specApproval`, software factory only):
  * `pending` (a person approves it or asks for changes before it is built), `approved` (the
  * builder implements it), `changes_requested` (the builder revises its analysis and submits it

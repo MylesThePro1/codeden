@@ -54,6 +54,10 @@ export class RoutedFactoryPort implements FactoryGithub {
   mainSince: FactoryGithub["mainSince"] = (id, n, sha) => this.of(id).mainSince(id, n, sha);
   updateBranch: FactoryGithub["updateBranch"] = (id, n, sha) =>
     this.of(id).updateBranch(id, n, sha);
+  stackBranch: FactoryGithub["stackBranch"] = (id, n, head, expected) =>
+    this.of(id).stackBranch(id, n, head, expected);
+  restoreBranch: FactoryGithub["restoreBranch"] = (id, n, head, expected) =>
+    this.of(id).restoreBranch(id, n, head, expected);
   closePr: FactoryGithub["closePr"] = (id, n, comment) => this.of(id).closePr(id, n, comment);
   revertMerge: FactoryGithub["revertMerge"] = (id, merge) => this.of(id).revertMerge(id, merge);
   revertMatches: FactoryGithub["revertMatches"] = (id, revert) =>

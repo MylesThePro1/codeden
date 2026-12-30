@@ -213,7 +213,7 @@ export async function act(
 }
 
 /** What a merge call came to: merged, GitHub still catching up, or a failure the queue counts. */
-function afterMerge(
+export function afterMerge(
   ctx: FactoryContext,
   loop: FactoryLoop,
   item: FactoryItem,
@@ -287,12 +287,26 @@ async function mergeOrUpdate(
 }
 
 /**
+ * Whether PRs are re-tested one at a time: under the `strict` policy, while CI on the default
+ * branch is red and where branch protection wants PRs up to date, every merge puts the other
+ * queued PRs behind again, so re-testing them side by side would run CI on all of them after
+ * each merge. With batched re-tests on, a batch counts as one re-test unit (`batch.ts`).
+ */
+export function oneAtATime(ctx: FactoryContext, project: Project, loop: FactoryLoop): boolean {
+  return (
+    project.factoryLimits.mergePolicy === "strict" ||
+    Boolean(loop.fastMergeHold) ||
+    ctx.upToDateRequired.has(project.id)
+  );
+}
+
+/**
  * Whether a person's newest comment on the issue or pull request holds the merge: the owner
  * commented after the head commit. The PR leaves the queue and the next verification pass
  * escalates it to them (`owner_comment`). GitHub that can't be read holds this attempt too,
  * and tries again on the next pass.
  */
-async function ownerHolds(
+export async function ownerHolds(
   ctx: FactoryContext,
   project: Project,
   item: FactoryItem,
@@ -399,7 +413,7 @@ function protectionForcesStrict(ctx: FactoryContext, project: Project, branch: s
  * CI then runs on the new head and it merges once that passes. `why` says why the fast path
  * didn't apply (null under the strict policy).
  */
-async function updateWithMain(
+export async function updateWithMain(
   ctx: FactoryContext,
   project: Project,
   loop: FactoryLoop,
@@ -450,7 +464,7 @@ function refusals(item: FactoryItem, sha: string): number {
  * out of the queue, the item is stuck with what GitHub said (an inbox item, or a recorded
  * decision in a dark factory, and a notice to the PM), and the next PR in line goes ahead.
  */
-function failed(
+export function failed(
   ctx: FactoryContext,
   loop: FactoryLoop,
   head: FactoryItem,

@@ -103,6 +103,8 @@ describe("CodeDen MCP endpoint", () => {
       "browser_evaluate",
       "browser_open_dev_server",
       "browser_run_app_test",
+      "claim_paths",
+      "repo_map",
     ]);
     expect(tools[0]?._meta).toEqual({ "anthropic/alwaysLoad": true });
     // A flat object schema, so every provider accepts it (no top-level anyOf/oneOf).
@@ -122,6 +124,7 @@ describe("CodeDen MCP endpoint", () => {
     expect(pmTools.map((t) => t.name)).toEqual([
       "ask_user",
       "share_to_chat",
+      "repo_map",
       "get_project_status",
       "list_sessions",
       "get_session",

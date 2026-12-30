@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { automaticBuildLanes, BuildLanes } from "../src/services/sessions/build-lanes";
+import {
+  automaticBuildLanes,
+  BuildLanes,
+  resolveBuildLanes,
+} from "../src/services/sessions/build-lanes";
+import {
+  MachinePressureMonitor,
+  type MachinePressureReading,
+} from "../src/services/sessions/machine-pressure";
 
 /** Heavy-build admission (`maxConcurrentBuilds`), shared by session checks and the factory gate. */
 describe("build lanes", () => {
@@ -36,6 +44,75 @@ describe("build lanes", () => {
     // Releasing twice is harmless.
     fourth.release();
     fourth.release();
+  });
+
+  it("holds new builds under pressure for auto and numeric limits, then grants the fair line on recovery", async () => {
+    for (const setting of ["auto", 4] as const) {
+      const machineLimit = resolveBuildLanes(setting);
+      let reading: MachinePressureReading = {
+        cpuPercent: 10,
+        availableBytes: 8 * 1024 ** 3,
+        totalBytes: 16 * 1024 ** 3,
+      };
+      let at = 0;
+      const monitor = new MachinePressureMonitor({
+        probe: async () => reading,
+        now: () => at,
+        recoveryMs: 20,
+      });
+      await monitor.sample();
+      const lanes = new BuildLanes(
+        () => 2,
+        () => machineLimit,
+        () => monitor.snapshot(),
+      );
+      const heldTicket = machineLimit > 1 ? lanes.take("held") : undefined;
+      if (heldTicket) expect(await heldTicket.granted).toBe(true);
+      const unsubscribe = monitor.onChange(() => lanes.recheck());
+      reading = {
+        cpuPercent: 10,
+        availableBytes: 512 * 1024 ** 2,
+        totalBytes: 16 * 1024 ** 3,
+      };
+      await monitor.sample();
+      expect(monitor.snapshot()?.reason).toBe("memory");
+
+      const reasons: Array<string | undefined> = [];
+      const first = lanes.take("a", (place) => reasons.push(place.pressure?.reason));
+      const second = lanes.take("b");
+      let firstGranted = false;
+      let secondGranted = false;
+      void first.granted.then((value) => {
+        firstGranted = value;
+      });
+      void second.granted.then((value) => {
+        secondGranted = value;
+      });
+      await Promise.resolve();
+      expect(firstGranted).toBe(false);
+      expect(secondGranted).toBe(false);
+      expect(reasons).toContain("memory");
+
+      // A healthy sample begins recovery but doesn't remove pressure early.
+      reading = { cpuPercent: 10, availableBytes: 8 * 1024 ** 3, totalBytes: 16 * 1024 ** 3 };
+      await monitor.sample();
+      expect(monitor.snapshot()?.reason).toBe("memory");
+      // The second good sample completes the health window.
+      await monitor.sample();
+      at = 20;
+      await monitor.sample();
+      expect(monitor.snapshot()).toBeNull();
+      await Promise.resolve();
+      expect(firstGranted).toBe(true);
+      if (machineLimit > (heldTicket ? 2 : 1)) expect(secondGranted).toBe(true);
+      else expect(secondGranted).toBe(false);
+
+      first.release();
+      second.release();
+      heldTicket?.release();
+      unsubscribe();
+      monitor.stop();
+    }
   });
 
   it("Automatic keeps a core for the server and UI, and never promises memory it lacks", () => {

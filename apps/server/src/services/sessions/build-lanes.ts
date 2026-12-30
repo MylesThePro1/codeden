@@ -1,4 +1,5 @@
 import { availableParallelism, freemem } from "node:os";
+import type { MachinePressure } from "./machine-pressure";
 
 /**
  * Heavy-build admission: per project (`maxConcurrentBuilds` in `.codeden/project.json`) and
@@ -62,6 +63,8 @@ export interface BuildPlace {
   lanes: number;
   /** Every lane is taken, so the machine-wide line is part of why it waits. */
   global: boolean;
+  /** Cached machine-pressure signal holding new builds. */
+  pressure?: MachinePressure;
 }
 
 export interface BuildLaneTicket {
@@ -95,10 +98,20 @@ export class BuildLanes {
    * `limitOf` is a project's build limit, read when a slot is asked for or given back.
    * `lanesOf` is the machine-wide lane count, read the same way; absent: no machine-wide cap.
    */
+  private readonly unsubscribePressure?: () => void;
+
   constructor(
     private readonly limitOf: (projectId: string) => number,
     private readonly lanesOf: () => number = () => Number.MAX_SAFE_INTEGER,
-  ) {}
+    private readonly pressureOf: () => MachinePressure | null = () => null,
+    onPressureChange?: (listener: () => void) => () => void,
+  ) {
+    this.unsubscribePressure = onPressureChange?.(() => this.recheck());
+  }
+
+  stop(): void {
+    this.unsubscribePressure?.();
+  }
 
   /**
    * Take a build slot now or wait in line. `place` is told the waiter's place (in its project,
@@ -124,7 +137,7 @@ export class BuildLanes {
     };
   }
 
-  /** Read the lanes again: a raised limit lets waiting runs in (a lower one only stops new ones). */
+  /** Recheck pressure and lane limits, admitting waiting runs as soon as capacity is available. */
   recheck(): void {
     this.admit();
   }
@@ -141,7 +154,8 @@ export class BuildLanes {
    */
   private admit(): void {
     const lanes = this.lanes();
-    while (this.active < lanes) {
+    this.report();
+    while (!this.pressureOf() && this.active < lanes) {
       const projectId = this.nextProject();
       if (!projectId) break;
       const state = this.projects.get(projectId);
@@ -228,17 +242,25 @@ export class BuildLanes {
   private report(): void {
     const lanes = this.lanes();
     const global = this.active >= lanes;
+    const pressure = this.pressureOf() ?? undefined;
     const order = this.fairOrder();
     for (const state of this.projects.values()) {
       state.waiting.forEach((w, i) => {
-        const next: BuildPlace = { project: i + 1, ahead: order.indexOf(w), lanes, global };
+        const next: BuildPlace = {
+          project: i + 1,
+          ahead: order.indexOf(w),
+          lanes,
+          global,
+          pressure,
+        };
         const at = w.at;
         if (
           at &&
           at.project === next.project &&
           at.ahead === next.ahead &&
           at.lanes === next.lanes &&
-          at.global === next.global
+          at.global === next.global &&
+          JSON.stringify(at.pressure) === JSON.stringify(next.pressure)
         )
           return;
         w.at = next;

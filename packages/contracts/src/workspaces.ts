@@ -86,7 +86,7 @@ export type BoxAccount = z.infer<typeof BoxAccount>;
 const BoxLogin = z.object({ name: z.string().min(1), command: z.string().min(1) });
 /**
  * The step a session's start is on, in order: waiting for a start slot, making the workspace,
- * running its setup, opening the agent.
+ * running its setup, opening the agent. Waiting for a free start slot has no deadline.
  */
 export const WorkspaceStartStep = z.enum(["waiting", "workspace", "setup", "opening"]);
 export type WorkspaceStartStep = z.infer<typeof WorkspaceStartStep>;
@@ -95,9 +95,9 @@ export const WorkspaceStarting = z.object({
   step: WorkspaceStartStep,
   /** More about the step: what it waits behind, the setup command. */
   detail: z.string().optional(),
-  /** When this step began. A start that keeps one step this long is stalled. */
+  /** When this step began. A start that keeps a real step this long is stalled. */
   since: z.iso.datetime(),
-  /** No progress for 10 minutes: the session says so and offers Retry. */
+  /** No progress for 10 minutes on a real step: the session says so and offers Retry. */
   stalled: z.boolean().optional(),
 });
 export type WorkspaceStarting = z.infer<typeof WorkspaceStarting>;

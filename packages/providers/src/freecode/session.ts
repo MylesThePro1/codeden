@@ -11,7 +11,7 @@ import { FreecodeTranscript } from "./transcript";
 export interface FreecodeTimings {
   /** How often replies are looked for. */
   pollMs: number;
-  /** Max wait for the app's agent to pick a message up. */
+  /** How long a message may sit unclaimed before the owner is told nobody is listening. */
   claimMs: number;
   /** Max silence while it works. */
   silenceMs: number;
@@ -139,14 +139,16 @@ export class FreecodeSession implements ProviderSession {
         history,
         text,
       });
+      let toldOwner = false;
       if (!(await this.mailbox.listening(model))) {
+        toldOwner = true;
         const opened = this.app.open() ? " CodeDen opened it, minimized." : "";
         this.warn(
           turn,
           `freecode isn't listening.${opened} ${startHint(model)} Your message is waiting.`,
         );
       }
-      const outcome = await this.replies(turn, job, model);
+      const outcome = await this.replies(turn, job, model, toldOwner);
       await this.mailbox.remember(this.token, [
         ...history,
         { role: "user", text },
@@ -171,6 +173,7 @@ export class FreecodeSession implements ProviderSession {
     turn: Turn,
     job: string,
     model: string,
+    toldOwner: boolean,
   ): Promise<{
     said: string[];
     end: "done" | "stopped" | [string, string, "setup" | "fatal" | "usage_limit"];
@@ -178,7 +181,7 @@ export class FreecodeSession implements ProviderSession {
     const said: string[] = [];
     const transcript = new FreecodeTranscript(this.database, job, this.opts.cwd);
     try {
-      return await this.follow(turn, job, model, transcript, said);
+      return await this.follow(turn, job, model, transcript, said, toldOwner);
     } finally {
       const usage = transcript.usage();
       if (usage) {
@@ -224,6 +227,7 @@ export class FreecodeSession implements ProviderSession {
     model: string,
     transcript: FreecodeTranscript,
     said: string[],
+    toldOwner: boolean,
   ): Promise<{
     said: string[];
     end: "done" | "stopped" | [string, string, "setup" | "fatal" | "usage_limit"];
@@ -231,6 +235,7 @@ export class FreecodeSession implements ProviderSession {
     let written = "";
     let count = 0;
     let claimed = false;
+    let told = toldOwner;
     let since = Date.now();
     for (;;) {
       if (turn.abort.signal.aborted) return { said, end: "stopped" };
@@ -276,12 +281,22 @@ export class FreecodeSession implements ProviderSession {
         const opened = this.app.open() ? " CodeDen opened it again, minimized." : "";
         this.warn(turn, `freecode was closed while working on this.${opened} ${startHint(model)}`);
       }
+      // Still nobody listening is no failure (#659): the message stays queued for the next chat
+      // that listens for this model. If the listener that was there at posting is gone, the
+      // claim window passing is when the owner learns about it — told once, not repeated.
       const quiet = Date.now() - since;
-      // Still listening: it is busy with another chat, so this one keeps its place.
-      const late = !claimed && quiet > this.timings.claimMs;
-      if (late && !(await this.mailbox.listening(model))) {
-        const message = `freecode didn't pick this up. ${startHint(model)}`;
-        return { said, end: ["freecode_not_listening", message, "setup"] };
+      if (!claimed && !told && quiet > this.timings.claimMs) {
+        if (!(await this.mailbox.listening(model))) {
+          told = true;
+          const opened = this.app.open() ? " CodeDen opened it, minimized." : "";
+          this.warn(
+            turn,
+            `freecode isn't listening.${opened} ${startHint(model)} Your message is waiting.`,
+          );
+        } else {
+          // It listens again; a later silence may still need the notice once.
+          since = Date.now();
+        }
       }
       if (claimed && quiet > this.timings.silenceMs) {
         const message = `${freecodeModel(model).label} went quiet. Check its chat in the freecode app; its free allowance may be used up.`;

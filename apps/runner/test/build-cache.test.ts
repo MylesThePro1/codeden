@@ -13,6 +13,28 @@ const cache = (patch: Partial<BuildCacheEnv>): BuildCacheEnv => ({ projectId: "p
 describe("shared build cache environment (#100)", () => {
   it("adds nothing when the project opted into none", () => {
     expect(buildCacheProcessEnv(undefined, "C:/home", { GRADLE_OPTS: "-Xmx2g" })).toEqual({});
+    expect(buildCacheProcessEnv(cache({}), "C:/home", {})).toEqual({});
+  });
+
+  it("points Go at per-project shared build and module caches and makes them", () => {
+    const home = mkdtempSync(join(tmpdir(), "codeden-go-cache-"));
+    const build = join(home, "cache", "p1", "gocache");
+    const modules = join(home, "cache", "p1", "gomodcache");
+    const env = buildCacheProcessEnv(cache({ go: true }), home, {});
+    expect(env).toEqual({ GOCACHE: build, GOMODCACHE: modules });
+    expect(existsSync(build)).toBe(true);
+    expect(existsSync(modules)).toBe(true);
+
+    // Repeated runs for this project reuse the same paths; other projects stay isolated.
+    expect(buildCacheProcessEnv(cache({ go: true }), home, {})).toEqual(env);
+    expect(buildCacheProcessEnv(cache({ go: true, projectId: "p2" }), home, {})).toEqual({
+      GOCACHE: join(home, "cache", "p2", "gocache"),
+      GOMODCACHE: join(home, "cache", "p2", "gomodcache"),
+    });
+  });
+
+  it("does not set Go cache environment when Go caching is off", () => {
+    expect(buildCacheProcessEnv(cache({}), "C:/home", {})).toEqual({});
   });
 
   it("points Cargo at the project's shared target under the runner's home, and makes it", () => {
@@ -25,6 +47,19 @@ describe("shared build cache environment (#100)", () => {
     // Never another project's folder: each project has its own.
     expect(buildCacheProcessEnv(cache({ cargo: true, projectId: "p2" }), home, {})).toEqual({
       CARGO_TARGET_DIR: join(home, "cache", "p2", "cargo"),
+    });
+  });
+
+  it("points Turbo at the project's shared cache folder under the runner's home, and makes it", () => {
+    const home = mkdtempSync(join(tmpdir(), "codeden-turbo-"));
+    const target = join(home, "cache", "p1", "turbo");
+    expect(buildCacheProcessEnv(cache({ turbo: true }), home, {})).toEqual({
+      TURBO_CACHE_DIR: target,
+    });
+    expect(existsSync(target)).toBe(true);
+    // Never another project's folder: each project has its own.
+    expect(buildCacheProcessEnv(cache({ turbo: true, projectId: "p2" }), home, {})).toEqual({
+      TURBO_CACHE_DIR: join(home, "cache", "p2", "turbo"),
     });
   });
 

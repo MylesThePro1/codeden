@@ -32,8 +32,11 @@ import type {
   GameToolchainResponse,
   GitCommitRequest,
   GitCommitResponse,
+  GitCommitsResponse,
   GitPushRequest,
   GitPushResponse,
+  GitStashList,
+  GitStashRequest,
   GitStatusResponse,
   GpuProbe,
   HandoffSessionRequest,
@@ -105,6 +108,8 @@ import type {
   WorkspaceAction,
   WorkspaceResult,
   WorktreeCleanupReport,
+  WriteSessionFileRequest,
+  WriteSessionFileResponse,
 } from "@codeden/contracts";
 import type { AutomationsApi } from "./automations-api";
 import type { ChatBridgeApi } from "./chat-bridge-api";
@@ -121,6 +126,7 @@ import type {
 } from "./feature-apis";
 import type { AuthApi, NetworkApi } from "./network-api";
 import type { QueueApi } from "./queue-api";
+import type { RemoteAgentsApi } from "./remote-agents-api";
 import type { TutorialApi } from "./tutorial-api";
 import type { MentionCandidate, OpenTerminalOptions, TerminalChannel } from "./types";
 import type { UpdatesApi } from "./updates-api";
@@ -398,6 +404,8 @@ export interface CodeDenClient {
   readonly network: NetworkApi;
   /** Chat bridge (#272): inbox notices to Discord, Slack or Telegram. */
   readonly chatBridge: ChatBridgeApi;
+  /** Loopback-managed scoped tokens for external MCP clients (#668). */
+  readonly remoteAgents: RemoteAgentsApi;
   /** Sign-in for remote devices (§15.1). */
   readonly auth: AuthApi;
 
@@ -490,10 +498,15 @@ export interface CodeDenClient {
   getDiff(sessionId: string, scope: DiffScope): Promise<DiffResult>;
   restoreFiles(sessionId: string, req: RestoreFilesRequest): Promise<RestoreFilesResponse>;
   gitStatus(sessionId: string): Promise<GitStatusResponse>;
+  gitCommits(sessionId: string, limit?: number): Promise<GitCommitsResponse>;
   gitCommit(sessionId: string, req: GitCommitRequest): Promise<GitCommitResponse>;
   gitPush(sessionId: string, req: GitPushRequest): Promise<GitPushResponse>;
+  gitStashes(sessionId: string): Promise<GitStashList>;
+  gitStash(sessionId: string, req: GitStashRequest): Promise<GitStashList>;
   listFiles(sessionId: string): Promise<SessionFileList>;
   readFile(sessionId: string, path: string): Promise<SessionFileContent>;
+  /** Save an edited text file back to the session's worktree (the Files tab's Edit mode). */
+  writeFile(sessionId: string, req: WriteSessionFileRequest): Promise<WriteSessionFileResponse>;
   searchMentions(sessionId: string, query: string): Promise<MentionCandidate[]>;
   /** The session's `/` commands and skills for the composer, sorted by name. */
   listSlashCommands(sessionId: string): Promise<SlashCommand[]>;

@@ -369,6 +369,8 @@ export async function executeCommand(
     }
     case "git.status":
       return gitOps.status(command.cwd);
+    case "git.log":
+      return gitOps.log(command);
     case "git.unpushed":
       return unpushed(command.cwd);
     case "git.diff":
@@ -381,6 +383,8 @@ export async function executeCommand(
       return gitOps.commit(command);
     case "git.push":
       return gitOps.push(command);
+    case "git.stash":
+      return gitOps.stash(command);
 
     case "checkpoint.list":
       if (command.settled) await host.settled(command.sessionId);

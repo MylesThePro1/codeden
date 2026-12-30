@@ -20,6 +20,15 @@ export function buildCacheProcessEnv(
     mkdirSync(target, { recursive: true });
     added.CARGO_TARGET_DIR = target;
   }
+  if (cache.go) {
+    const projectCache = join(home, "cache", cache.projectId);
+    const build = join(projectCache, "gocache");
+    const modules = join(projectCache, "gomodcache");
+    mkdirSync(build, { recursive: true });
+    mkdirSync(modules, { recursive: true });
+    added.GOCACHE = build;
+    added.GOMODCACHE = modules;
+  }
   if (cache.gradle) {
     // A system property Gradle reads as its `org.gradle.caching`; the user's own options stay.
     const flag = "-Dorg.gradle.caching=true";
@@ -32,6 +41,13 @@ export function buildCacheProcessEnv(
     const target = join(home, "cache", cache.projectId, "uv");
     mkdirSync(target, { recursive: true });
     added.UV_CACHE_DIR = target;
+  }
+  if (cache.turbo) {
+    // One Turbo cache directory for the project's worktrees, under the runner's home;
+    // Turborepo reads it as TURBO_CACHE_DIR.
+    const target = join(home, "cache", cache.projectId, "turbo");
+    mkdirSync(target, { recursive: true });
+    added.TURBO_CACHE_DIR = target;
   }
   return added;
 }

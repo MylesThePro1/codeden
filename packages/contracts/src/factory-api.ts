@@ -21,6 +21,7 @@ import {
   LESSONS_PER_VERDICT,
 } from "./factory-lessons";
 import {
+  AlreadyOnBase,
   Classification,
   DiscoveryArea,
   FactoryClaimPath,
@@ -239,6 +240,30 @@ export const ReviewVerdictSubmission = ReviewVerdict.extend({
 });
 export type ReviewVerdictSubmission = z.infer<typeof ReviewVerdictSubmission>;
 
+/**
+ * One pull request's place in a batched merge-queue re-test (DESIGN §10.1, #599): a stack of
+ * ready pull requests with the same re-test reason, brought up to date one on top of the
+ * other so one CI run on the stack head tests what the default branch will look like once the
+ * batch lands. Reverts are never batched.
+ */
+export const MergeBatch = z.object({
+  /** Shared id of the stack (the batch). */
+  id: z.string(),
+  /** 0-based place in the stack, bottom first. */
+  position: z.int().nonnegative(),
+  /** Number of pull requests in the stack. */
+  size: z.int().positive(),
+  /** Normalized re-test reason the stack shares: clash group or cause key (`batch.ts`). */
+  reason: z.string(),
+  /** The pull request's head before the stack: what its approval covers and fallback restores. */
+  preHead: z.string(),
+  /** Its stacked head (the default branch plus every PR up to it); null while it is made. */
+  headSha: z.string().nullable(),
+  /** The top PR's stacked head, the one CI run the batch is gated on; null until built. */
+  stackHead: z.string().nullable(),
+});
+export type MergeBatch = z.infer<typeof MergeBatch>;
+
 /** A work item of the factory loop. */
 export const FactoryItem = z.object({
   /** Earlier GitHub issues this work needs to land first. */
@@ -354,6 +379,12 @@ export const FactoryItem = z.object({
    * Set means the item's one rebuild is used.
    */
   rebuiltFrom: GitHubPrRef.nullable().default(null),
+  /**
+   * A rebuild's report that the change is already on the default branch: the item settles and
+   * the PR it was replacing is closed with a comment. Safe to retry: a still-open original is
+   * closed on a later tick until GitHub accepts it.
+   */
+  alreadyOnBase: AlreadyOnBase.nullable().default(null),
   /** Last thing the loop noted about it (waiting on a conflict, merge budget, ...). */
   note: z.string().nullable(),
   mergeSha: z.string().nullable(),
@@ -362,6 +393,12 @@ export const FactoryItem = z.object({
    * a merge a person made on GitHub.
    */
   mergePath: MergePath.nullable().default(null),
+  /**
+   * Its place in a batched merge-queue re-test (#599); null when it is not in a batch. Cleared
+   * when a batch stops and the pull request falls back to a per-PR re-test, and on merge it
+   * stays on record. Null on items saved before batches existed.
+   */
+  mergeBatch: MergeBatch.nullable().default(null),
   /** For revert items: the item whose merge is reverted. */
   revertOf: Id.nullable(),
   /** When the PM was asked to triage it. */
@@ -415,18 +452,31 @@ export const FactoryItem = z.object({
 });
 export type FactoryItem = z.infer<typeof FactoryItem>;
 
-/** One path currently owned by a live work session (factory item or session-owned). */
+/** One path currently owned by a live work session (factory item, session-owned, or agent-owned). */
 export const PathClaim = z.object({
   projectId: Id,
-  /** The factory work item, when the claim belongs to one; session-owned claims leave it out. */
+  /** The factory work item, when the claim belongs to one; session-owned and agent-owned claims leave it out. */
   itemId: Id.optional(),
   sessionId: Id,
   /** Canonical repository-relative path, with `/` separators. */
   path: FactoryClaimPath,
-  source: z.enum(["inferred", "explicit"]),
+  source: z.enum(["inferred", "explicit", "agent"]),
   claimedAt: Timestamp,
 });
 export type PathClaim = z.infer<typeof PathClaim>;
+
+/** `claim_paths`: an agent claims or releases its own repository-relative paths. */
+export const ClaimPathsRequest = z.object({
+  action: z
+    .enum(["claim", "release"])
+    .describe("claim adds the paths to this session's agent-owned claims; release drops them"),
+  paths: z
+    .array(FactoryClaimPath)
+    .min(1)
+    .max(50)
+    .describe("Repository-relative paths, normalized and deduplicated"),
+});
+export type ClaimPathsRequest = z.infer<typeof ClaimPathsRequest>;
 
 /** Why a claim was added to or removed from the in-memory live set. */
 export const PathClaimReason = z.enum([
@@ -439,6 +489,7 @@ export const PathClaimReason = z.enum([
   "pr_merged",
   "project_archived",
   "restart_reconciled",
+  "agent_updated",
 ]);
 export type PathClaimReason = z.infer<typeof PathClaimReason>;
 

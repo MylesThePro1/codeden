@@ -18,6 +18,7 @@ import { browserScreenshot } from "./browser-screenshot";
 import { browserSelect } from "./browser-select";
 import { browserHover, browserTabs } from "./browser-tabs";
 import { browserUpload } from "./browser-upload";
+import { claimPaths } from "./claim-paths";
 import { delegateChildren, getDelegateChildren, listDelegateChildren } from "./delegate-children";
 import { delegateTask } from "./delegate-task";
 import { endLoop } from "./end-loop";
@@ -27,6 +28,7 @@ import { finish } from "./finish";
 import { generateImage } from "./generate-image";
 import { githubTools } from "./github";
 import { readGroupMemory, updateGroupMemory } from "./group-memory";
+import { recallMemory } from "./memory-recall";
 import { orchestratorTools } from "./orchestrator";
 import { pmTools } from "./pm";
 import { repoMap } from "./repo-map";
@@ -70,9 +72,11 @@ export const allTools: AnyServerTool[] = [
   browserEvaluate,
   browserOpenDevServer,
   browserRunAppTest,
+  claimPaths,
   generateImage,
   readGroupMemory,
   updateGroupMemory,
+  recallMemory,
   repoMap,
   ...orchestratorTools,
   ...pmTools,
