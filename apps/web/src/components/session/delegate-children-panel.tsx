@@ -74,6 +74,13 @@ export function DelegateChildrenPanel({ sessionId }: { sessionId: string }) {
                       <div className="mt-1 line-clamp-2 text-xs text-foreground/80">
                         {child.record.goal}
                       </div>
+                      {child.session.progress?.text &&
+                        (child.session.status === "running" ||
+                          child.session.status === "waiting") && (
+                          <div className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                            {child.session.progress.text}
+                          </div>
+                        )}
                       {child.record.resultText && (
                         <div className="mt-2 rounded bg-muted/50 p-2 text-xs text-foreground/90">
                           {child.record.resultText}
