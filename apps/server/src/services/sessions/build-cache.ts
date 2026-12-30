@@ -32,6 +32,7 @@ export function buildCacheEnv(
     ...(config.sharedGoCache ? { go: true } : {}),
     ...(config.gradleBuildCache && !gradleCacheDisabled(project.path) ? { gradle: true } : {}),
     ...(config.sccache ? { sccache: true } : {}),
+    ...(config.sharedUvCache ? { uv: true } : {}),
     ...(config.sharedTurbo ? { turbo: true } : {}),
   };
   return Object.keys(cache).length > 1 ? cache : undefined;
