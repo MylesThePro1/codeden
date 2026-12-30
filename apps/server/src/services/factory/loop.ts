@@ -6,9 +6,9 @@ import {
   type Project,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
-import { chooseBuilderForItem } from "./agent-choice";
 import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
+import { startBuilder } from "./builder-start";
 import { archiveFinished, sweepFailedSessions } from "./cleanup";
 import { closedIssueOf, settleClosedIssues } from "./closed-issues";
 import { budgetSpend, type FactoryContext, isStopped, visionOf } from "./context";
@@ -21,13 +21,9 @@ import { advanceInFlight } from "./in-flight";
 import { classifyPending, intakeFailedChecks, intakeIssues } from "./intake";
 import { enforceItemBudgets } from "./item-budget";
 import { settleLateStarts } from "./late-start";
-import { briefLessons } from "./lessons";
-import { fallbackText, recordModelFallback } from "./model-warning";
 import { advanceMove } from "./moving";
-import { failItem } from "./outcomes";
 import { openPrFiles, scheduleOrder } from "./overlap";
 import { budgetExceeded, localDay, mayBuild, queueOrder } from "./policy";
-import { freezeProjectChecks } from "./project-checks";
 import { closeReplacedPrs } from "./rebuild";
 import { recoverInfraFailures } from "./recover";
 import { resumeWhenGreen, reviseAfterReverts } from "./revert";
@@ -326,71 +322,5 @@ async function assignAgents(
     const deferred =
       overlap && `Deferred: likely overlaps open PR #${overlap.pr} (${overlap.path})`;
     scheduleNote(ctx, item.id, deferred || null);
-  }
-}
-
-/**
- * Start a builder for a queued item; true when the item is building. Docs items build on the
- * docs builder's provider, model and effort when one is chosen, the rest on the builder's
- * (`agent-choice.ts`); an unavailable provider is skipped (and its model and effort with it), and
- * with none available it waits.
- */
-async function startBuilder(
-  ctx: FactoryContext,
-  project: Project,
-  item: FactoryItem,
-  vision: string,
-  loop: FactoryLoop,
-): Promise<boolean> {
-  const { choice, routedLabel, notice, fallback, failure } = await chooseBuilderForItem(
-    ctx,
-    project,
-    item,
-    loop.tuning,
-    "build",
-    item.trust === "trusted" && !!item.issue,
-  );
-  if (failure) {
-    // A saved model the provider no longer offers, with nothing else ready: no session can
-    // start, so the item says why instead of failing one dead session after another.
-    failItem(ctx, loop, item, failure, { countsAsFailure: false });
-    return false;
-  }
-  if ("waiting" in choice) {
-    ctx.store.updateItem(item.id, (i) => ({ ...i, note: choice.waiting }));
-    return false;
-  }
-  const { provider } = choice;
-  try {
-    const lessons = await briefLessons(ctx, item);
-    const res = await ctx.sessions.startBuilder(item, vision, choice, lessons);
-    if (res.status === "conflict") {
-      const other = res.existing.map((w) => w.workKey).join(", ");
-      ctx.store.updateItem(item.id, (i) => ({
-        ...i,
-        note: `Waiting: overlaps running work (${other})`,
-      }));
-      return false;
-    }
-    if (res.status !== "started" && res.status !== "queued") return false;
-    const session = ctx.repo.find(res.sessionId)?.session;
-    if (fallback) recordModelFallback(ctx, item, fallback);
-    ctx.store.updateItem(item.id, (i) => ({
-      ...i,
-      stage: "building",
-      builderSessionId: res.sessionId,
-      builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
-      builderLabelRule: routedLabel,
-      note: [notice, fallback ? fallbackText(fallback) : null].filter(Boolean).join(" · ") || null,
-    }));
-    // The project's checks, from its main checkout: the PR branch can't change its own gate.
-    freezeProjectChecks(ctx, project, ctx.store.item(item.id) ?? item, loop.tuning);
-    return true;
-  } catch (error) {
-    ctx.store.updateItem(item.id, (i) => ({
-      ...i,
-      note: `Build not started: ${errorMessage(error)}`,
-    }));
-    return false;
   }
 }

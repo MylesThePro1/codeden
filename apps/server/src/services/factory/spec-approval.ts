@@ -8,7 +8,9 @@ import {
   specHeld,
 } from "@codeden/contracts";
 import { conflict, errorMessage, notFound } from "../errors";
-import { type FactoryContext, raiseInbox } from "./context";
+import { modelMatches, specAgentWanted } from "./agent-choice";
+import { startBuilder } from "./builder-start";
+import { type FactoryContext, raiseInbox, visionOf } from "./context";
 import { implementStep } from "./prompts";
 import { specRevisionStep } from "./prompts-spec";
 import { isBusy } from "./sessions";
@@ -18,12 +20,12 @@ import { buildsAhead, finishesOpenWork, wipOf, wipText } from "./wip";
 
 /**
  * The optional spec approval (§10.1, `FactoryTuning.specApproval`, software factory only). A
- * feature's spec is the cheapest point to correct it, so with approval on the builder's analysis
- * waits for a person: they approve it, and the builder implements it, or ask for changes, and the
- * builder revises its analysis and submits it again. Nothing runs meanwhile: the builder is idle
- * (no agent slot), never nudged or failed, and its item takes no room under the PRs-open limit
- * and doesn't hold a drain. The decision reaches the builder through the loop, which waits for a
- * free agent like any turn it starts.
+ * feature's spec is the cheapest point to correct it, so with approval on the analysis waits for
+ * a person: they approve it, and the builder implements it, or ask for changes, and the spec agent
+ * (when configured) revises its analysis and submits it again. Nothing runs meanwhile: the current
+ * session is idle (no agent slot), never nudged or failed, and its item takes no room under the
+ * PRs-open limit and doesn't hold a drain. The decision reaches the appropriate agent through the
+ * loop, which waits for a free slot like any turn or session it starts.
  */
 
 const SPEC_INBOX = "inbox:factory-spec:";
@@ -41,6 +43,30 @@ export function specGateOn(project: Project, loop: FactoryLoop): boolean {
 /** Whether the item's spec waits for a person's decision. */
 export function specPending(item: FactoryItem): boolean {
   return item.specApproval?.state === "pending";
+}
+
+/** Whether 'Specs by' routes this feature's Analyze and spec-revision steps to a spec agent. */
+function hasSpecAgent(item: FactoryItem, loop: FactoryLoop): boolean {
+  return (
+    item.type === "feature" &&
+    Boolean(loop.tuning.specProvider) &&
+    loop.tuning.specProvider !== "auto"
+  );
+}
+
+/** Whether the session already runs on the configured spec agent. */
+function isSpecAgent(
+  ctx: FactoryContext,
+  session: Session,
+  item: FactoryItem,
+  loop: FactoryLoop,
+): boolean {
+  const wanted = specAgentWanted(item, loop.tuning);
+  if (!wanted || session.provider !== wanted.provider) return false;
+  return (
+    wanted.model == null ||
+    modelMatches(ctx.sessions.models(session.provider), wanted.model, session.model)
+  );
 }
 
 /**
@@ -171,6 +197,8 @@ export async function decideSpec(
     await comment(ctx, item, "**CodeDen software factory**: spec approved.\n\nNext: Implement.");
     return updated;
   }
+  const loop = ctx.store.loopOrNew(projectId, ctx.now());
+  const usesSpecAgent = hasSpecAgent(item, loop);
   const updated = ctx.store.updateItem(item.id, (i) => ({
     ...i,
     specApproval: {
@@ -179,17 +207,20 @@ export async function decideSpec(
       feedback: req.feedback,
       rounds: spec.rounds + 1,
     },
-    note: "Changes requested to the spec: the builder revises it",
+    note: usesSpecAgent
+      ? "Changes requested to the spec: the spec agent revises it"
+      : "Changes requested to the spec: the builder revises it",
   }));
   closeSpecInbox(ctx, item.id, "Changes requested");
   const quoted = req.feedback
     .split("\n")
     .map((l) => `> ${l}`)
     .join("\n");
+  const revisionAgent = usesSpecAgent ? "spec agent" : "agent";
   await comment(
     ctx,
     item,
-    `**CodeDen software factory**: changes requested to the spec before it is built:\n\n${quoted}\n\nNext: the agent revises its analysis.`,
+    `**CodeDen software factory**: changes requested to the spec before it is built:\n\n${quoted}\n\nNext: the ${revisionAgent} revises its analysis.`,
   );
   return updated;
 }
@@ -209,6 +240,7 @@ export async function advanceSpec(
 ): Promise<FactoryLoop | null> {
   let spec = item.specApproval;
   if (!spec) return null;
+  const configured = hasSpecAgent(item, loop);
   if (spec.state === "pending") {
     if (specGateOn(project, loop)) {
       // A PR on the builder's branch (`gh pr create`, or a person's) waits too (`spec-early-pr.ts`).
@@ -233,25 +265,25 @@ export async function advanceSpec(
       `**CodeDen software factory**: Spec approved automatically (${why}).\n\nNext: Implement.`,
     );
   }
-  if (!builder) return null;
   if (spec.sentAt) {
     // Wait until the builder has taken a turn since it was sent the decision.
     const unseen =
-      builder.status === "idle" && Date.parse(builder.updatedAt) <= Date.parse(spec.sentAt);
+      builder?.status === "idle" && Date.parse(builder.updatedAt) <= Date.parse(spec.sentAt);
     return unseen ? loop : null;
   }
-  // A builder started after the decision had it in its brief.
-  if (spec.decidedAt && Date.parse(builder.createdAt) > Date.parse(spec.decidedAt)) {
+  // A session started after the decision has it in its initial brief.
+  if (builder && spec.decidedAt && Date.parse(builder.createdAt) > Date.parse(spec.decidedAt)) {
     markSent(ctx, item, builder.createdAt);
     return null;
   }
-  if (isBusy(builder)) return loop;
+  if (builder && isBusy(builder)) return loop;
   // A paused loop (budget, failures in a row) starts no agent turns.
   if (loop.state === "paused") {
     note(ctx, item, "Spec decided: the builder carries on once the loop resumes");
     return loop;
   }
   const approved = spec.state === "approved";
+  const fresh = configured && (approved || !builder || !isSpecAgent(ctx, builder, item, loop));
   // An approved spec becomes a build that will open a PR: it needs room under the limit, after
   // the builds ahead of it (approved specs go oldest first and never count against each other).
   if (approved && !finishesOpenWork(ctx, item)) {
@@ -262,11 +294,36 @@ export async function advanceSpec(
       return loop;
     }
   }
-  // After the reviews, fixes and rebases waiting for an agent, before new builds (`slots.ts`).
-  if (!claimSlot(ctx, project, "resume", `spec:${item.id}`, { wake: builder.id })) {
+  // With 'Specs by' set, approval hands work to a fresh builder, and revisions use a spec-agent
+  // session when the current session isn't already on that agent. Both first briefs contain the
+  // current spec, criteria and feedback (`builder-start.ts`).
+  if (!fresh && !builder) return loop;
+  // After reviews, fixes and rebases waiting for an agent, before new builds (`slots.ts`).
+  if (
+    !claimSlot(
+      ctx,
+      project,
+      "resume",
+      `spec:${item.id}`,
+      fresh || !builder ? {} : { wake: builder.id },
+    )
+  ) {
     note(ctx, item, "Spec decided: the builder carries on when an agent is free");
     return loop;
   }
+  if (fresh) {
+    const started = await startBuilder(
+      ctx,
+      project,
+      item,
+      visionOf(project).text,
+      loop,
+      approved ? "build" : "spec",
+    );
+    if (started) markSent(ctx, ctx.store.item(item.id) ?? item, ctx.now().toISOString());
+    return loop;
+  }
+  if (!builder) return loop;
   try {
     const plain = ctx.sessions.plain(builder.provider);
     await ctx.sessions.startTurn(

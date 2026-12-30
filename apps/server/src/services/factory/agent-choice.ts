@@ -227,7 +227,10 @@ export interface BuilderChoice {
 function resolveWanted(
   ctx: FactoryContext,
   project: Project,
-  item: Pick<FactoryItem, "type" | "id" | "projectId" | "issue">,
+  item: Pick<FactoryItem, "type" | "id" | "projectId" | "issue"> & {
+    investigation?: FactoryItem["investigation"];
+    specApproval?: FactoryItem["specApproval"];
+  },
   tuning: FactoryTuning,
   labels?: readonly string[],
 ): AgentWanted & { routeReason?: string } {
@@ -248,14 +251,21 @@ function resolveWanted(
 export async function chooseBuilderForItem(
   ctx: FactoryContext,
   project: Project,
-  item: Pick<FactoryItem, "type" | "id" | "projectId" | "issue">,
+  item: Pick<FactoryItem, "type" | "id" | "projectId" | "issue"> & {
+    investigation?: FactoryItem["investigation"];
+    specApproval?: FactoryItem["specApproval"];
+  },
   tuning: FactoryTuning,
   what: string,
   trustedBuilder = false,
 ): Promise<BuilderChoice> {
-  const labels = await trustedIssueLabels(ctx, item);
-  const wanted = resolveWanted(ctx, project, item, tuning, labels);
+  const labels = what === "spec" ? [] : await trustedIssueLabels(ctx, item);
+  const wanted =
+    what === "spec"
+      ? (specAgentWanted(item, tuning) ?? builderFor(ctx, project, item, tuning))
+      : resolveWanted(ctx, project, item, tuning, labels);
   const choice = chooseAgent(ctx, project, wanted, what, trustedBuilder);
+  const routeReason = (wanted as AgentWanted & { routeReason?: string }).routeReason;
   let next: Omit<BuilderChoice, "fallback" | "failure">;
   if (!wanted.labelRule) {
     next = {
@@ -263,7 +273,7 @@ export async function chooseBuilderForItem(
       wanted,
       routedLabel: null,
       notice: null,
-      routeReason: wanted.routeReason ?? null,
+      routeReason: routeReason ?? null,
     };
   } else {
     const routed =
@@ -352,7 +362,11 @@ function isHere(ctx: FactoryContext, projectId: string | undefined, provider: st
 export function builderFor(
   ctx: FactoryContext,
   project: Project | null,
-  item: Pick<FactoryItem, "type"> & { id?: string; investigation?: FactoryItem["investigation"] },
+  item: Pick<FactoryItem, "type"> & {
+    id?: string;
+    investigation?: FactoryItem["investigation"];
+    specApproval?: FactoryItem["specApproval"];
+  },
   tuning: FactoryTuning,
   labels: readonly string[] = [],
 ): AgentWanted {
@@ -367,12 +381,45 @@ export function builderFor(
 }
 
 /**
+ * A feature's Analyze/spec-revision work on the configured spec agent when 'Specs by' is set.
+ * Unset ('auto') keeps the builder agent. A feature past Analyze on the builder agent (an
+ * approved or ungated spec) is implemented on the builder.
+ */
+export function specAgentWanted(
+  item: Pick<FactoryItem, "type"> & {
+    id?: string;
+    investigation?: FactoryItem["investigation"];
+    specApproval?: FactoryItem["specApproval"];
+  },
+  tuning: Pick<FactoryTuning, "specProvider" | "specModel" | "specEffort" | "specSpeed">,
+): AgentWanted | null {
+  if (item.type !== "feature" || !tuning.specProvider || tuning.specProvider === "auto") {
+    return null;
+  }
+  const state = item.specApproval?.state;
+  const onSpecStep = !item.investigation || state === "pending" || state === "changes_requested";
+  if (!onSpecStep) return null;
+  return {
+    provider: tuning.specProvider,
+    model: tuning.specModel,
+    effort: tuning.specEffort,
+    speed: tuning.specSpeed,
+    turn: item.id ? turnOf(item.id) : undefined,
+    own: true,
+  };
+}
+
+/**
  * Who builds an item by its factory's settings: a matching builder label rule first (the issue's current labels, so a
  * maintainer's correction while queued counts), then docs on the docs builder when one is
  * chosen, the rest on the builder.
  */
 export function builderWanted(
-  item: Pick<FactoryItem, "type"> & { id?: string; investigation?: FactoryItem["investigation"] },
+  item: Pick<FactoryItem, "type"> & {
+    id?: string;
+    investigation?: FactoryItem["investigation"];
+    specApproval?: FactoryItem["specApproval"];
+  },
   tuning: Pick<
     FactoryTuning,
     | "builderProvider"
@@ -410,24 +457,8 @@ export function builderWanted(
       speed: tuning.docsBuilderSpeed,
     };
   }
-  // Feature item at the Analyze step (no investigation yet): when 'Specs by' is configured,
-  // the analyze step runs on the spec agent (provider/model/effort/speed) instead of the
-  // builder's. Unset ('auto') keeps the builder-agent behavior.
-  if (
-    item.type === "feature" &&
-    !item.investigation &&
-    tuning.specProvider &&
-    tuning.specProvider !== "auto"
-  ) {
-    return {
-      provider: tuning.specProvider,
-      model: tuning.specModel,
-      effort: tuning.specEffort,
-      speed: tuning.specSpeed,
-      turn: item.id ? turnOf(item.id) : undefined,
-      own: true,
-    };
-  }
+  const spec = specAgentWanted(item, tuning);
+  if (spec) return spec;
   return {
     provider: tuning.builderProvider,
     model: tuning.builderModel,
