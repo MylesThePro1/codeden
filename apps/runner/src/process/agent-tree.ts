@@ -54,6 +54,7 @@ interface Seen extends Started {
   kin: Kin;
   /** For what it started: whether it is the work's (`belongs.ts`). */
   isWork: boolean;
+  isBuildDaemon: boolean;
   name: string;
 }
 /** Whose children to look for, and when those can have started. */
@@ -92,8 +93,11 @@ export class AgentTree {
   private readonly past: (Seen & { goneBy?: number })[] = [];
   /** What the agent's own programs are called, launchers left out. */
   private readonly names = new Set<string>();
+  /** Build daemons seen through this agent's own tree (not just found in its worktree). */
+  private readonly daemons = new Map<number, number>();
   /** It was looked at while the agent still ran, so nothing can have been missed. */
   private isWhole = false;
+  private looking: Promise<void> | undefined;
 
   constructor(
     private readonly agent: () => readonly AgentProcess[],
@@ -101,7 +105,24 @@ export class AgentTree {
   ) {}
 
   /** Remembers what runs under the agent now. Never throws. */
-  async look(): Promise<void> {
+  look(): Promise<void> {
+    if (this.looking) return this.looking;
+    this.looking = this.remember().finally(() => {
+      this.looking = undefined;
+    });
+    return this.looking;
+  }
+
+  /** Build daemons attributed to this agent, still alive at the last look. */
+  get ownedBuildDaemons(): ReadonlyMap<number, number> {
+    return new Map(
+      this.running.flatMap(({ pid, startedAt }) =>
+        this.daemons.get(pid) === startedAt ? [[pid, startedAt] as const] : [],
+      ),
+    );
+  }
+
+  private async remember(): Promise<void> {
     const running = () => this.agent().filter((own) => own.endedAt === undefined).length;
     const before = running();
     const rows = await this.round([]);
@@ -115,6 +136,7 @@ export class AgentTree {
    * on after that, so asking again later may find it gone.
    */
   async end(scope: Scope, withinMs: number): Promise<Remains> {
+    await this.looking;
     const isLooking = scope === "worktree" || (this.opts.servers ?? []).length > 0;
     let ends = this.chosen(scope);
     if (!isLooking && ends.length === 0) return CLEAR;
@@ -159,7 +181,8 @@ export class AgentTree {
   /** Of what ran at the last look, what ends. */
   private chosen(scope: Scope): Seen[] {
     return this.running.filter(
-      ({ kin, isWork }) => kin !== "started" || (scope === "worktree" && isWork),
+      ({ kin, isWork, isBuildDaemon }) =>
+        kin !== "started" || (!isBuildDaemon && scope === "worktree" && isWork),
     );
   }
 
@@ -180,12 +203,14 @@ export class AgentTree {
 
     const found = new Map<number, Seen>();
     const parents: Parent[] = [];
-    const take = (row: ProcessRow, kin: Kin, isWork: boolean) => {
+    const take = (row: ProcessRow, kin: Kin, isWork: boolean, rememberDaemon = true) => {
       const { pid, startedAt } = row;
       // Without its start nobody could make sure later that it is still the same one.
       if (startedAt === null || never.has(pid) || found.has(pid)) return;
+      const isBuildDaemon = buildDaemonKind(row) !== null;
+      if (rememberDaemon && isBuildDaemon) this.daemons.set(pid, startedAt);
       const name = `${programName(row) || "?"} (${pid})`;
-      found.set(pid, { pid, startedAt, kin, isWork, name });
+      found.set(pid, { pid, startedAt, kin, isWork, isBuildDaemon, name });
       if (kin === "agent" && !isTool(row)) this.names.add(programName(row));
       parents.push({ pid, from: startedAt, until: Infinity, kin, isWork });
     };
@@ -222,7 +247,8 @@ export class AgentTree {
       seen.goneBy ??= row?.startedAt ?? now;
       if (windows) parents.push({ ...seen, from: seen.startedAt, until: seen.goneBy });
     }
-    if (windows) for (const row of this.orphans(rows, byPid, place)) take(row, "started", true);
+    if (windows)
+      for (const row of this.orphans(rows, byPid, place)) take(row, "started", true, false);
     for (let parent = parents.pop(); parent; parent = parents.pop()) {
       for (const child of children.get(parent.pid) ?? []) {
         const at = child.startedAt;

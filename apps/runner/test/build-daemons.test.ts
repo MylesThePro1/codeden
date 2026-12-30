@@ -11,7 +11,6 @@ import {
   stopBuildDaemons,
 } from "../src/process/build-daemons";
 import type { ProcessRow } from "../src/process/inside";
-import { setPlatform } from "./helpers";
 
 const row = (pid: number, commandLine: string | null, ppid = 1): ProcessRow => ({
   pid,
@@ -43,11 +42,30 @@ describe("finding build daemons", () => {
   });
 
   it("takes only daemons among the session's own processes", () => {
-    expect(buildDaemonsIn(rows, new Set([10, 11, 13]))).toEqual([
+    expect(
+      buildDaemonsIn(
+        rows,
+        new Map([
+          [10, 1],
+          [11, 1],
+          [13, 1],
+        ]),
+      ),
+    ).toEqual([
       { pid: 10, kind: "gradle" },
       { pid: 11, kind: "kotlin" },
     ]);
-    expect(buildDaemonsIn(rows, new Set([12]))).toEqual([]);
+    expect(buildDaemonsIn(rows, new Map([[12, 1]]))).toEqual([]);
+    // A reused pid with a different start time is never treated as this session's daemon.
+    expect(
+      buildDaemonsIn(
+        rows,
+        new Map([
+          [10, 20],
+          [11, 1],
+        ]),
+      ),
+    ).toEqual([{ pid: 11, kind: "kotlin" }]);
   });
 });
 
@@ -105,7 +123,10 @@ describe("stopping a session's build daemons", () => {
   const opts = (over: Partial<Parameters<typeof stopBuildDaemons>[0]> = {}) => ({
     cwd: "/home/me/.codeden/wt/app/abcd1234",
     rows,
-    owned: new Set([10, 11]),
+    owned: new Map([
+      [10, 1],
+      [11, 1],
+    ]),
     status: async () => IDLE,
     kill: async () => {},
     ...over,
@@ -148,7 +169,7 @@ describe("stopping a session's build daemons", () => {
     };
     // Kotlin only: nothing tells whether a client is using it.
     expect(
-      await stopBuildDaemons(opts({ rows: [row(11, KOTLIN)], owned: new Set([11]), kill })),
+      await stopBuildDaemons(opts({ rows: [row(11, KOTLIN)], owned: new Map([[11, 1]]), kill })),
     ).toEqual([]);
     // Kotlin with an owned Gradle daemon that is not idle: kept too.
     expect(
@@ -229,7 +250,7 @@ describe("stopping a session's build daemons", () => {
     // Once to choose, once to confirm immediately before killing.
     expect(asked).toBe(2);
     expect(
-      await stopBuildDaemons(opts({ rows: [row(11, KOTLIN)], owned: new Set([11]), status })),
+      await stopBuildDaemons(opts({ rows: [row(11, KOTLIN)], owned: new Map([[11, 1]]), status })),
     ).toEqual([]);
     expect(asked).toBe(2);
   });

@@ -5,7 +5,7 @@ import { CommandError } from "./errors";
 import { endAgent, GRACE_MS } from "./process/agent-process";
 import { AgentTree, CLEAR, type Remains } from "./process/agent-tree";
 import type { Scope, ToolServer } from "./process/belongs";
-import { endOwn } from "./process/end";
+import { endOwn, type Round } from "./process/end";
 import { createJob, type Job, usageOf } from "./process/job";
 import { isRunaway } from "./process/runaways";
 import { killProcess } from "./process/tree";
@@ -22,6 +22,11 @@ const AGAIN_MS = 10_000;
  * this long without one, what it left is nobody's.
  */
 const LEFT_MS = 10 * 60_000;
+/** Idle build daemons are checked by the runner's two-minute sweep after this much quiet. */
+const BUILD_DAEMON_IDLE_MS = 5 * 60_000;
+/** Orphaned worktree programs need to be seen before their parent exits. */
+const TREE_LOOK_MS = 15_000;
+const FIRST_TREE_LOOK_MS = 250;
 
 interface SessionAgentOptions {
   log?: ((message: string) => void) | undefined;
@@ -39,6 +44,10 @@ interface SessionAgentOptions {
   spared: () => Iterable<number>;
   /** CodeDen's server. */
   server?: (() => number | undefined) | undefined;
+  /** Stop this agent's idle, attributable build daemons (only in its own worktree). */
+  stopIdleBuildDaemons?: (owned: ReadonlyMap<number, number>) => Promise<void>;
+  /** Process-table rounds (tests). */
+  round?: Round;
 }
 
 /**
@@ -57,6 +66,9 @@ export class SessionAgent {
   private quiet = () => {};
   private readonly tree: AgentTree;
   private readonly job: Job | null = createJob();
+  private treeTimer: NodeJS.Timeout | undefined;
+  private lookTimer: NodeJS.Timeout | undefined;
+  private quietSinceAt: number | undefined = Date.now();
   private session: ProviderSession | undefined;
   /** Whether it has a worktree of its own. */
   readonly isInWorktree: boolean;
@@ -82,10 +94,20 @@ export class SessionAgent {
     const { log, servers, spared, server, isInWorktree } = opts;
     this.isInWorktree = isInWorktree;
     const { job } = this;
-    this.processes = new AgentProcesses(opts.changed, (pid) => job?.add(pid));
+    this.processes = new AgentProcesses(
+      () => {
+        opts.changed();
+        if (this.processes.running().length > 0) {
+          this.scheduleLook();
+          this.startTreeSweep();
+        } else this.stopTreeSweep();
+      },
+      (pid) => job?.add(pid),
+    );
     this.tree = new AgentTree(() => this.processes.all(), {
       ...{ dir: cwd, log, servers, spared, server },
       ...(job ? { members: () => job.pids() } : {}),
+      ...(opts.round ? { round: opts.round } : {}),
     });
   }
 
@@ -103,16 +125,17 @@ export class SessionAgent {
       case "item.updated":
       case "item.completed": {
         const { item, threadId } = event;
-        if (item.kind !== "tool_call" || item.toolKind !== "command") return;
-        if (event.type !== "item.completed" && item.status === "in_progress") {
-          if (!commands.has(item.id)) this.interrupted = [];
-          commands.set(item.id, { text: item.command, threadId });
-        } else commands.delete(item.id);
+        if (item.kind === "tool_call" && item.toolKind === "command") {
+          if (event.type !== "item.completed" && item.status === "in_progress") {
+            if (!commands.has(item.id)) this.interrupted = [];
+            commands.set(item.id, { text: item.command, threadId });
+          } else commands.delete(item.id);
+        }
         break;
       }
       case "turn.started":
         turns.add(event.threadId);
-        return;
+        break;
       case "turn.completed":
       case "turn.failed":
       case "turn.interrupted":
@@ -121,7 +144,10 @@ export class SessionAgent {
         for (const [id, { threadId }] of commands)
           if (threadId === event.threadId) commands.delete(id);
     }
-    if (this.isQuiet) this.quiet();
+    if (this.isQuiet) {
+      this.quietSinceAt ??= Date.now();
+      this.quiet();
+    } else this.quietSinceAt = undefined;
   }
 
   private get isQuiet(): boolean {
@@ -157,11 +183,15 @@ export class SessionAgent {
   async stop({ force = false }: { force?: boolean } = {}): Promise<Remains> {
     this.isUnwanted = true;
     if (force) this.hurry();
+    this.stopTreeSweep();
     this.ending ??= this.end().finally(() => {
       this.ending = undefined;
     });
     const remains = await this.ending;
-    if (remains.agent) throw stillRunning(this.sessionId);
+    if (remains.agent) {
+      this.startTreeSweep();
+      throw stillRunning(this.sessionId);
+    }
     return remains;
   }
 
@@ -170,13 +200,34 @@ export class SessionAgent {
     return this.tree.end(this.opts.scope(), AGAIN_MS);
   }
 
-  /** Ends what clearly ran away under the agent, and what one that ended long ago left. */
+  /** Captures the agent's process tree before it can exit and orphan its children. */
+  async look(): Promise<void> {
+    if (this.shouldLook() && this.processes.running().length > 0) await this.tree.look();
+  }
+
+  /** Build daemons still attributed to this agent after its other work has been stopped. */
+  get ownedBuildDaemons(): ReadonlyMap<number, number> {
+    return this.tree.ownedBuildDaemons;
+  }
+
+  /** Ends what clearly ran away under the agent, what it left long ago and idle build daemons. */
   async tidy(now = Date.now()): Promise<void> {
-    if (!this.job || this.ending) return;
+    if (this.ending) return;
     const all = this.processes.all();
     const running = this.processes.running().map((own) => own.pid);
+    if (running.length > 0) await this.look();
     const lastEnd = Math.max(0, ...all.map((own) => own.endedAt ?? 0));
     if (all.length > 0 && running.length === 0 && now - lastEnd > LEFT_MS) await this.endRest();
+    if (
+      this.isQuiet &&
+      this.opts.scope() === "worktree" &&
+      this.quietSinceAt !== undefined &&
+      now - this.quietSinceAt >= BUILD_DAEMON_IDLE_MS
+    ) {
+      const daemons = this.tree.ownedBuildDaemons;
+      if (daemons.size > 0) await this.opts.stopIdleBuildDaemons?.(daemons);
+    }
+    if (!this.job) return;
     const own = new Set(running.flatMap((pid) => usageOf(pid)?.name ?? []));
     for (const pid of this.job.pids()) {
       const usage = usageOf(pid);
@@ -185,6 +236,34 @@ export class SessionAgent {
       this.opts.log?.(`${this.sessionId}: ended ${usage.name} (${pid}), stuck for ${minutes} min`);
       killProcess(pid);
     }
+  }
+
+  private shouldLook(): boolean {
+    return this.isInWorktree || (this.opts.servers.length > 0 && process.platform !== "win32");
+  }
+
+  private scheduleLook(): void {
+    if (!this.shouldLook() || this.processes.running().length === 0 || this.lookTimer) return;
+    this.lookTimer = setTimeout(() => {
+      this.lookTimer = undefined;
+      if (this.processes.running().length > 0) void this.tree.look();
+    }, FIRST_TREE_LOOK_MS);
+    this.lookTimer.unref();
+  }
+
+  private startTreeSweep(): void {
+    if (!this.shouldLook() || this.treeTimer) return;
+    this.treeTimer = setInterval(() => {
+      if (this.processes.running().length > 0) void this.tree.look();
+    }, TREE_LOOK_MS);
+    this.treeTimer.unref();
+  }
+
+  private stopTreeSweep(): void {
+    if (this.treeTimer) clearInterval(this.treeTimer);
+    if (this.lookTimer) clearTimeout(this.lookTimer);
+    this.treeTimer = undefined;
+    this.lookTimer = undefined;
   }
 
   private async end(): Promise<Remains> {
