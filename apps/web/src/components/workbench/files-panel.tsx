@@ -2,6 +2,7 @@ import { File as FileView } from "@pierre/diffs/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
+  Crosshair,
   File,
   Files,
   Folder,
@@ -27,6 +28,7 @@ import { useDiffThemes } from "@/lib/theme/diff-theme";
 import { cn } from "@/lib/utils";
 import { useResolvedTheme } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
+import { useTranscript } from "@/lib/queries";
 import { useUnsaved } from "@/stores/unsaved";
 
 const statusColor = {
@@ -135,6 +137,19 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
   const [query, setQuery] = useState("");
   // Keyboard highlight among the finder's matches.
   const [highlight, setHighlight] = useState(0);
+  // "Follow the agent": open the file the agent most recently edited.
+  const [follow, setFollow] = useState(
+    () => localStorage.getItem(`files:follow:${sessionId}`) === "1",
+  );
+  useEffect(() => {
+    localStorage.setItem(`files:follow:${sessionId}`, follow ? "1" : "0");
+  }, [follow, sessionId]);
+  const { transcript } = useTranscript(sessionId);
+  const seenIdsRef = useRef<Set<string> | null>(null);
+  // Reset seen set when session changes.
+  useEffect(() => {
+    seenIdsRef.current = null;
+  }, [sessionId]);
   const finderRef = useRef<HTMLInputElement>(null);
   const resultRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // The Find file shortcut (Ctrl/Cmd+P) focuses the finder.
@@ -205,7 +220,9 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
     setEditing(false);
   };
   // Opening another file while something isn't saved asks first; the draft is kept either way.
+  // Picking a file by hand stops following the agent.
   const selectFile = (path: string) => {
+    setFollow(false);
     if (dirty) {
       const keep = window.confirm(
         `"${selected}" has unsaved changes. Open "${path}" anyway? Your draft is kept until you save or discard it.`,
@@ -227,6 +244,38 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
+  // Follow the agent: when a new file_edit tool call arrives and following is on, open its last
+  // changed path. The initial load records seen ids and does not jump.
+  useEffect(() => {
+    if (!transcript) return;
+    const ids = Object.keys(transcript.items);
+    if (seenIdsRef.current === null) {
+      seenIdsRef.current = new Set(ids);
+      return;
+    }
+    let lastPath: string | null = null;
+    for (const id of ids) {
+      if (seenIdsRef.current.has(id)) continue;
+      seenIdsRef.current.add(id);
+      const entry = transcript.items[id];
+      const item = entry?.item;
+      if (
+        item &&
+        item.kind === "tool_call" &&
+        (item as { toolKind?: string }).toolKind === "file_edit"
+      ) {
+        const changes = (item as { changes?: { path: string }[] }).changes;
+        if (changes && changes.length) {
+          lastPath = changes[changes.length - 1].path;
+        }
+      }
+    }
+    if (follow && lastPath) {
+      setEditing(false);
+      setSelected(lastPath);
+    }
+  }, [transcript, follow]);
+
   const fileList = list.data;
   const { matches, hasMore } = useMemo(
     () => (fileList ? rankFiles(fileList, query, 20) : { matches: [], hasMore: false }),
@@ -289,6 +338,20 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
             className="h-7 min-w-0 flex-1 rounded-md border border-border bg-transparent px-1.5 text-[12.5px] text-foreground outline-none focus:border-accent"
           />
         </div>
+      </div>
+      <div className="shrink-0 border-b border-border px-1.5 py-1">
+        <button
+          type="button"
+          onClick={() => setFollow((v) => !v)}
+          title="Open the file the agent most recently edited as the turn runs. Picking a file by hand turns this off."
+          className={cn(
+            "inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            follow && "bg-accent text-foreground",
+          )}
+        >
+          <Crosshair className="size-3.5" />
+          Follow the agent
+        </button>
       </div>
       <div className="max-h-[42%] shrink-0 overflow-y-auto border-b border-border p-1.5 scroll-thin">
         {query ? (
