@@ -198,11 +198,27 @@ describe("Freebuff turns filled from the CLI's own log", () => {
         { variant: "user", content: "[CodeDen task eeee5678] And the tests." },
       ]),
     );
-    const entry = (ms: number, context: number): string =>
-      JSON.stringify({ timestamp: at(ms), data: { iteration: 1, contextTokenCount: context } });
+    const entry = (ms: number, context: number, msg = "Start agent base3 step 3 (run)"): string =>
+      JSON.stringify({
+        timestamp: at(ms),
+        msg,
+        data: { iteration: 1, contextTokenCount: context },
+      });
     writeFileSync(
       join(chat, "log.jsonl"),
-      `${[entry(-1_000, 500), entry(2_000, 12_000), entry(41_000, 30_000)].join("\n")}\n`,
+      `${[
+        entry(-1_000, 500),
+        entry(2_000, 12_000),
+        // A line that carries the key but is no step line stays out of the sum.
+        entry(2_500, 7_000, "some other line"),
+        // A compaction call's own usage, with its cache read apart.
+        JSON.stringify({
+          timestamp: at(2_600),
+          msg: "Compaction attempt finished",
+          data: { input: 900, cached: 300, output: 40 },
+        }),
+        entry(41_000, 30_000),
+      ].join("\n")}\n`,
     );
     // A chat of somebody else's: its context never counts here.
     const other = join(home, "projects", "p1", "chats", "chat-2");
@@ -214,8 +230,13 @@ describe("Freebuff turns filled from the CLI's own log", () => {
     writeFileSync(join(other, "log.jsonl"), `${[entry(2_000, 888_888)].join("\n")}\n`);
 
     expect(backfillLocalUsage(database.db, { freebuffCli: home })).toBe(2);
-    expect(row("freebuff", "u1")).toMatchObject({ input_tokens: 12_000, tokens_estimated: 0 });
-    expect(row("freebuff", "u2")).toMatchObject({ input_tokens: 30_000, tokens_estimated: 0 });
+    expect(row("freebuff", "u1")).toMatchObject({
+      input_tokens: 12_000 + 900,
+      output_tokens: 40,
+      cache_read_tokens: 300,
+      tokens_estimated: 1,
+    });
+    expect(row("freebuff", "u2")).toMatchObject({ input_tokens: 30_000, tokens_estimated: 1 });
     expect(backfillLocalUsage(database.db, { freebuffCli: home })).toBe(0);
   });
 });
@@ -254,7 +275,8 @@ describe("freecode turns filled from the app's own messages", () => {
       cache_read_tokens: 1_500,
       reasoning_tokens: 10,
       reported_cost_usd: 0.5,
-      tokens_estimated: 0,
+      // The counts are the app's own, but they are context sizes resent each step: estimated.
+      tokens_estimated: 1,
     });
     void toolDb;
     expect(backfillLocalUsage(database.db, { freecode: app })).toBe(0);

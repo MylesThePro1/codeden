@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import {
   allUnreported,
+  claudeApiCost,
   isApiEquivalent,
   money,
   percent,
@@ -66,9 +67,13 @@ export function UsageTotals({ report }: { report: UsageReport }) {
         : null;
   const notionalShare =
     t.notionalCostUsd > 0 ? `${money(t.notionalCostUsd)} of it is free models at list price` : null;
+  // A second basis, next to CodeDen's own: what the same tokens would have cost through the
+  // Claude API, the reference the other tools' own "saved" figures are built on.
+  const claudeBasis =
+    !notReported && totalTokens(t) > 0 ? `${money(claudeApiCost(t))} at Claude API prices` : null;
   const spendSub = notReported
     ? `${t.turns} turns · not reported by the provider`
-    : [`${money(perDay)} a day on average`, estimatedShare, notionalShare, missing]
+    : [`${money(perDay)} a day on average`, estimatedShare, notionalShare, claudeBasis, missing]
         .filter(Boolean)
         .join(" · ");
   const tokensSub = notReported

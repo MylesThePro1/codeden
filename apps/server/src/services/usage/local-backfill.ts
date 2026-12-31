@@ -13,6 +13,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { freebuffCliLogUsage } from "@codeden/providers";
 import type { Db } from "../../db/client";
 
 /** Where each tool keeps its own records, read-only; tests point these at temp folders. */
@@ -114,16 +115,52 @@ function candidatesOf(db: Db, provider: string): Candidate[] {
   }));
 }
 
-/** Write one row's real token counts, as the tool's own record reported them. */
-function fillRow(db: Db, candidate: Candidate, sums: TokenSums): boolean {
+/**
+ * Write one row's real token counts, as the tool's own record reported them, and whether they
+ * are exact per-call counts (`estimated: false`) or the tool's own context sizes
+ * (`estimated: true`, which the report labels estimated). A no-op when the row already holds
+ * exactly these values, so a labelled row the next start picks again is not rewritten.
+ */
+function fillRow(db: Db, candidate: Candidate, sums: TokenSums, estimated: boolean): boolean {
   if (sums.inputTokens + sums.outputTokens + sums.cacheReadTokens + sums.cacheWriteTokens === 0) {
+    return false;
+  }
+  const cost = sums.costUsd > 0 ? sums.costUsd : null;
+  // A labelled row the next start picks again already holds exactly these values.
+  const current = db.$client
+    .prepare(
+      `select input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+              reasoning_tokens, reported_cost_usd, tokens_estimated
+         from usage_ledger where session_id = ? and turn_id = ?`,
+    )
+    .get(candidate.sessionId, candidate.turnId) as
+    | {
+        input_tokens: number;
+        output_tokens: number;
+        cache_read_tokens: number;
+        cache_write_tokens: number;
+        reasoning_tokens: number;
+        reported_cost_usd: number | null;
+        tokens_estimated: number;
+      }
+    | undefined;
+  if (
+    current &&
+    current.input_tokens === sums.inputTokens &&
+    current.output_tokens === sums.outputTokens &&
+    current.cache_read_tokens === sums.cacheReadTokens &&
+    current.cache_write_tokens === sums.cacheWriteTokens &&
+    current.reasoning_tokens === sums.reasoningTokens &&
+    current.reported_cost_usd === cost &&
+    current.tokens_estimated === (estimated ? 1 : 0)
+  ) {
     return false;
   }
   db.$client
     .prepare(
       `update usage_ledger
           set input_tokens = ?, output_tokens = ?, cache_read_tokens = ?, cache_write_tokens = ?,
-              reasoning_tokens = ?, reported_cost_usd = ?, tokens_estimated = 0, uncosted = null
+              reasoning_tokens = ?, reported_cost_usd = ?, tokens_estimated = ?, uncosted = null
         where session_id = ? and turn_id = ?
           and tokens_estimated = 1
               and reported_cost_usd is null`,
@@ -134,7 +171,8 @@ function fillRow(db: Db, candidate: Candidate, sums: TokenSums): boolean {
       sums.cacheReadTokens,
       sums.cacheWriteTokens,
       sums.reasoningTokens,
-      sums.costUsd > 0 ? sums.costUsd : null,
+      cost,
+      estimated ? 1 : 0,
       candidate.sessionId,
       candidate.turnId,
     );
@@ -160,7 +198,8 @@ function backfillDeepai(db: Db, candidates: Candidate[], home: string): number {
     const dirs = byCwd.get(c.cwd.toLowerCase());
     if (!dirs || dirs.length === 0) continue;
     const sums = sumsFromUsage(readDeepaiFolders(dirs, c.startedAt, c.nextStartedAt));
-    if (fillRow(db, c, sums)) filled++;
+    // The files hold each call's usage apart: exact counts, not context sizes.
+    if (fillRow(db, c, sums, false)) filled++;
   }
   return filled;
 }
@@ -322,9 +361,10 @@ function backfillFreebuff(db: Db, candidates: Candidate[], cliHome: string): num
     if (!marker) continue;
     const dir = markers.get(marker);
     const sums = dir
-      ? sumsFromUsage(freebuffCliUsage(dir, c.startedAt, c.nextStartedAt))
+      ? sumsFromUsage(freebuffCliLogUsage(dir, c.startedAt, c.nextStartedAt) ?? {})
       : sumsFromUsage(freebuffAppUsage(root, marker, c.startedAt, c.nextStartedAt));
-    if (fillRow(db, c, sums)) filled++;
+    // The log keeps each step's context size, never a per-call split: labelled estimated.
+    if (fillRow(db, c, sums, true)) filled++;
   }
   return filled;
 }
@@ -377,42 +417,6 @@ function freebuffChatDir(root: string, marker: string, since: number): string | 
     }
   }
   return undefined;
-}
-
-/** The context sizes the chat's log records in the range: one model call per entry. */
-function freebuffCliUsage(dir: string, from: number, to: number | undefined): TokenSums {
-  const sums = {
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    reasoningTokens: 0,
-    costUsd: 0,
-  };
-  let text: string;
-  try {
-    text = readFileSync(join(dir, "log.jsonl"), "utf8");
-  } catch {
-    return sums;
-  }
-  let found = false;
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    let entry: { timestamp?: unknown; data?: { contextTokenCount?: unknown } | null };
-    try {
-      entry = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    const counted = entry.data?.contextTokenCount;
-    if (typeof counted !== "number" || !Number.isFinite(counted) || counted <= 0) continue;
-    const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-    if (!Number.isNaN(at) && at < from) continue;
-    if (to !== undefined && !Number.isNaN(at) && at >= to) continue;
-    found = true;
-    sums.inputTokens += Math.round(counted);
-  }
-  return found ? sums : { ...sums };
 }
 
 /** A chat of Freebuff's own app: its messages' metrics, read through a copy of the database. */
@@ -605,7 +609,9 @@ function fillFreecodeSession(
     const next = paired[i + 1];
     const to = next ? next.wake.at : current.doneAt;
     const sums = sumsFromUsage(freecodeChatUsage(app, current.wake.sessionId, current.wake.at, to));
-    if (fillRow(db, candidate, sums)) filled++;
+    // freecode's own accounting counts the whole context resent on every step and splits into
+    // no per-call figure of CodeDen's own: keep the row labelled estimated.
+    if (fillRow(db, candidate, sums, true)) filled++;
   }
   return filled;
 }
@@ -663,12 +669,20 @@ function freecodeChatUsage(
 // ---------------------------------------------------------------------- shared
 
 function sumsFromUsage(usage: {
-  inputTokens: number;
-  outputTokens: number;
-  cacheReadTokens: number;
-  cacheWriteTokens: number;
-  reasoningTokens: number;
-  costUsd: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedInputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
+  reasoningTokens?: number;
+  costUsd?: number;
 }): TokenSums {
-  return usage;
+  return {
+    inputTokens: usage.inputTokens ?? 0,
+    outputTokens: usage.outputTokens ?? 0,
+    cacheReadTokens: usage.cachedInputTokens ?? usage.cacheReadTokens ?? 0,
+    cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+    reasoningTokens: usage.reasoningTokens ?? 0,
+    costUsd: usage.costUsd ?? 0,
+  };
 }
