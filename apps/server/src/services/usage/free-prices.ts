@@ -5,10 +5,12 @@ import type { ModelPrice } from "@codeden/contracts";
  * for the "API-equivalent" figures in reports. Never a bill, so they are kept apart from
  * `BUNDLED_PRICES`: a cost from here is `notionalUsd` and never counts towards a limit.
  *
- * Averages of the listings on models.dev and OpenRouter, checked on `AS_OF`.
+ * Averages of the listings on models.dev and OpenRouter, checked on `AS_OF`. Where a maker's
+ * own documented price has moved on and the listings lag it, the documented price stands
+ * (glm-5.3-flash: Z.ai has charged $0.15/$0.50 since 2026-09-10).
  */
 
-const AS_OF = "2026-12-25";
+const AS_OF = "2026-12-30";
 const SOURCE = "https://models.dev";
 
 type Row = [model: string, label: string, input: number, output: number, read: number];
@@ -33,7 +35,7 @@ const ROWS: Row[] = [
   ["mimo-v2.6-flash", "MiMo V2.6 Flash", 0.14, 0.28, 0.0028],
   ["mimo-2.6-flash", "MiMo V2.6 Flash", 0.14, 0.28, 0.0028],
   ["glm-5.4", "GLM-5.4", 1.4, 4.4, 0.26],
-  ["glm-5.3-flash", "GLM-5.3 Flash", 0.075, 0.25, 0.015],
+  ["glm-5.3-flash", "GLM-5.3 Flash", 0.15, 0.5, 0.03],
   ["minimax-m3.1-flash", "MiniMax M3.1 Flash", 0.15, 0.6, 0.015],
   ["gpt-6-luna", "GPT-6 Luna", 0.1, 0.5, 0.01],
   ["claude-haiku-5-5", "Haiku 5.5", 0.1, 0.5, 0.01],
