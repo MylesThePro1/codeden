@@ -176,6 +176,8 @@ export const sampleAgentEvents: AgentEvent[] = [
       outputTokens: 60,
       cachedInputTokens: 9_000,
       cacheWriteTokens: 700,
+      // The tool's own context sizes, not a per-call split: the report labels it estimated.
+      estimated: true,
       costUsd: 0.02,
       uncosted: [
         {

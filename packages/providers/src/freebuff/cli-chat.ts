@@ -77,9 +77,8 @@ export class FreebuffCliChat {
         over,
       ),
       ended: over ? "completed" : null,
-      // The CLI's chat files carry no token usage; its log keeps each model call's context
-      // size, which is what the tool's own usage view counts as input. It splits no cache.
-      usage: chatLogUsage(dir, this.since),
+      // The CLI's chat files carry no token usage; its log keeps each step's context size.
+      usage: freebuffCliLogUsage(dir, this.since),
     };
   }
 
@@ -121,34 +120,91 @@ function chatLogStamp(dir: string): string {
 }
 
 /**
- * The prompt traffic the chat's log records since `since`: one model call's context size per
- * log entry, as the tool's own usage view counts input. The log splits no cache and carries
- * no output counts, so only `inputTokens` is known. Null when the log is missing or silent.
+ * What the chat's log records since `since`. Two kinds of line carry tokens:
+ *
+ * - `Start agent … step` lines: one model call each, with `data.contextTokenCount` = the
+ *   prompt's size as the tool's own usage view counts input. The log splits no cache and
+ *   carries no output counts, so this is `inputTokens` and nothing else.
+ * - `Compaction attempt finished` lines that carry `input`/`cached`/`output`: that call's own
+ *   usage apart.
+ *
+ * The counts are the tool's own context sizes, not a per-call split, so the usage is flagged
+ * `estimated` and the report labels it so. Null when the log is missing or silent.
  */
-function chatLogUsage(dir: string, since: number): Usage | null {
+export function freebuffCliLogUsage(dir: string, since: number, to?: number): Usage | null {
   let text: string;
   try {
     text = readFileSync(join(dir, "log.jsonl"), "utf8");
   } catch {
     return null;
   }
-  let context = 0;
+  let input = 0;
+  let cacheRead = 0;
+  let output = 0;
   let found = false;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
-    let entry: { timestamp?: unknown; data?: { contextTokenCount?: unknown } | null };
+    let entry: {
+      timestamp?: unknown;
+      msg?: unknown;
+      data?: {
+        contextTokenCount?: unknown;
+        input?: unknown;
+        cached?: unknown;
+        output?: unknown;
+      } | null;
+    };
     try {
       entry = JSON.parse(line);
     } catch {
       continue;
     }
-    const counted = entry.data?.contextTokenCount;
-    if (typeof counted !== "number" || !Number.isFinite(counted) || counted <= 0) continue;
-    const ts = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+    const data = entry.data;
+    if (!data) continue;
+    const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
     // A log entry without a readable time is kept rather than lost.
-    if (!Number.isNaN(ts) && ts < since) continue;
-    found = true;
-    context += Math.round(counted);
+    const old = !Number.isNaN(at) && at < since;
+    const later = to !== undefined && !Number.isNaN(at) && at >= to;
+    if (typeof data.contextTokenCount === "number" && data.contextTokenCount > 0) {
+      // The step lines name themselves; anything else keeps the key out of the sum.
+      const msg = typeof entry.msg === "string" ? entry.msg : "";
+      if (!/^Start agent .+ step \d/.test(msg)) continue;
+      if (old || later) continue;
+      found = true;
+      input += Math.round(data.contextTokenCount);
+      continue;
+    }
+    if (entry.msg === "Compaction attempt finished") {
+      const counted = counts(data);
+      if (!counted) continue;
+      if (old || later) continue;
+      found = true;
+      input += counted.input;
+      cacheRead += counted.cached;
+      output += counted.output;
+    }
   }
-  return found ? { inputTokens: context } : null;
+  if (!found) return null;
+  return {
+    inputTokens: input,
+    outputTokens: output,
+    cachedInputTokens: cacheRead,
+    estimated: true,
+  };
+}
+
+/** A compaction line's own usage, or undefined when it carries none. */
+function counts(data: {
+  input?: unknown;
+  cached?: unknown;
+  output?: unknown;
+}): { input: number; cached: number; output: number } | undefined {
+  const input = count(data.input);
+  const cached = count(data.cached);
+  const output = count(data.output);
+  return input + cached + output > 0 ? { input, cached, output } : undefined;
+}
+
+function count(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
