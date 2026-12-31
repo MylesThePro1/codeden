@@ -1,5 +1,6 @@
 import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import type { Usage } from "@codeden/contracts";
 import { type FreebuffPart, FreebuffSteps } from "./steps";
 import type { FreebuffLook } from "./transcript";
 
@@ -29,6 +30,7 @@ interface CliBlock {
 export class FreebuffCliChat {
   private dir: string | undefined;
   private stamp = "";
+  private logStamp = "";
   private readonly steps: FreebuffSteps;
 
   constructor(
@@ -47,7 +49,8 @@ export class FreebuffCliChat {
       const stat = statSync(file, { throwIfNoEntry: false });
       if (!stat || stat.mtimeMs < this.since) continue;
       const stamp = `${stat.mtimeMs}:${stat.size}`;
-      if (this.dir && stamp === this.stamp) return undefined;
+      const log = chatLogStamp(dir);
+      if (this.dir && stamp === this.stamp && log === this.logStamp) return undefined;
       const messages = JSON.parse(readFileSync(file, "utf8")) as CliMessage[];
       const sent = messages.findLastIndex(
         (m) =>
@@ -57,6 +60,7 @@ export class FreebuffCliChat {
       if (sent < 0) continue;
       this.dir = dir;
       this.stamp = stamp;
+      this.logStamp = log;
       return this.read(dir, messages.slice(sent + 1));
     }
     return undefined;
@@ -73,7 +77,9 @@ export class FreebuffCliChat {
         over,
       ),
       ended: over ? "completed" : null,
-      usage: null,
+      // The CLI's chat files carry no token usage; its log keeps each model call's context
+      // size, which is what the tool's own usage view counts as input. It splits no cache.
+      usage: chatLogUsage(dir, this.since),
     };
   }
 
@@ -106,4 +112,43 @@ function folders(dir: string): string[] {
     return [];
   }
   return entries.filter((e) => e.isDirectory()).map((e) => join(dir, e.name));
+}
+
+/** When the chat's log was last written, as a stamp; empty when there is none. */
+function chatLogStamp(dir: string): string {
+  const stat = statSync(join(dir, "log.jsonl"), { throwIfNoEntry: false });
+  return stat ? `${stat.mtimeMs}:${stat.size}` : "";
+}
+
+/**
+ * The prompt traffic the chat's log records since `since`: one model call's context size per
+ * log entry, as the tool's own usage view counts input. The log splits no cache and carries
+ * no output counts, so only `inputTokens` is known. Null when the log is missing or silent.
+ */
+function chatLogUsage(dir: string, since: number): Usage | null {
+  let text: string;
+  try {
+    text = readFileSync(join(dir, "log.jsonl"), "utf8");
+  } catch {
+    return null;
+  }
+  let context = 0;
+  let found = false;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let entry: { timestamp?: unknown; data?: { contextTokenCount?: unknown } | null };
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const counted = entry.data?.contextTokenCount;
+    if (typeof counted !== "number" || !Number.isFinite(counted) || counted <= 0) continue;
+    const ts = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
+    // A log entry without a readable time is kept rather than lost.
+    if (!Number.isNaN(ts) && ts < since) continue;
+    found = true;
+    context += Math.round(counted);
+  }
+  return found ? { inputTokens: context } : null;
 }

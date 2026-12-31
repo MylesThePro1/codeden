@@ -34,8 +34,8 @@ interface ToolPart {
 }
 type Part = ToolPart | { type: "text" | "reasoning"; text?: string } | { type: "other" };
 
-/** A message is picked up by a `wait` that started up to 90 s before it was sent. */
-const WAIT_MS = 120_000;
+/** A message is picked up by a `wait` that may have started long before it was sent. */
+const MARKER_WINDOW = 7 * 86_400_000;
 const LIMIT_STATUS = new Set([402, 429]);
 /** Too many chats at once is also a 429, but it passes when one of them ends. */
 const BUSY = /runs are busy/i;
@@ -163,19 +163,32 @@ export class FreecodeTranscript {
 
   /** The step in which the agent was given the message; everything after it is work on it. */
   private find(db: DatabaseSync): typeof this.at {
+    // The helper's `wait` prints `MESSAGE <job id>` when it takes the message. Older flows put
+    // that in the wait's tool part; the app now wakes the chat with a message of its own that
+    // carries it. Either way the job id names exactly one record, so a wide window is safe.
     const row = db
       .prepare(
         `select session_id, message_id, ordinal from session_part
          where type = 'tool' and time_created >= ? and instr(data, ?) > 0
-         order by time_created limit 1`,
+         order by time_created desc limit 1`,
       )
-      .get(this.sentAt - WAIT_MS, `MESSAGE ${this.job}`);
-    if (!row) return undefined;
-    return {
-      session: String(row.session_id),
-      message: String(row.message_id),
-      ordinal: Number(row.ordinal),
-    };
+      .get(this.sentAt - MARKER_WINDOW, `MESSAGE ${this.job}`);
+    if (row) {
+      return {
+        session: String(row.session_id),
+        message: String(row.message_id),
+        ordinal: Number(row.ordinal),
+      };
+    }
+    const woken = db
+      .prepare(
+        `select session_id, id as message_id from session_message
+         where time_created >= ? and data like '%' || ? || '%'
+         order by time_created desc limit 1`,
+      )
+      .get(this.sentAt - MARKER_WINDOW, `MESSAGE ${this.job}`);
+    if (!woken) return undefined;
+    return { session: String(woken.session_id), message: String(woken.message_id), ordinal: 0 };
   }
 
   private read(db: DatabaseSync, at: NonNullable<typeof this.at>): FreecodeStep[] {

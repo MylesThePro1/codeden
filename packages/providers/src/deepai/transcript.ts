@@ -41,12 +41,13 @@ const money = (value: unknown): number =>
 /**
  * The CLI's own record of a chat, read for what its result line leaves out. A
  * `deepai chat --print` run reports only a turn's prompt and output totals, with the cached
- * reads and writes folded into the prompt figure; the session file it keeps has each model
+ * reads and writes folded into the prompt figure; the session files it keeps have each model
  * call's usage apart (`input`, `cacheRead`, `cacheWrite`, `reasoning`, `cost`). Only files
  * whose opening line names the session's own working folder are read, and nothing is written.
  */
 export class DeepaiTranscript {
-  private file: string | undefined;
+  /** The folders whose chats belong to this session's working folder. */
+  private dirs: string[] | undefined;
 
   constructor(
     private readonly root: string,
@@ -54,61 +55,32 @@ export class DeepaiTranscript {
   ) {}
 
   /**
-   * The per-call usage of the turn that began at `sinceMs`: the session file's assistant
+   * The per-call usage of the turn that began at `sinceMs`: the session files' assistant
    * messages written from then on, summed like the other providers report (`outputTokens`
-   * holds the reasoning). Undefined when the file has nothing for the turn, so the caller
-   * can fall back to the CLI's reported totals.
+   * holds the reasoning). A folder keeps several chats (a run that was cut off before it had
+   * its id goes on with the folder's latest one, and a subagent keeps its own), so every file
+   * in the folder counts. Undefined when none of them has anything for the turn, so the
+   * caller can fall back to the CLI's reported totals.
    */
   usageSince(sinceMs: number): Usage | undefined {
-    const file = this.file && statMtime(this.file) !== null ? this.file : this.find(sinceMs);
-    if (!file) return undefined;
-    let input = 0;
-    let output = 0;
-    let reasoning = 0;
-    let cacheRead = 0;
-    let cacheWrite = 0;
-    let cost = 0;
-    let found = false;
-    for (const line of lines(file)) {
-      const entry = parse(line);
-      const message = entry?.message;
-      const usage = message?.usage;
-      if (entry?.type !== "message" || message?.role !== "assistant" || !usage) continue;
-      // Messages of earlier turns are in the file too; the turn's own are newer than it began.
-      if (typeof message.timestamp !== "number" || message.timestamp < sinceMs) continue;
-      const u = usage as SessionUsage;
-      found = true;
-      input += count(u.input);
-      output += count(u.output);
-      reasoning += count(u.reasoning);
-      cacheRead += count(u.cacheRead);
-      cacheWrite += count(u.cacheWrite);
-      cost += money((u.cost as { total?: unknown } | undefined)?.total);
-    }
-    if (!found) return undefined;
-    return {
-      inputTokens: input,
-      // Reasoning is billed as output; CodeDen's `outputTokens` holds both.
-      outputTokens: output + reasoning,
-      cachedInputTokens: cacheRead,
-      cacheWriteTokens: cacheWrite,
-      ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
-      ...(cost > 0 ? { costUsd: Math.round(cost * 1e8) / 1e8 } : {}),
-    };
+    if (!this.dirs) this.dirs = this.find(sinceMs);
+    return readDeepaiUsage(this.dirs, sinceMs);
   }
 
-  /** The chat file whose opening line names this session's folder, newest first. */
-  private find(sinceMs: number): string | undefined {
+  /** The folders that name this session's working folder, among those written since. */
+  private find(sinceMs: number): string[] {
+    const wanted = this.cwd.toLowerCase();
+    const out = new Map<string, string>();
     let dirs: string[];
     try {
       dirs = readdirSync(this.root, { withFileTypes: true })
         .filter((d) => d.isDirectory())
         .map((d) => join(this.root, d.name));
     } catch {
-      return undefined;
+      return [];
     }
-    let best: { file: string; mtime: number } | undefined;
     for (const dir of dirs) {
+      if (out.has(dir.toLowerCase())) continue;
       let files: string[];
       try {
         files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
@@ -120,13 +92,68 @@ export class DeepaiTranscript {
         const mtime = statMtime(file);
         // A file older than the turn began was not written by it; its folder would show anyway.
         if (mtime === null || mtime < sinceMs - RECENT_MS) continue;
-        if (headCwd(file) !== this.cwd) continue;
-        if (!best || mtime > best.mtime) best = { file, mtime };
+        if (headCwd(file)?.toLowerCase() !== wanted) continue;
+        out.set(dir.toLowerCase(), dir);
+        break;
       }
     }
-    this.file = best?.file;
-    return this.file;
+    return [...out.values()];
   }
+}
+
+/**
+ * The usage of the assistant messages the chat files under `dirs` wrote between `fromMs` and
+ * `toMs` (undefined end: up to now), in the same terms as the other providers report.
+ */
+export function readDeepaiUsage(
+  dirs: readonly string[],
+  fromMs: number,
+  toMs?: number,
+): Usage | undefined {
+  let input = 0;
+  let output = 0;
+  let reasoning = 0;
+  let cacheRead = 0;
+  let cacheWrite = 0;
+  let cost = 0;
+  let found = false;
+  for (const dir of dirs) {
+    let files: string[];
+    try {
+      files = readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
+    } catch {
+      continue;
+    }
+    for (const name of files) {
+      for (const line of lines(join(dir, name))) {
+        const entry = parse(line);
+        const message = entry?.message;
+        const usage = message?.usage;
+        if (entry?.type !== "message" || message?.role !== "assistant" || !usage) continue;
+        // Messages of earlier turns are in the file too; a turn's own fall in its range.
+        if (typeof message.timestamp !== "number" || message.timestamp < fromMs) continue;
+        if (toMs !== undefined && message.timestamp >= toMs) continue;
+        const u = usage as SessionUsage;
+        found = true;
+        input += count(u.input);
+        output += count(u.output);
+        reasoning += count(u.reasoning);
+        cacheRead += count(u.cacheRead);
+        cacheWrite += count(u.cacheWrite);
+        cost += money((u.cost as { total?: unknown } | undefined)?.total);
+      }
+    }
+  }
+  if (!found) return undefined;
+  return {
+    inputTokens: input,
+    // Reasoning is billed as output; CodeDen's `outputTokens` holds both.
+    outputTokens: output + reasoning,
+    cachedInputTokens: cacheRead,
+    cacheWriteTokens: cacheWrite,
+    ...(reasoning > 0 ? { reasoningTokens: reasoning } : {}),
+    ...(cost > 0 ? { costUsd: Math.round(cost * 1e8) / 1e8 } : {}),
+  };
 }
 
 /** When a file was last written, or null when it is gone. */
