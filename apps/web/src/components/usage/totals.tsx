@@ -56,14 +56,19 @@ export function UsageTotals({ report }: { report: UsageReport }) {
   const perDay = t.costUsd / Math.max(1, report.days.length);
   const notReported = allUnreported(t);
   const missing = t.unreportedTurns > 0 ? `${t.unreportedTurns} turns not reported` : null;
+  // The price basis, plainly: what the providers reported, what was estimated from list
+  // prices, and what nobody pays (free models at the price an API would charge).
+  const estimatedShare =
+    estimated && t.estimatedCostUsd < t.costUsd
+      ? `${money(t.estimatedCostUsd)} of it estimated from list prices`
+      : estimated
+        ? "estimated from list prices"
+        : null;
+  const notionalShare =
+    t.notionalCostUsd > 0 ? `${money(t.notionalCostUsd)} of it is free models at list price` : null;
   const spendSub = notReported
     ? `${t.turns} turns · not reported by the provider`
-    : [
-        estimated && !apiEquivalent
-          ? `${money(perDay)}/day · ${money(t.estimatedCostUsd)} estimated`
-          : `${money(perDay)} a day on average`,
-        missing,
-      ]
+    : [`${money(perDay)} a day on average`, estimatedShare, notionalShare, missing]
         .filter(Boolean)
         .join(" · ");
   const tokensSub = notReported
