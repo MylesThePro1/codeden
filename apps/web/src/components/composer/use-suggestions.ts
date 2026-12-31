@@ -2,6 +2,11 @@ import type { Session, SlashCommand } from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useClient } from "@/lib/api";
+import {
+  formatItemReference,
+  rankItemCandidates,
+  type WorkItemCandidate,
+} from "@/lib/item-reference";
 import { useSnapshotData } from "@/lib/queries";
 import { canSearchTranscripts } from "@/lib/search";
 import { rankThreadCandidates, threadAttachBlockFor, threadSourceLink } from "@/lib/thread-attach";
@@ -10,9 +15,10 @@ import type { Suggestion } from "./suggestion-menu";
 import { detectTrigger, rankCommands, type Trigger } from "./trigger";
 
 /**
- * Where `@`, `@thread` and `/` suggestions come from: a session (its worktree, its provider's
- * commands, other threads to attach), or a project and the provider a New session draft would
- * start with (none when no provider is ready: no `/` entries).
+ * Where `@`, `@thread`, `#` and `/` suggestions come from: a session (its worktree, its
+ * provider's commands, other threads to attach, its project's issues and PRs), or a project and
+ * the provider a New session draft would start with (none when no provider is ready: no `/`
+ * entries).
  */
 export type SuggestionSource =
   | { kind: "session"; sessionId: string }
@@ -52,6 +58,41 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
         : client.searchProjectMentions(source.projectId, query);
     },
     enabled: trigger?.kind === "mention",
+    staleTime: 30_000,
+  });
+  const projectId =
+    source.kind === "project"
+      ? source.projectId
+      : (snapshotSessions.find((s) => s.id === source.sessionId)?.projectId ?? null);
+  const projectItems = useQuery({
+    queryKey: ["item-suggestions", projectId],
+    queryFn: async () => {
+      if (!projectId) return [];
+      const [issues, prs] = await Promise.all([
+        client.github.issues(projectId, "all"),
+        client.github.prs(projectId, "all"),
+      ]);
+      const items: WorkItemCandidate[] = [
+        ...issues.issues.map((i) => ({
+          kind: "issue" as const,
+          projectId: i.projectId,
+          number: i.number,
+          title: i.title,
+          state: i.state,
+          url: i.url,
+        })),
+        ...prs.prs.map((p) => ({
+          kind: "pr" as const,
+          projectId: p.projectId,
+          number: p.number,
+          title: p.title,
+          state: p.state,
+          url: p.url,
+        })),
+      ];
+      return items;
+    },
+    enabled: trigger?.kind === "item" && Boolean(projectId),
     staleTime: 30_000,
   });
   const commands = useQuery({
@@ -100,6 +141,20 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
         insert: `@${m.path}`,
       }));
     }
+    if (trigger.kind === "item") {
+      return rankItemCandidates(projectItems.data ?? [], trigger.query).map((c) => ({
+        id: `${c.kind}-${c.number}`,
+        label: `#${c.number} ${c.title}`,
+        description: `${c.kind === "issue" ? "Issue" : "PR"} · ${c.state}`,
+        icon: c.kind === "issue" ? ("issue" as const) : ("pr" as const),
+        insert: formatItemReference(c),
+        resolveInsert:
+          c.kind === "issue"
+            ? async () =>
+                formatItemReference(c, (await client.github.issue(c.projectId, c.number)).body)
+            : undefined,
+      }));
+    }
     if (trigger.kind === "thread") {
       const excludeId = source.kind === "session" ? source.sessionId : undefined;
       const recent = [...snapshotSessions].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -142,6 +197,7 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
   }, [
     trigger,
     mentions.data,
+    projectItems.data,
     commands.data,
     snapshotSessions,
     projects,
@@ -158,7 +214,9 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
   const loading =
     trigger?.kind === "thread"
       ? canSearchTranscripts(threadQuery) && threadHits.isPending
-      : Boolean(trigger) && (trigger?.kind === "mention" ? mentions : commands).isPending;
+      : trigger?.kind === "item"
+        ? Boolean(projectId) && projectItems.isPending
+        : Boolean(trigger) && (trigger?.kind === "mention" ? mentions : commands).isPending;
   return {
     trigger,
     items,
@@ -173,6 +231,8 @@ export function useSuggestions(source: SuggestionSource, text: string, caret: nu
         ? "Files"
         : trigger?.kind === "thread"
           ? "Threads"
-          : "Commands & skills",
+          : trigger?.kind === "item"
+            ? "Issues & pull requests"
+            : "Commands & skills",
   };
 }

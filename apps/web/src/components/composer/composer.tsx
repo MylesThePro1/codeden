@@ -101,7 +101,10 @@ export function Composer({
       try {
         insert = await s.resolveInsert();
       } catch (e) {
-        toast.error("Couldn't attach that thread", { description: (e as Error).message });
+        toast.error(
+          trig.kind === "item" ? "Couldn't reference that item" : "Couldn't attach that thread",
+          { description: (e as Error).message },
+        );
         return;
       }
     }
