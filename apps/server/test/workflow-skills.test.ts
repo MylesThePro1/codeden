@@ -11,7 +11,7 @@ import {
   workflowSkillsNote,
 } from "../src/services/agent-config/workflow-skills";
 
-const NAMES = ["debug-root-cause", "plan-first", "review-own-diff", "test-first", "verify-done"];
+const NAMES = ["debug-root-cause", "finish-the-job", "plan-first", "review-own-diff", "test-first", "verify-done"];
 
 let root: string;
 let project: string;
@@ -34,7 +34,7 @@ function add(base: string, file: string, text: string): void {
 const names = () => listWorkflowSkills(project, home).map((s) => s.name);
 
 describe("workflow skills", () => {
-  it("finds the five bundled skills, each short and with a description", () => {
+  it("finds the six bundled skills, each short and with a description", () => {
     const skills = listWorkflowSkills(project, home);
     expect(skills.map((s) => s.name)).toEqual(NAMES);
     for (const skill of skills) {
@@ -59,7 +59,7 @@ describe("workflow skills", () => {
     add(project, ".claude/skills/test-first/SKILL.md", "Theirs.");
     add(home, ".agents/skills/verify-done/SKILL.md", "Mine.");
     add(home, ".claude/commands/review-own-diff.md", "Mine.");
-    expect(names()).toEqual(["debug-root-cause"]);
+    expect(names()).toEqual(["debug-root-cause", "finish-the-job"]);
     const input = { text: "/plan-first now", attachments: [] };
     expect(expandWorkflowSkill(project, home, input)).toBe(input);
   });
