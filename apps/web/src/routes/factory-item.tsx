@@ -302,6 +302,16 @@ export function FactoryItemPage({ projectId, itemId }: { projectId: string; item
                 "—"
               )}
             </Fact>
+            {item.specProvider && (
+              <Fact label="Spec">
+                <SessionLink
+                  id={item.specSessionId}
+                  label={
+                    item.specModel ? `${item.specProvider} · ${item.specModel}` : item.specProvider
+                  }
+                />
+              </Fact>
+            )}
             <Fact label="Builder">
               <SessionLink id={item.builderSessionId} label={item.builderProvider ?? "session"} />
               {item.builderLabelRule && (

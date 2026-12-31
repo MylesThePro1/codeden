@@ -322,6 +322,15 @@ export const FactoryItem = z.object({
   pr: GitHubPrRef.nullable(),
   builderSessionId: Id.nullable(),
   builderProvider: ProviderId.nullable(),
+  /**
+   * The session that wrote the feature's spec (Analyze and any spec revisions); null until one
+   * runs. With 'Specs by' set it is a separate session from the builder.
+   */
+  specSessionId: Id.nullable().default(null),
+  /** The provider the spec step ran on; null until it ran. */
+  specProvider: ProviderId.nullable().default(null),
+  /** The model the spec step ran on; null when the provider's default was used or it hasn't run. */
+  specModel: z.string().min(1).nullable().default(null),
   reviewerSessionId: Id.nullable(),
   reviewerProvider: ProviderId.nullable(),
   /** Set when the reviewer had to run on the author's provider. */
