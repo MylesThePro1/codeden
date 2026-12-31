@@ -137,6 +137,19 @@ describe("parseProjectConfig", () => {
     }
   });
 
+  it("reads per-project circles thresholds, defaulting to 3 failures and 6 churn edits", () => {
+    expect(parse({}).config?.circles).toEqual({ failures: 3, churnEdits: 6 });
+    const custom = parse({ circles: { failures: 5 } });
+    expect(custom.problems).toEqual([]);
+    expect(custom.config?.circles).toEqual({ failures: 5, churnEdits: 6 });
+    expect(parse({ circles: { churnEdits: 2 } }).config?.circles).toEqual({
+      failures: 3,
+      churnEdits: 2,
+    });
+    expect(parse({ circles: { failures: 0 } }).config).toBeNull();
+    expect(parse({ circles: { failures: "five" } }).config).toBeNull();
+  });
+
   it("describes every key of the format", () => {
     for (const key of [
       "setup",
@@ -154,6 +167,7 @@ describe("parseProjectConfig", () => {
       "repoMap",
       "doneGate",
       "batchedRetests",
+      "circles",
     ]) {
       expect(PROJECT_CONFIG_FORMAT).toContain(`\`${key}\``);
     }

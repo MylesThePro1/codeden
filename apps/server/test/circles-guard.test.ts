@@ -1,5 +1,13 @@
-import { type AgentEvent, agentEventToNewEvent, type UserInput } from "@codeden/contracts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+  type AgentEvent,
+  agentEventToNewEvent,
+  type ProjectConfigFile,
+  type UserInput,
+} from "@codeden/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { readProjectConfig } from "../src/services/projects/project-config";
 import {
   CHURN_EDITS,
   CIRCLE_FAILURES,
@@ -28,6 +36,8 @@ interface GuardOptions {
   steerFails?: boolean;
   /** A message waits for the session or is on its way to it. */
   pendingMessage?: boolean;
+  /** The project's `.codeden/project.json`, read live. */
+  projectConfig?: (projectId: string) => ProjectConfigFile | null;
 }
 
 const makeGuard = (options: GuardOptions = {}) =>
@@ -46,6 +56,7 @@ const makeGuard = (options: GuardOptions = {}) =>
       interrupts.push(id);
     },
     hasPendingMessage: () => options.pendingMessage ?? false,
+    ...(options.projectConfig ? { projectConfig: options.projectConfig } : {}),
     log: (m) => logs.push(m),
   });
 
@@ -233,6 +244,28 @@ describe("circles guard", () => {
     expect(redirect).toMatchObject({ from: "codeden" });
     expect(redirect?.text).toContain("`pnpm test` failed 3 times");
     expect(redirect?.text).toContain("Change one thing at a time");
+  });
+
+  it("fires at the project's circles thresholds from .codeden/project.json", async () => {
+    const file = join(env.githubProject.path, ".codeden", "project.json");
+    mkdirSync(join(env.githubProject.path, ".codeden"), { recursive: true });
+    writeFileSync(file, JSON.stringify({ circles: { failures: 5 } }));
+    guard.stop();
+    guard = makeGuard({
+      projectConfig: () => readProjectConfig(env.githubProject.path),
+    });
+    guard.start();
+    const id = newSession();
+    started(id, "u1");
+    for (let n = 1; n <= 4; n++) cmd(id, "u1", n, "pnpm test", 1);
+    await wait(20);
+    expect(card(id, "u1")).toBeUndefined();
+    expect(interrupts).toEqual([]);
+    cmd(id, "u1", 5, "pnpm test", 1);
+    await until(() => card(id, "u1") !== undefined);
+    expect(card(id, "u1")?.message).toContain("`pnpm test` failed 5 times");
+    await until(() => interrupts.length === 1);
+    ended(id, "u1", "turn.interrupted");
   });
 
   it("leaves an honest edit-test cycle alone", async () => {

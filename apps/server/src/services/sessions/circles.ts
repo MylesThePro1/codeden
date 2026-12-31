@@ -2,15 +2,21 @@
  * The circles detector: pure logic behind the circles guard (`circles-guard.ts`). It watches
  * one turn's tool-call outcomes and says when the session has gone in circles — the same
  * command rerun and failing without a passing attempt in between, or one file edited over and
- * over without settling. The thresholds are constants on purpose: they ride every agent turn,
- * and a mis-tuned guard that fires on honest work costs more than the loops it saves.
+ * over without settling. A project may tune the thresholds in `.codeden/project.json`
+ * (`circles`); the defaults are constants on purpose: they ride every agent turn, and a
+ * mis-tuned guard that fires on honest work costs more than the loops it saves.
  */
 
-import { matchesGlob } from "@codeden/contracts";
+import { CIRCLES_DEFAULTS, matchesGlob } from "@codeden/contracts";
 
-export const CIRCLE_FAILURES = 3;
+export const CIRCLE_FAILURES = CIRCLES_DEFAULTS.failures;
 
-export const CHURN_EDITS = 6;
+export const CHURN_EDITS = CIRCLES_DEFAULTS.churnEdits;
+
+export interface CircleThresholds {
+  failures: number;
+  churnEdits: number;
+}
 
 export const MAX_CONSECUTIVE_NUDGES = 3;
 
@@ -96,12 +102,19 @@ export class TurnTracker {
   /** Expected path patterns (globs) for drift detection. */
   public expected: string[] = [];
 
+  constructor(
+    private readonly thresholds: CircleThresholds = {
+      failures: CIRCLE_FAILURES,
+      churnEdits: CHURN_EDITS,
+    },
+  ) {}
+
   circle(command: string): CircleVerdict | undefined {
     const key = normalizeCommand(command);
     const streak = (this.streaks.get(key) ?? 0) + 1;
     this.streaks.set(key, streak);
     const fired = `circle:${key}`;
-    if (streak < CIRCLE_FAILURES || this.fired.has(fired)) return undefined;
+    if (streak < this.thresholds.failures || this.fired.has(fired)) return undefined;
     const verdict: CircleVerdict = { kind: "circle", command: key, failures: streak };
     this.fired.set(fired, verdict);
     return verdict;
@@ -115,7 +128,7 @@ export class TurnTracker {
     const count = (this.edits.get(path) ?? 0) + 1;
     this.edits.set(path, count);
     const fired = `churn:${path}`;
-    if (count < CHURN_EDITS || this.fired.has(fired)) return undefined;
+    if (count < this.thresholds.churnEdits || this.fired.has(fired)) return undefined;
     const verdict: ChurnVerdict = { kind: "churn", path, edits: count };
     this.fired.set(fired, verdict);
     return verdict;

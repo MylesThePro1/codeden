@@ -1441,6 +1441,13 @@ export function createServices(opts: ServicesOptions): AppServices {
       hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
       issueBody: (projectId, number) => github.data.issue(projectId, number)?.body ?? null,
       run: (id) => automations.runs.find(id),
+      projectConfig: (projectId) => {
+        try {
+          return readProjectConfig(projects.get(projectId).path);
+        } catch {
+          return null;
+        }
+      },
       log: opts.log,
     }),
     buildLanes,
