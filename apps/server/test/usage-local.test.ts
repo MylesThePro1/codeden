@@ -27,15 +27,13 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const NONE: CodeDenLink = { sessions: () => new Map(), hasTurn: () => false };
+const NONE: CodeDenLink = { sessions: () => new Map() };
 
 function linked(
   tokens: Record<string, { sessionId: string; projectId: string | null }>,
-  ledger: string[] = [],
 ): CodeDenLink {
   return {
     sessions: () => new Map(Object.entries(tokens)),
-    hasTurn: (sessionId, turnId) => ledger.includes(`${sessionId}/${turnId}`),
   };
 }
 
@@ -178,19 +176,17 @@ describe("CodeDen's own sessions", () => {
     expect(total(rows, (r) => r.outputTokens)).toBe(3);
   });
 
-  it("does not count a DeepAI turn that CodeDen's ledger already has", async () => {
+  it("leaves out every turn of a DeepAI session that CodeDen started", async () => {
     mkdirSync(join(home, ".deepai-code", "userdata"), { recursive: true });
     deepaiFixture(join(home, ".deepai-code", "userdata", "statev2.sqlite"), [
       { turn: "t1", thread: "th", input: 1000, cached: 0, output: 20 },
       { turn: "t2", thread: "th", input: 500, cached: 0, output: 5 },
     ]);
-    const usage = local(linked({ th: { sessionId: "cd-2", projectId: "p2" } }, ["cd-2/deepai:t1"]));
+    // CodeDen's own sessions are ledgered from the app's own records, so local usage
+    // imports none of the thread, not only the turns the ledger happens to have.
+    const usage = local(linked({ th: { sessionId: "cd-2", projectId: "p2" } }));
     await usage.scan();
-    const rows = usage.current().filter((r) => r.provider === "deepai");
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.sessionId).toBe("cd-2");
-    expect(rows[0]?.projectId).toBe("p2");
-    expect(rows[0]?.outputTokens).toBe(5);
+    expect(usage.current().filter((r) => r.provider === "deepai")).toHaveLength(0);
   });
 });
 

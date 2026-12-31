@@ -1,16 +1,5 @@
-import {
-  closeSync,
-  copyFileSync,
-  existsSync,
-  mkdtempSync,
-  openSync,
-  readdirSync,
-  readFileSync,
-  readSync,
-  rmSync,
-  statSync,
-} from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { closeSync, type Dirent, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { freebuffCliLogUsage } from "@codeden/providers";
@@ -340,145 +329,64 @@ function closeQuietly(fd: number): void {
 
 // ---------------------------------------------------------------------- freebuff
 
+const CLI_CHAT_PREFIX = "cli:";
+
 /**
- * Freebuff's CLI chats: the chat whose first message names the turn's task, and the tool's own
- * log of the model calls since (each one's context size; it splits no cache). Chats of the
- * Freebuff app, which keep a metrics figure per message, are read through a copy of the
- * project's database.
+ * Freebuff's CLI chats: the session's resume token names the chat folder (`cli:<chat>`), and
+ * the tool's own log holds each model call's context size (it splits no cache). Read-only:
+ * only the log's counts are read.
  */
 function backfillFreebuff(db: Db, candidates: Candidate[], cliHome: string): number {
-  const root = join(cliHome, "projects");
-  const markers = new Map<string, string>();
-  for (const c of candidates) {
-    const marker = taskMarker(db, c.sessionId, c.turnId);
-    if (!marker || markers.has(marker)) continue;
-    const dir = freebuffChatDir(root, marker, Math.min(...candidates.map((x) => x.startedAt)));
-    if (dir) markers.set(marker, dir);
-  }
+  const chats = freebuffChatDirs(join(cliHome, "projects"));
+  const tokens = resumeTokens(db, candidates);
   let filled = 0;
   for (const c of candidates) {
-    const marker = taskMarker(db, c.sessionId, c.turnId);
-    if (!marker) continue;
-    const dir = markers.get(marker);
-    const sums = dir
-      ? sumsFromUsage(freebuffCliLogUsage(dir, c.startedAt, c.nextStartedAt) ?? {})
-      : sumsFromUsage(freebuffAppUsage(root, marker, c.startedAt, c.nextStartedAt));
+    const token = tokens.get(c.sessionId);
+    // A session CodeDen ran through the CLI names its chat; without one there is no record of
+    // which chat did the work, and the row keeps its estimate.
+    if (!token?.startsWith(CLI_CHAT_PREFIX)) continue;
+    const dir = chats.get(token.slice(CLI_CHAT_PREFIX.length));
+    if (!dir) continue;
+    const sums = sumsFromUsage(freebuffCliLogUsage(dir, c.startedAt, c.nextStartedAt) ?? {});
     // The log keeps each step's context size, never a per-call split: labelled estimated.
     if (fillRow(db, c, sums, true)) filled++;
   }
   return filled;
 }
 
-/** The turn's own task marker, from the message CodeDen sent (`[CodeDen task …]`). */
-function taskMarker(db: Db, sessionId: string, turnId: string): string | null {
-  const rows = db.$client
-    .prepare(
-      `select data from items where session_id = ? and turn_id = ? and kind = 'user_message'`,
-    )
-    .all(sessionId, turnId) as { data: string }[];
-  for (const { data } of rows) {
-    try {
-      const item = JSON.parse(data) as { input?: { text?: unknown } };
-      const match = /\[CodeDen task ([\w-]+)\]/.exec(String(item.input?.text ?? ""));
-      if (match) return `CodeDen task ${match[1]}`;
-    } catch {}
+/** The candidates' sessions' resume tokens, `cli:<chat>` for the CLI chats. */
+function resumeTokens(db: Db, candidates: Candidate[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const id of new Set(candidates.map((c) => c.sessionId))) {
+    const row = db.$client.prepare(`select resume_token from sessions where id = ?`).get(id) as
+      | { resume_token: string | null }
+      | undefined;
+    if (row?.resume_token) out.set(id, row.resume_token);
   }
-  return null;
+  return out;
 }
 
-/** The CLI chat folder whose messages carry the marker, among chats written since. */
-function freebuffChatDir(root: string, marker: string, since: number): string | undefined {
-  let projects: string[];
+/** Every CLI chat folder by name, across the projects. */
+function freebuffChatDirs(root: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let projects: Dirent[];
   try {
-    projects = readdirSync(root, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => join(root, d.name));
+    projects = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
   } catch {
-    return undefined;
+    return out;
   }
   for (const project of projects) {
-    let chats: string[];
+    let chats: Dirent[];
     try {
-      chats = readdirSync(join(project, "chats")).map((c) => join(project, "chats", c));
+      chats = readdirSync(join(root, project.name, "chats"), { withFileTypes: true });
     } catch {
       continue;
     }
     for (const chat of chats) {
-      const file = join(chat, "chat-messages.json");
-      const stat = statSync(file, { throwIfNoEntry: false });
-      if (!stat || stat.mtimeMs < since - 7 * 86_400_000) continue;
-      let text: Buffer;
-      try {
-        text = readFileSync(file);
-      } catch {
-        continue;
-      }
-      if (text.includes(marker)) return chat;
+      if (chat.isDirectory()) out.set(chat.name, join(root, project.name, "chats", chat.name));
     }
   }
-  return undefined;
-}
-
-/** A chat of Freebuff's own app: its messages' metrics, read through a copy of the database. */
-function freebuffAppUsage(
-  root: string,
-  marker: string,
-  from: number,
-  to: number | undefined,
-): TokenSums {
-  const sums = {
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    reasoningTokens: 0,
-    costUsd: 0,
-  };
-  let projects: string[];
-  try {
-    projects = readdirSync(root, { withFileTypes: true })
-      .filter((d) => d.isDirectory())
-      .map((d) => join(root, d.name));
-  } catch {
-    return sums;
-  }
-  for (const project of projects) {
-    const file = join(project, "desktop-v2.db");
-    if (!existsSync(file)) continue;
-    const temp = mkdtempSync(join(tmpdir(), "codeden-freebuff-"));
-    let db: DatabaseSync | undefined;
-    try {
-      const copy = join(temp, "chats.db");
-      copyFileSync(file, copy);
-      if (existsSync(`${file}-wal`)) copyFileSync(`${file}-wal`, `${copy}-wal`);
-      db = new DatabaseSync(copy);
-      const rows = db
-        .prepare(
-          `select m.ts ts, m.metrics_json metrics from messages m
-            where m.role = 'assistant' and m.ts >= ? and m.ts < ?
-              and m.thread_id in (
-                select thread_id from messages
-                 where role = 'user' and instr(coalesce(parts_json, ''), ?) > 0)`,
-        )
-        .all(from, to ?? Number.MAX_SAFE_INTEGER, marker) as { ts: number; metrics: string }[];
-      for (const { metrics } of rows) {
-        try {
-          const usage = (JSON.parse(metrics) as { usage?: Record<string, unknown> }).usage;
-          if (!usage) continue;
-          sums.inputTokens += count(usage.inputTokens);
-          sums.outputTokens += count(usage.outputTokens);
-          sums.cacheReadTokens += count(usage.cachedInputTokens);
-          sums.reasoningTokens += count(usage.reasoningOutputTokens);
-        } catch {}
-      }
-    } catch {
-      // An unreadable database keeps the estimate.
-    } finally {
-      db?.close();
-      rmSync(temp, { recursive: true, force: true });
-    }
-  }
-  return sums;
+  return out;
 }
 
 // ---------------------------------------------------------------------- freecode

@@ -32,14 +32,16 @@ function seed(
   provider: string,
   cwd: string,
   turns: { id: string; start: number; done?: number }[],
+  resumeToken?: string,
+  suffix = "",
 ): void {
   database.client
     .prepare(
       `insert into sessions (id, role, started_by, purpose, work_key, scope, provider, autonomy,
-         status, cwd, created_at, updated_at)
-       values (?, 'agent', '{}', 'work', ?, '{}', ?, 'auto', 'idle', ?, ?, ?)`,
+         status, cwd, resume_token, created_at, updated_at)
+       values (?, 'agent', '{}', 'work', ?, '{}', ?, 'auto', 'idle', ?, ?, ?, ?)`,
     )
-    .run(`${provider}-s`, "wk", provider, cwd, at(0), at(0));
+    .run(`${provider}-s${suffix}`, "wk", provider, cwd, resumeToken ?? null, at(0), at(0));
   for (const turn of turns) {
     database.client
       .prepare(
@@ -58,15 +60,15 @@ function seed(
            tokens_estimated, ts, updated_at)
          values (?, ?, 'thread-root', ?, 'm', 'agent', 'user', 1, ?, ?)`,
       )
-      .run(`${provider}-s`, turn.id, provider, at(turn.start), at(turn.start));
+      .run(`${provider}-s${suffix}`, turn.id, provider, at(turn.start), at(turn.start));
   }
 }
 
-function row(provider: string, turnId: string): Record<string, unknown> {
+function row(sessionId: string, turnId: string): Record<string, unknown> {
   return (
     (database.client
       .prepare(`select * from usage_ledger where session_id = ? and turn_id = ?`)
-      .get(`${provider}-s`, turnId) as Record<string, unknown>) ?? {}
+      .get(sessionId, turnId) as Record<string, unknown>) ?? {}
   );
 }
 
@@ -143,7 +145,7 @@ describe("DeepAI turns filled from the CLI's chat files", () => {
     );
 
     expect(backfillLocalUsage(database.db, { deepai: home })).toBe(1);
-    expect(row("deepai", "u1")).toMatchObject({
+    expect(row("deepai-s", "u1")).toMatchObject({
       input_tokens: 1_200,
       output_tokens: 150,
       cache_read_tokens: 8_000,
@@ -153,51 +155,26 @@ describe("DeepAI turns filled from the CLI's chat files", () => {
       tokens_estimated: 0,
     });
     // The reported row is untouched.
-    expect(row("deepai", "u2")).toMatchObject({ input_tokens: 100, tokens_estimated: 0 });
+    expect(row("deepai-s", "u2")).toMatchObject({ input_tokens: 100, tokens_estimated: 0 });
     // Nothing left to fill: the pass is its own no-op.
     expect(backfillLocalUsage(database.db, { deepai: home })).toBe(0);
   });
 });
 
 describe("Freebuff turns filled from the CLI's own log", () => {
-  it("counts the context each model call re-read, per turn", () => {
-    seed("freebuff", "E:\\proj\\wt-c", [
-      { id: "u1", start: 1_000 },
-      { id: "u2", start: 40_000 },
-    ]);
-    for (const [turnId, text] of [
-      ["u1", "[CodeDen task abcd1234]\nFix the bug."],
-      ["u2", "[CodeDen task eeee5678]\nAnd the tests."],
-    ] as const) {
-      database.client
-        .prepare(
-          `insert into items (session_id, id, thread_id, turn_id, position, kind, status, data, created_at, updated_at)
-           values (?, ?, 'thread-root', ?, 1, 'user_message', 'completed', ?, ?, ?)`,
-        )
-        .run(
-          "freebuff-s",
-          `i-${turnId}`,
-          turnId,
-          JSON.stringify({
-            id: `i-${turnId}`,
-            kind: "user_message",
-            status: "completed",
-            input: { text, attachments: [] },
-          }),
-          at(0),
-          at(0),
-        );
-    }
+  it("counts the context each model call re-read, per turn, by the session's chat token", () => {
+    // The session's resume token names the CLI chat folder that did the work.
+    seed(
+      "freebuff",
+      "E:\\proj\\wt-c",
+      [
+        { id: "u1", start: 1_000 },
+        { id: "u2", start: 40_000 },
+      ],
+      "cli:chat-1",
+    );
     const chat = join(home, "projects", "p1", "chats", "chat-1");
     mkdirSync(chat, { recursive: true });
-    writeFileSync(
-      join(chat, "chat-messages.json"),
-      JSON.stringify([
-        { variant: "user", content: "[CodeDen task abcd1234] Fix the bug." },
-        { variant: "ai", isComplete: true },
-        { variant: "user", content: "[CodeDen task eeee5678] And the tests." },
-      ]),
-    );
     const entry = (ms: number, context: number, msg = "Start agent base3 step 3 (run)"): string =>
       JSON.stringify({
         timestamp: at(ms),
@@ -223,20 +200,20 @@ describe("Freebuff turns filled from the CLI's own log", () => {
     // A chat of somebody else's: its context never counts here.
     const other = join(home, "projects", "p1", "chats", "chat-2");
     mkdirSync(other, { recursive: true });
-    writeFileSync(
-      join(other, "chat-messages.json"),
-      JSON.stringify([{ variant: "user", content: "my own chat" }]),
-    );
     writeFileSync(join(other, "log.jsonl"), `${[entry(2_000, 888_888)].join("\n")}\n`);
+    // A session without a chat token has no record of which chat did the work.
+    seed("freebuff", "E:\\proj\\wt-c9", [{ id: "u3", start: 1_000 }], undefined, "2");
 
     expect(backfillLocalUsage(database.db, { freebuffCli: home })).toBe(2);
-    expect(row("freebuff", "u1")).toMatchObject({
+    expect(row("freebuff-s", "u1")).toMatchObject({
       input_tokens: 12_000 + 900,
       output_tokens: 40,
       cache_read_tokens: 300,
       tokens_estimated: 1,
     });
-    expect(row("freebuff", "u2")).toMatchObject({ input_tokens: 30_000, tokens_estimated: 1 });
+    expect(row("freebuff-s", "u2")).toMatchObject({ input_tokens: 30_000, tokens_estimated: 1 });
+    // The token-less session's turn keeps its estimate.
+    expect(row("freebuff-s2", "u3")).toMatchObject({ input_tokens: 0, tokens_estimated: 1 });
     expect(backfillLocalUsage(database.db, { freebuffCli: home })).toBe(0);
   });
 });
@@ -268,7 +245,7 @@ describe("freecode turns filled from the app's own messages", () => {
     insert.run("a2", "assistant", BASE + 4_000, BASE + 4_000, assistant(60, 20, 700));
 
     expect(backfillLocalUsage(database.db, { freecode: app })).toBe(1);
-    const filled = row("freecode", "u1");
+    const filled = row("freecode-s", "u1");
     expect(filled).toMatchObject({
       input_tokens: 160,
       output_tokens: 70,

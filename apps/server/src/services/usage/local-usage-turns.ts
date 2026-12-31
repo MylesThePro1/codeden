@@ -1,13 +1,12 @@
 import type { LedgerRow } from "./aggregate";
 
-/** CodeDen's own sessions, so turns of another app that CodeDen started are not counted twice. */
+/**
+ * CodeDen's own sessions: a turn of another app that CodeDen started is ledgered from that
+ * app's own records, so local usage never imports it — only sessions CodeDen did not start.
+ */
 export interface CodeDenLink {
   /** Sessions by resume token: the id the other app keeps its own chat under. */
   sessions(): Map<string, { sessionId: string; projectId: string | null }>;
-  /** Whether CodeDen's ledger already has this turn. */
-  hasTurn(sessionId: string, turnId: string): boolean;
-  /** Whether CodeDen's ledger has a turn of this session running at the instant (ISO time). */
-  hasTurnAt?(sessionId: string, at: string): boolean;
 }
 
 /** One turn of another app, with the tokens it used and the cost it reported. */
