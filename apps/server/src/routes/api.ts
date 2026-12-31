@@ -26,6 +26,7 @@ import {
 import { projectEffectiveProviders } from "../services/providers/project-models";
 import { archivedSessionCounts, snapshotSessions } from "../services/sessions/archived";
 import { sessionSnapshot } from "../services/sessions/snapshot";
+import { acpRegistryRoutes } from "./acp-registry";
 import { agentConfigRoutes, sessionAgentConfigRoutes } from "./agent-config";
 import { automationRoutes, projectAutomationRoutes } from "./automations";
 import { browserRoutes, sessionBrowserRoutes } from "./browser";
@@ -172,6 +173,7 @@ export function createApi(ctx: ApiContext) {
       .route("/diagnostics", diagnosticsRoutes(s))
       .route("/updates", updateRoutes(s))
       .route("/freebuff", freebuffRoutes(s))
+      .route("/acp-registry", acpRegistryRoutes())
       .route("/artifacts", artifactRoutes(s))
       .route("/remote-image", remoteImageRoutes())
       .route("/secrets", secretRoutes(s))

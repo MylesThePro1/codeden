@@ -1,4 +1,5 @@
 import type {
+  AcpRegistryResponse,
   AndroidToolchainResponse,
   AnswerInboxResponse,
   ArchivedSessionsPage,
@@ -396,6 +397,8 @@ export interface CodeDenClient {
 
   // Settings.
   updateSettings(patch: SettingsPatch): Promise<Settings>;
+  /** The official ACP Registry, normalized by the server; it lists agents and runs nothing. */
+  getAcpRegistry(): Promise<AcpRegistryResponse>;
   /** OS keychain secrets (API keys). Values are never echoed back. */
   readonly secrets: SecretsApi;
   /** OpenAI-compatible routers added in Settings → Providers → Routers. */

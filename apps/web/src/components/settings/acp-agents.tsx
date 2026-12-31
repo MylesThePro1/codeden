@@ -1,6 +1,6 @@
-import { type AcpAgentSetting, acpSecretKey } from "@codeden/contracts";
+import { type AcpAgentSetting, type AcpRegistryEntry, acpSecretKey } from "@codeden/contracts";
 import { useMutation } from "@tanstack/react-query";
-import { Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Library, Loader2, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useClient } from "@/lib/api";
+import { useSnapshotData } from "@/lib/queries";
+import { AcpRegistryBrowser } from "./acp-registry";
 import { SecretField } from "./secret-field";
 import { useSettings } from "./settings-ui";
 
@@ -150,7 +152,21 @@ export function AcpAgentDialog({
   const [args, setArgs] = useState(agent?.args.join("\n") ?? "");
   const [envText, setEnvText] = useState(agent?.envKeys.join(", ") ?? "");
   const [error, setError] = useState<string | null>(null);
+  const [view, setView] = useState<"form" | "browse">("form");
+  const providers = useSnapshotData((s) => s.runner.providers, []);
+  const taken = new Set([
+    ...providers.map((p) => p.id),
+    ...settings.providers.acpAgents.map((a) => a.id),
+  ]);
   const others = settings.providers.acpAgents.filter((a) => a.id !== agent?.id);
+  const pickFromRegistry = (entry: AcpRegistryEntry) => {
+    setId(entry.id);
+    setLabel(entry.name);
+    setCommand(entry.command);
+    setArgs(entry.args.join("\n"));
+    setError(null);
+    setView("form");
+  };
   const next: AcpAgentSetting = {
     id: id.trim(),
     label: label.trim(),
@@ -194,92 +210,114 @@ export function AcpAgentDialog({
     <Dialog open onOpenChange={(open) => !open && !save.isPending && onClose()}>
       <DialogContent className="sm:max-w-lg" showCloseButton={!save.isPending}>
         <DialogHeader>
-          <DialogTitle>{agent ? `Edit ${agent.label}` : "Add an ACP agent"}</DialogTitle>
+          <DialogTitle>
+            {agent
+              ? `Edit ${agent.label}`
+              : view === "browse"
+                ? "Browse the ACP Registry"
+                : "Add an ACP agent"}
+          </DialogTitle>
           <DialogDescription>
-            Any agent CLI that speaks the Agent Client Protocol on stdio. CodeDen starts `command`
-            with these arguments and drives it like the built-in providers.
+            {view === "browse"
+              ? "Pick an agent to fill in the form; nothing is downloaded or run."
+              : "Any agent CLI that speaks the Agent Client Protocol on stdio. CodeDen starts `command` with these arguments and drives it like the built-in providers."}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-3 text-sm">
-          <div className="grid grid-cols-[8rem_1fr] items-center gap-2">
-            <Label htmlFor="acp-id">Id</Label>
-            <Input
-              id="acp-id"
-              value={id}
-              disabled={!!agent}
-              onChange={(e) => setId(e.target.value)}
-              placeholder="gemini"
-              className="h-8 font-mono text-xs"
-            />
-            <Label htmlFor="acp-label">Name</Label>
-            <Input
-              id="acp-label"
-              value={label}
-              onChange={(e) => setLabel(e.target.value)}
-              placeholder="Gemini CLI"
-              className="h-8"
-            />
-            <Label htmlFor="acp-command">Command</Label>
-            <Input
-              id="acp-command"
-              value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              placeholder="gemini"
-              className="h-8 font-mono text-xs"
-            />
-            <Label htmlFor="acp-args">Arguments</Label>
-            <Textarea
-              id="acp-args"
-              value={args}
-              onChange={(e) => setArgs(e.target.value)}
-              placeholder={"--acp\n--some-flag"}
-              rows={2}
-              className="font-mono text-xs"
-            />
-            <Label htmlFor="acp-env">Env vars</Label>
-            <Textarea
-              id="acp-env"
-              value={envText}
-              onChange={(e) => setEnvText(e.target.value)}
-              placeholder="GEMINI_API_KEY, GEMINI_HOME"
-              rows={2}
-              className="font-mono text-xs"
-            />
-          </div>
-          <p className="text-2xs text-muted-foreground">
-            One argument per line. Env vars are names only; their values go to the OS keychain after
-            saving.
-          </p>
-          {agent && agent.envKeys.length > 0 && (
-            <div className="space-y-2 rounded-md border bg-muted/30 p-2">
-              <p className="text-2xs font-medium text-muted-foreground">
-                Keychain values for the saved agent
-              </p>
-              {agent.envKeys.map((env) => (
-                <div key={env} className="space-y-1">
-                  <span className="block truncate font-mono text-2xs">{env}</span>
-                  <SecretField secret={acpSecretKey(agent.id, env)} label={env} />
-                </div>
-              ))}
+        {view === "browse" ? (
+          <AcpRegistryBrowser
+            taken={taken}
+            onPick={pickFromRegistry}
+            onBack={() => setView("form")}
+          />
+        ) : (
+          <div className="space-y-3 text-sm">
+            <div className="grid grid-cols-[8rem_1fr] items-center gap-2">
+              <Label htmlFor="acp-id">Id</Label>
+              <Input
+                id="acp-id"
+                value={id}
+                disabled={!!agent}
+                onChange={(e) => setId(e.target.value)}
+                placeholder="gemini"
+                className="h-8 font-mono text-xs"
+              />
+              <Label htmlFor="acp-label">Name</Label>
+              <Input
+                id="acp-label"
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                placeholder="Gemini CLI"
+                className="h-8"
+              />
+              <Label htmlFor="acp-command">Command</Label>
+              <Input
+                id="acp-command"
+                value={command}
+                onChange={(e) => setCommand(e.target.value)}
+                placeholder="gemini"
+                className="h-8 font-mono text-xs"
+              />
+              <Label htmlFor="acp-args">Arguments</Label>
+              <Textarea
+                id="acp-args"
+                value={args}
+                onChange={(e) => setArgs(e.target.value)}
+                placeholder={"--acp\n--some-flag"}
+                rows={2}
+                className="font-mono text-xs"
+              />
+              <Label htmlFor="acp-env">Env vars</Label>
+              <Textarea
+                id="acp-env"
+                value={envText}
+                onChange={(e) => setEnvText(e.target.value)}
+                placeholder="GEMINI_API_KEY, GEMINI_HOME"
+                rows={2}
+                className="font-mono text-xs"
+              />
             </div>
-          )}
-          {error && (
-            <p role="alert" className="text-xs text-status-failed">
-              {error}
+            <p className="text-2xs text-muted-foreground">
+              One argument per line. Env vars are names only; their values go to the OS keychain
+              after saving.
             </p>
-          )}
-        </div>
-        <DialogFooter>
-          <Button variant="outline" disabled={save.isPending} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="secondary" disabled={save.isPending} onClick={() => save.mutate(true)}>
-            {save.isPending ? <Loader2 className="animate-spin" /> : null} Save &amp; test
-          </Button>
-          <Button disabled={save.isPending} onClick={() => save.mutate(false)}>
-            Save
-          </Button>
-        </DialogFooter>
+            {agent && agent.envKeys.length > 0 && (
+              <div className="space-y-2 rounded-md border bg-muted/30 p-2">
+                <p className="text-2xs font-medium text-muted-foreground">
+                  Keychain values for the saved agent
+                </p>
+                {agent.envKeys.map((env) => (
+                  <div key={env} className="space-y-1">
+                    <span className="block truncate font-mono text-2xs">{env}</span>
+                    <SecretField secret={acpSecretKey(agent.id, env)} label={env} />
+                  </div>
+                ))}
+              </div>
+            )}
+            {error && (
+              <p role="alert" className="text-xs text-status-failed">
+                {error}
+              </p>
+            )}
+          </div>
+        )}
+        {view === "form" && (
+          <DialogFooter>
+            {!agent && (
+              <Button variant="outline" disabled={save.isPending} onClick={() => setView("browse")}>
+                <Library /> Browse registry
+              </Button>
+            )}
+            <Button variant="outline" disabled={save.isPending} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="secondary" disabled={save.isPending} onClick={() => save.mutate(true)}>
+              {save.isPending ? <Loader2 className="animate-spin" /> : null} Save &amp; test
+            </Button>
+            <Button disabled={save.isPending} onClick={() => save.mutate(false)}>
+              Save
+            </Button>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   );

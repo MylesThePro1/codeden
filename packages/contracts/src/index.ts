@@ -3,6 +3,7 @@
  * Everything that crosses a process or network boundary is defined here first.
  */
 export * from "./acp-agents";
+export * from "./acp-registry";
 export * from "./agent-config";
 export * from "./agent-config-hooks";
 export * from "./agent-config-loaded";
