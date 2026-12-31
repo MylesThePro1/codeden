@@ -185,7 +185,7 @@ CodeDen adds two things to every agent session and never writes them into your f
 
 ### Workflow skills
 
-CodeDen ships five skills for agent sessions, so any model works in a disciplined order: `plan-first`, `test-first`, `debug-root-cause`, `verify-done` and `review-own-diff` (`apps/server/templates/workflow-skills/`). They work like [project skills](#skills) under `.codeden/skills`: the system prompt carries only each name and one-line description (under about 250 tokens in all), the agent reads a skill's file when it applies, and `/<name>` in the composer expands it.
+CodeDen ships six skills for agent sessions, so any model works in a disciplined order: `plan-first`, `test-first`, `debug-root-cause`, `verify-done` and `review-own-diff`, plus `finish-the-job` for broad "finish this project" tasks (`apps/server/templates/workflow-skills/`). They work like [project skills](#skills) under `.codeden/skills`: the system prompt carries only each name and one-line description (under about 250 tokens in all), the agent reads a skill's file when it applies, and `/<name>` in the composer expands it.
 
 - A skill or command of the same name in the project, in your home folder (`~/.claude`, `~/.agents`, `~/.codex`, `~/.opencode`, `~/.pi`) or shared by a project group replaces CodeDen's.
 - Turn the pack off with **Settings → Providers → Workflow skills** (`workflowSkills.enabled`). It applies when a session next starts.
