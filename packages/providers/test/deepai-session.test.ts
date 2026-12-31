@@ -137,6 +137,74 @@ it("reports the token usage the CLI's result line carries", async () => {
   await session.close();
 });
 
+it("splits the turn's tokens from the CLI's own session file, not the folded result line", async () => {
+  // What the CLI's own agent keeps per model call; the result line folds the cached reads and
+  // writes into the prompt figure and drops the reasoning and the cost.
+  const messages = [
+    // An earlier turn's message must not count.
+    { old: true, usage: { input: 9_000, output: 10 } },
+    { usage: { input: 800, output: 100, cacheRead: 3_000, cacheWrite: 200, reasoning: 50 } },
+    {
+      usage: {
+        input: 700,
+        output: 60,
+        cacheRead: 2_800,
+        cacheWrite: 0,
+        reasoning: 40,
+        cost: { total: 0.012 },
+      },
+    },
+  ];
+  const sessionFile = join(
+    home,
+    "userdata",
+    "deepai",
+    "pi",
+    "deepai",
+    "sessions",
+    "chat-dir",
+    "chat.jsonl",
+  );
+  const script = join(home, "cli.mjs");
+  await writeFile(
+    script,
+    `import { mkdirSync, writeFileSync } from "node:fs";
+writeFileSync(${JSON.stringify(join(home, "call.json"))}, "{}");
+mkdirSync(${JSON.stringify(join(sessionFile, ".."))}, { recursive: true });
+writeFileSync(${JSON.stringify(sessionFile)}, [
+  JSON.stringify({ type: "session", version: 3, id: "chat", timestamp: new Date().toISOString(), cwd: process.cwd() }),
+  ...${JSON.stringify(messages)}.map((m) =>
+    JSON.stringify({ type: "message", id: "x", parentId: null, timestamp: new Date().toISOString(), message: { role: "assistant", timestamp: m.old ? Date.now() - 60_000 : Date.now(), usage: m.usage } })),
+].join("\\n") + "\\n");
+console.log(JSON.stringify({ type: "message_delta", messageId: "m1", text: "Done." }));
+console.log(JSON.stringify({ type: "result", status: "completed", threadId: "thread-9", usage: { inputTokens: 7_500, outputTokens: 160 } }));
+`,
+  );
+  const deepai = new DeepaiAdapter({
+    home,
+    cli: { command: { kind: "native", path: process.execPath }, prefix: [script] },
+  });
+  const session = await deepai.openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Go"));
+  const seen = await untilEnd(events);
+  expect(seen.filter((e) => e.type === "usage.updated")).toMatchObject([
+    {
+      type: "usage.updated",
+      usage: {
+        inputTokens: 1_500,
+        outputTokens: 250,
+        cachedInputTokens: 5_800,
+        cacheWriteTokens: 200,
+        reasoningTokens: 90,
+        costUsd: 0.012,
+      },
+    },
+  ]);
+  expect(seen.at(-1)?.type).toBe("turn.completed");
+  await session.close();
+});
+
 it("goes on with its folder's chat after a run that was cut off before it gave its id", async () => {
   const cutOff = await adapter([{ type: "start", threadId: null }], "process.exit(1);");
   const session = await cutOff.openSession(options());

@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
-import type { AgentEvent, Item, SessionOptions, UserInput } from "@codeden/contracts";
+import type { AgentEvent, Item, SessionOptions, Usage, UserInput } from "@codeden/contracts";
 import {
   type InterruptOutcome,
   type ProviderSession,
@@ -14,6 +14,7 @@ import { killTree, spawnArgs, spawnResolved } from "../util/exec";
 import { POLITE_MS, type PtyModule, type PtyProcess, politeStop, ptyLines } from "../util/pty";
 import { type DeepaiCli, deepaiEnv } from "./cli";
 import { deepaiFailure } from "./errors";
+import { DeepaiTranscript, deepaiSessionsRoot } from "./transcript";
 
 /** One line of `deepai chat -p --output-format stream-json`. Other types are ignored. */
 interface ToolLine {
@@ -68,6 +69,8 @@ export class DeepaiSession implements ProviderSession {
   private turn: Turn | undefined;
   /** How the last interrupt ended, for `interruptOutcome`. */
   private outcome: InterruptOutcome | undefined;
+  /** The CLI's own chat file, for the token split its result line leaves out. */
+  private readonly transcript: DeepaiTranscript;
 
   constructor(
     private readonly opts: SessionOptions,
@@ -80,6 +83,7 @@ export class DeepaiSession implements ProviderSession {
     this.threadId = `${opts.sessionId}:thread-root`;
     this.token = opts.resumeToken;
     this.model = opts.model;
+    this.transcript = new DeepaiTranscript(deepaiSessionsRoot(home), opts.cwd);
     this.events.push({ type: "thread.started", thread: { id: this.threadId } });
     this.events.push({
       type: "session.updated",
@@ -203,6 +207,7 @@ export class DeepaiSession implements ProviderSession {
   /** Run one turn; resolves with the event that ends it. */
   private async run(turn: Turn, input: UserInput): Promise<AgentEvent> {
     const at = { threadId: this.threadId, turnId: turn.id };
+    const turnStartedAt = Date.now();
     this.events.push({ type: "turn.started", ...at });
     this.item(turn, "item.completed", {
       id: randomUUID(),
@@ -251,16 +256,9 @@ export class DeepaiSession implements ProviderSession {
       this.token = result.threadId;
       this.events.push({ type: "session.updated", resumeToken: this.token });
     }
-    if (result?.usage) {
-      const inputTokens = tokenCount(result.usage.inputTokens);
-      const outputTokens = tokenCount(result.usage.outputTokens);
-      if (inputTokens + outputTokens > 0) {
-        this.events.push({
-          type: "usage.updated",
-          ...at,
-          usage: { inputTokens, outputTokens },
-        });
-      }
+    const usage = this.turnUsage(turnStartedAt, result?.usage);
+    if (usage) {
+      this.events.push({ type: "usage.updated", ...at, usage });
     }
     if (turn.stopped) return { type: "turn.interrupted", ...at, reason: "user" };
     if (result?.status === "completed") {
@@ -268,6 +266,24 @@ export class DeepaiSession implements ProviderSession {
     }
     const why = result?.error || spawnError || stderr.trim() || "DeepAI Code stopped early";
     return { type: "turn.failed", ...at, error: { message: why, ...deepaiFailure(why) } };
+  }
+
+  /**
+   * The turn's usage to report. The CLI's result line carries only a prompt and an output
+   * total, with the turn's cached reads and writes folded into the prompt figure, so the
+   * per-call split comes from the CLI's own session file when it has one; otherwise the
+   * reported totals stand.
+   */
+  private turnUsage(
+    startedAt: number,
+    reported: { inputTokens?: number; outputTokens?: number } | undefined,
+  ): Usage | undefined {
+    const split = this.transcript.usageSince(startedAt);
+    if (split) return split;
+    if (!reported) return undefined;
+    const inputTokens = tokenCount(reported.inputTokens);
+    const outputTokens = tokenCount(reported.outputTokens);
+    return inputTokens + outputTokens > 0 ? { inputTokens, outputTokens } : undefined;
   }
 
   /** Handle one line of the CLI's output; a result line is handed on, the rest became events. */
