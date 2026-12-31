@@ -24,11 +24,11 @@ import type { FileNode } from "@/lib/api/types";
 import { DIFF_SURFACE_CSS } from "@/lib/diff-theme";
 import { fileMatchRanges, rankFiles } from "@/lib/file-ranking";
 import { buildFileTree } from "@/lib/file-tree";
+import { useTranscript } from "@/lib/queries";
 import { useDiffThemes } from "@/lib/theme/diff-theme";
 import { cn } from "@/lib/utils";
 import { useResolvedTheme } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
-import { useTranscript } from "@/lib/queries";
 import { useUnsaved } from "@/stores/unsaved";
 
 const statusColor = {
@@ -50,6 +50,11 @@ function TreeNode({
 }) {
   const [open, setOpen] = useState(depth < 1 && (node.children?.length ?? 0) < 40);
   const isDir = node.kind === "dir";
+  // Reveal the selected file: open the folders on the way to it (e.g. while following the agent).
+  const holdsSelected = isDir && Boolean(selected?.startsWith(`${node.path}/`));
+  useEffect(() => {
+    if (holdsSelected) setOpen(true);
+  }, [holdsSelected]);
   return (
     <>
       <button
@@ -145,11 +150,7 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
     localStorage.setItem(`files:follow:${sessionId}`, follow ? "1" : "0");
   }, [follow, sessionId]);
   const { transcript } = useTranscript(sessionId);
-  const seenIdsRef = useRef<Set<string> | null>(null);
-  // Reset seen set when session changes.
-  useEffect(() => {
-    seenIdsRef.current = null;
-  }, [sessionId]);
+  const seenIdsRef = useRef<{ sessionId: string; ids: Set<string> } | null>(null);
   const finderRef = useRef<HTMLInputElement>(null);
   const resultRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // The Find file shortcut (Ctrl/Cmd+P) focuses the finder.
@@ -245,36 +246,30 @@ export function FilesPanel({ sessionId }: { sessionId: string }) {
     return () => window.removeEventListener("keydown", onKey);
   });
   // Follow the agent: when a new file_edit tool call arrives and following is on, open its last
-  // changed path. The initial load records seen ids and does not jump.
+  // changed path. The initial load of a session records seen ids and does not jump.
   useEffect(() => {
     if (!transcript) return;
     const ids = Object.keys(transcript.items);
-    if (seenIdsRef.current === null) {
-      seenIdsRef.current = new Set(ids);
+    if (seenIdsRef.current?.sessionId !== sessionId) {
+      seenIdsRef.current = { sessionId, ids: new Set(ids) };
       return;
     }
+    const seen = seenIdsRef.current.ids;
     let lastPath: string | null = null;
     for (const id of ids) {
-      if (seenIdsRef.current.has(id)) continue;
-      seenIdsRef.current.add(id);
-      const entry = transcript.items[id];
-      const item = entry?.item;
-      if (
-        item &&
-        item.kind === "tool_call" &&
-        (item as { toolKind?: string }).toolKind === "file_edit"
-      ) {
-        const changes = (item as { changes?: { path: string }[] }).changes;
-        if (changes && changes.length) {
-          lastPath = changes[changes.length - 1].path;
-        }
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const item = transcript.items[id]?.item;
+      if (item?.kind === "tool_call" && item.toolKind === "file_edit") {
+        const last = item.changes.at(-1);
+        if (last) lastPath = last.path;
       }
     }
     if (follow && lastPath) {
       setEditing(false);
       setSelected(lastPath);
     }
-  }, [transcript, follow]);
+  }, [transcript, follow, sessionId]);
 
   const fileList = list.data;
   const { matches, hasMore } = useMemo(
