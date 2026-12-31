@@ -24,6 +24,13 @@ export const Usage = z.object({
   /** Cost in USD where the provider reports it. */
   costUsd: z.number().nonnegative().optional(),
   /**
+   * The token counts are the tool's own context sizes rather than a per-call split: Freebuff's
+   * CLI log keeps each step's prompt size (no output, no cache split), and freecode's own
+   * accounting counts the whole context resent on every step. The report labels such usage
+   * estimated instead of presenting it as an exact per-call figure.
+   */
+  estimated: z.boolean().optional(),
+  /**
    * The part of these token counts that `costUsd` doesn't cover, by model: what the turn used
    * since the provider last reported a cost (Claude reports one only when a turn ends). The
    * server prices it from the price table and adds it to `costUsd`. Absent: `costUsd` covers

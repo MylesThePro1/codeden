@@ -1,10 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { and, eq, gte, isNotNull, lte, sql } from "drizzle-orm";
+import { isNotNull } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { sessions } from "../../db/schema";
-import { usageLedger } from "../../db/schema-usage";
 import { writeJsonFile } from "../../json-file";
 import type { LedgerRow } from "./aggregate";
 import { type ClaudeScan, emptyClaudeScan, scanClaudeProjects } from "./local-usage-scan";
@@ -216,32 +215,5 @@ export function codeDenLink(db: Db): CodeDenLink {
           .all()
           .map((s) => [s.token as string, { sessionId: s.sessionId, projectId: s.projectId }]),
       ),
-    hasTurn: (sessionId, turnId) =>
-      db
-        .select({ one: sql<number>`1` })
-        .from(usageLedger)
-        .where(and(eq(usageLedger.sessionId, sessionId), eq(usageLedger.turnId, turnId)))
-        .get() !== undefined,
-    hasTurnAt: (sessionId, at) => {
-      const when = Date.parse(at);
-      if (Number.isNaN(when)) return false;
-      // A turn covers the span from its start to its last usage report, with a small margin
-      // for the other app's clock and message timestamps.
-      const from = new Date(when - 2 * 60_000).toISOString();
-      const to = new Date(when + 2 * 60_000).toISOString();
-      return (
-        db
-          .select({ one: sql<number>`1` })
-          .from(usageLedger)
-          .where(
-            and(
-              eq(usageLedger.sessionId, sessionId),
-              lte(usageLedger.ts, to),
-              gte(usageLedger.updatedAt, from),
-            ),
-          )
-          .get() !== undefined
-      );
-    },
   };
 }

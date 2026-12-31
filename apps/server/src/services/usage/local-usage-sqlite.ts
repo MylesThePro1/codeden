@@ -64,20 +64,14 @@ export async function readFreecode(
       const completed = d.time?.completed ?? 0;
       if (!tokens || !completed || !d.model?.id) continue;
       const token = String(row.session_id);
-      const mapped = linked.get(token);
-      const turnId = `freecode:${String(row.id)}`;
-      const at = new Date(completed).toISOString();
-      if (
-        mapped &&
-        (codeden.hasTurn(mapped.sessionId, turnId) || codeden.hasTurnAt?.(mapped.sessionId, at))
-      ) {
-        continue;
-      }
-      const sessionId = mapped?.sessionId ?? `freecode:${token}`;
-      if (!mapped) names[sessionId] = `freecode: ${folders.get(token) ?? token.slice(0, 8)}`;
+      // CodeDen's own sessions are ledgered from the app's own records; importing them here
+      // again would count the same work twice. Only other chats are local usage.
+      if (linked.has(token)) continue;
+      const sessionId = `freecode:${token}`;
+      names[sessionId] = `freecode: ${folders.get(token) ?? token.slice(0, 8)}`;
       turns.push({
         sessionId,
-        projectId: mapped?.projectId ?? null,
+        projectId: null,
         provider: "freecode",
         model: FREECODE_MODELS[d.model.id] ?? d.model.id,
         ts: new Date(completed).toISOString(),
@@ -126,20 +120,15 @@ export function readDeepai(
       const ts = Date.parse(String(row.started));
       if (!usage || Number.isNaN(ts)) continue;
       const thread = String(row.thread);
-      const mapped = linked.get(thread);
-      if (
-        mapped &&
-        (codeden.hasTurn(mapped.sessionId, `deepai:${String(row.id)}`) ||
-          codeden.hasTurnAt?.(mapped.sessionId, new Date(ts).toISOString()))
-      ) {
-        continue;
-      }
-      const sessionId = mapped?.sessionId ?? `deepai:${thread}`;
-      if (!mapped) names[sessionId] = `DeepAI Code: ${titles.get(thread) || thread.slice(0, 8)}`;
+      // CodeDen's own sessions are ledgered from the app's own records; importing them here
+      // again would count the same work twice. Only other threads are local usage.
+      if (linked.has(thread)) continue;
+      const sessionId = `deepai:${thread}`;
+      names[sessionId] = `DeepAI Code: ${titles.get(thread) || thread.slice(0, 8)}`;
       const cached = count(usage.cachedInputTokens);
       turns.push({
         sessionId,
-        projectId: mapped?.projectId ?? null,
+        projectId: null,
         provider: "deepai",
         model: row.model ? String(row.model) : "deepai",
         ts: new Date(ts).toISOString(),

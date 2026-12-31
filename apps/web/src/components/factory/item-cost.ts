@@ -30,7 +30,7 @@ export function costTitle(c: FactoryItemCost): string {
     return `Not priced: no price for these models and no reported cost · ${tokens(c.tokens)} tokens`;
   }
   const kind = c.apiEquivalent ? "API-equivalent cost so far" : "Cost so far";
-  const label = c.estimatedUsd > 0 ? `${kind} (estimated from list prices)` : kind;
+  const label = c.estimatedUsd > 0 ? `${kind} (estimated at the models' own list prices)` : kind;
   return [
     label,
     `${c.sessions} session${c.sessions === 1 ? "" : "s"}`,

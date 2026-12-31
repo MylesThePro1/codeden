@@ -186,8 +186,9 @@ export function applyUsageReport(tx: Tx, report: UsageReport): void {
         threadId: report.threadId,
         ...who,
         ...ledgerTokens(usage),
-        // A provider report replaces any estimate the turn had from its transcript.
-        tokensEstimated: false,
+        // A provider report replaces any estimate the turn had from its transcript. A tool that
+        // reports only its own context sizes (never a per-call split) stays labelled estimated.
+        tokensEstimated: usage.estimated === true,
         reportedCostUsd: reportedCost(usage),
         uncosted: usage.uncosted?.length ? usage.uncosted : null,
         ts: report.ts,

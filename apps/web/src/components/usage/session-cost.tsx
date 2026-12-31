@@ -38,12 +38,13 @@ function costLabel(u: SessionUsage): string {
   return money(u.totals.costUsd, u.totals.estimatedCostUsd > 0);
 }
 
-/** "API-equivalent cost (estimated from list prices)": what kind of figure the cost is (§12.6). */
+/** "API-equivalent cost (estimated at the models' own list prices)": what kind of figure the cost is (§12.6). */
 function costHeading(u: SessionUsage): string {
   if (allUnreported(u.totals)) return NOT_REPORTED_TITLE;
   if (notPriced(u)) return NOT_PRICED_TITLE;
   const kind = u.billing === "subscription" ? "API-equivalent cost" : "Session cost";
-  const label = u.totals.estimatedCostUsd > 0 ? `${kind} (estimated from list prices)` : kind;
+  const label =
+    u.totals.estimatedCostUsd > 0 ? `${kind} (estimated at the models' own list prices)` : kind;
   return u.totals.unpricedTurns > 0
     ? `${label} · ${u.totals.unpricedTurns} turns not fully priced`
     : label;

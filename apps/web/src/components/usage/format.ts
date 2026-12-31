@@ -55,7 +55,8 @@ function subagentCostHeading(cost: SubagentCost, billing: BillingMode): string {
   const unpriced = cost.models.filter((m) => m.costSource === "unpriced").map((m) => m.model);
   if (cost.costSource === "unpriced") return `Not priced: no price for ${unpriced.join(", ")}`;
   const kind = billing === "subscription" ? "API-equivalent cost" : "Subagent cost";
-  const label = cost.costSource === "estimated" ? `${kind} (estimated from list prices)` : kind;
+  const label =
+    cost.costSource === "estimated" ? `${kind} (estimated at the models' own list prices)` : kind;
   return unpriced.length > 0 ? `${label} · not priced: ${unpriced.join(", ")}` : label;
 }
 
