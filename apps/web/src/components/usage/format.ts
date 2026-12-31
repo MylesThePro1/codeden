@@ -39,23 +39,6 @@ export function totalTokens(t: UsageTotals): number {
   return t.inputTokens + t.outputTokens + t.cacheReadTokens + t.cacheWriteTokens;
 }
 
-/**
- * Claude's published API rates (USD per million tokens), the reference other tools' "saved"
- * figures compare against: what the same tokens would have cost through the Claude API.
- */
-const CLAUDE_API_USD_PER_MTOK = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
-
-/** The range's tokens priced at Claude's API rates, as a second basis next to CodeDen's own. */
-export function claudeApiCost(t: UsageTotals): number {
-  return (
-    (t.inputTokens * CLAUDE_API_USD_PER_MTOK.input +
-      t.cacheWriteTokens * CLAUDE_API_USD_PER_MTOK.cacheWrite +
-      t.cacheReadTokens * CLAUDE_API_USD_PER_MTOK.cacheRead +
-      (t.outputTokens + t.reasoningTokens) * CLAUDE_API_USD_PER_MTOK.output) /
-    1e6
-  );
-}
-
 /** True when every turn in the figure reported no usage at all: show "Not reported", never $0. */
 export function allUnreported(t: { turns: number; unreportedTurns: number }): boolean {
   return t.turns > 0 && t.unreportedTurns === t.turns;
@@ -72,7 +55,8 @@ function subagentCostHeading(cost: SubagentCost, billing: BillingMode): string {
   const unpriced = cost.models.filter((m) => m.costSource === "unpriced").map((m) => m.model);
   if (cost.costSource === "unpriced") return `Not priced: no price for ${unpriced.join(", ")}`;
   const kind = billing === "subscription" ? "API-equivalent cost" : "Subagent cost";
-  const label = cost.costSource === "estimated" ? `${kind} (estimated from list prices)` : kind;
+  const label =
+    cost.costSource === "estimated" ? `${kind} (estimated at the models' own list prices)` : kind;
   return unpriced.length > 0 ? `${label} · not priced: ${unpriced.join(", ")}` : label;
 }
 

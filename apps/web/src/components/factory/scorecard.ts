@@ -73,7 +73,7 @@ export function costPerMerge(row: FactoryScorecardRow): string {
  */
 export function costPerMergeTitle(row: FactoryScorecardRow): string {
   const kind = row.apiEquivalent ? "API-equivalent cost per merge" : "Cost per merge";
-  const estimated = row.estimatedUsd > 0 ? " (estimated from list prices)" : "";
+  const estimated = row.estimatedUsd > 0 ? " (estimated at the models' own list prices)" : "";
   return [
     `${kind}, failures included${estimated}: ${money(row.costUsd, row.estimatedUsd > 0)} over ${row.finished} item${row.finished === 1 ? "" : "s"}`,
     row.unpricedTurns > 0 ? `${row.unpricedTurns} turns not fully priced` : null,

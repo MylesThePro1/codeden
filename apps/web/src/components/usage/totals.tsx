@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { cn } from "@/lib/utils";
 import {
   allUnreported,
-  claudeApiCost,
   isApiEquivalent,
   money,
   percent,
@@ -61,19 +60,17 @@ export function UsageTotals({ report }: { report: UsageReport }) {
   // prices, and what nobody pays (free models at the price an API would charge).
   const estimatedShare =
     estimated && t.estimatedCostUsd < t.costUsd
-      ? `${money(t.estimatedCostUsd)} of it estimated from list prices`
+      ? `${money(t.estimatedCostUsd)} of it estimated at the models' own list prices`
       : estimated
-        ? "estimated from list prices"
+        ? "estimated at the models' own list prices"
         : null;
   const notionalShare =
     t.notionalCostUsd > 0 ? `${money(t.notionalCostUsd)} of it is free models at list price` : null;
-  // A second basis, next to CodeDen's own: what the same tokens would have cost through the
-  // Claude API, the reference the other tools' own "saved" figures are built on.
-  const claudeBasis =
-    !notReported && totalTokens(t) > 0 ? `${money(claudeApiCost(t))} at Claude API prices` : null;
+  // The one price basis CodeDen shows is the model that actually ran: what its provider charged
+  // or, where nothing was reported, its own list price. No cross-model comparison is offered.
   const spendSub = notReported
     ? `${t.turns} turns · not reported by the provider`
-    : [`${money(perDay)} a day on average`, estimatedShare, notionalShare, claudeBasis, missing]
+    : [`${money(perDay)} a day on average`, estimatedShare, notionalShare, missing]
         .filter(Boolean)
         .join(" · ");
   const tokensSub = notReported
