@@ -47,6 +47,7 @@ import {
 import { DayShares } from "./day-shares";
 import { DayTotals } from "./day-totals";
 import { FREE_PRICES } from "./free-prices";
+import { backfillLocalUsage } from "./local-backfill";
 import type { LocalUsage } from "./local-usage";
 import { opencodeGoLimitWindows } from "./opencode-go-limits";
 import { BUNDLED_PRICES } from "./prices";
@@ -104,6 +105,8 @@ export class UsageService {
     if (added > 0) this.opts.log?.(`usage: backfilled ${added} turns into the ledger`);
     const estimated = backfillEstimatedTokens(this.opts.db);
     if (estimated > 0) this.opts.log?.(`usage: estimated tokens for ${estimated} turns`);
+    const local = backfillLocalUsage(this.opts.db);
+    if (local > 0) this.opts.log?.(`usage: filled ${local} turns from the tools' own records`);
     ensureClaudeStatuslineScript(this.home());
     this.watch.start();
     // Read ahead, once start-up is over, so the Usage page has the other apps when it opens.
