@@ -130,6 +130,13 @@ export class FreebuffSession implements ProviderSession {
     this.item(turn, { id: randomUUID(), kind: "user_message", status: "completed", input });
     const task = `CodeDen task ${randomUUID().slice(0, 8)}`;
     if (this.automatic) return await this.runCli(turn, this.message(input, task), task);
+    const chosen = this.opts.model;
+    if (chosen && chosen !== "freebuff")
+      this.notice(
+        turn,
+        "warning",
+        `CodeDen can only pick a model in Freebuff's CLI (automatic sending). Choose ${chosen} in Freebuff's own /model menu; this goes with whatever Freebuff has selected.`,
+      );
     this.item(turn, {
       id: randomUUID(),
       kind: "assistant_message",
@@ -166,6 +173,28 @@ export class FreebuffSession implements ProviderSession {
       const chat = new FreebuffCliChat(auto.root, task, this.opts.cwd, Date.now());
       for (let attempt = 1; ; attempt++) {
         cli = auto.open(this.opts.cwd, this.chat?.slice(CLI_CHAT.length));
+        if (!(await cli.waitReady(signal)))
+          return fail(
+            "freebuff_not_ready",
+            `Freebuff's CLI wasn't ready. It says: ${cli.lastLines()}`,
+          );
+        const chosen = this.opts.model;
+        if (chosen && chosen !== "freebuff") {
+          const picked = await cli.chooseModel(chosen, signal);
+          if (!picked.ok) {
+            const offered = picked.menu.models.map((m) => m.name).join(", ") || "nothing";
+            const why =
+              picked.reason === "unopened"
+                ? "Its model menu never opened."
+                : picked.reason === "empty"
+                  ? "Its model menu showed no models."
+                  : `It offers: ${offered}.`;
+            return fail(
+              "freebuff_model_missing",
+              `CodeDen couldn't pick ${chosen} in Freebuff's own /model menu. ${why}`,
+            );
+          }
+        }
         const sent = await cli.send(message, signal);
         if (signal.aborted) return { type: "turn.interrupted", ...at, reason: "user" };
         if (!sent)
@@ -233,6 +262,30 @@ export class FreebuffSession implements ProviderSession {
           this.notice(turn, "warning", "Stopped here only. Stop it in Freebuff too.");
         return { type: "turn.interrupted", ...at, reason: "user" };
       }
+      // Before anything else: what Freebuff's admission put up when the send can't go out.
+      // The picked model has no hours, or Freebuff is asking before it spends any — either
+      // way the chat never starts, so waiting it out only wastes the send deadline.
+      const held = found ? undefined : cli?.admissionProblem();
+      if (held)
+        return held.kind === "no_hours"
+          ? {
+              type: "turn.failed",
+              ...at,
+              error: {
+                code: "freebuff_no_hours",
+                kind: "usage_limit",
+                message: `Freebuff has no hours for the model this was sent on. It says: ${held.line}`,
+              },
+            }
+          : {
+              type: "turn.failed",
+              ...at,
+              error: {
+                code: "freebuff_needs_confirmation",
+                kind: "fatal",
+                message: `Freebuff is asking before it spends hours on the model this message goes to, and CodeDen doesn't answer spending questions on its own. It says: ${held.line} Confirm it in Freebuff, or pick a model that doesn't need the question.`,
+              },
+            };
       const gone = cli?.exited === true;
       let look: FreebuffLook | undefined;
       try {

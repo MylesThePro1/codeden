@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   FREEBUFF_PROVIDER_ID,
@@ -9,7 +9,12 @@ import {
   type SessionOptions,
   UNKNOWN_MODEL_DATA_POLICY,
 } from "@codeden/contracts";
-import { type ProviderAdapter, type ProviderSession, ProviderSessionError } from "../adapter";
+import {
+  type ProviderAdapter,
+  type ProviderSession,
+  ProviderSessionError,
+  type RefreshModelsOptions,
+} from "../adapter";
 import { AUTOMATIC_SEND_ENV, AUTOMATIC_SEND_PACE, Pacer, type PacerTimings } from "../util/pacer";
 import type { PtyModule } from "../util/pty";
 import {
@@ -20,12 +25,27 @@ import {
   freebuffCliHome,
   freebuffCliVersion,
 } from "./cli";
+import { costDescription, type MenuModel, modelIdForName } from "./menu";
 import {
   FREEBUFF_TIMINGS,
   type FreebuffAutomatic,
   FreebuffSession,
   type FreebuffTimings,
 } from "./session";
+
+/** The model id that means "whatever Freebuff has selected in its own menu". */
+export const FREEBUFF_SELECTED_MODEL_ID = "freebuff";
+
+/** A stable folder the listing run works in, so the menu read registers one project. */
+function listingDir(): string {
+  const dir = join(tmpdir(), "codeden-freebuff-models");
+  try {
+    mkdirSync(dir, { recursive: true });
+  } catch {
+    // The CLI asks its own --cwd to exist; if the folder can't be made, the run fails alone.
+  }
+  return dir;
+}
 
 const CAPABILITIES: ProviderCapabilities = {
   resume: true,
@@ -69,6 +89,12 @@ export class FreebuffAdapter implements ProviderAdapter {
   readonly displayName = "Freebuff";
 
   private readonly pacer: Pacer;
+  /** The menu's rows as the CLI last showed them. */
+  private menu: MenuModel[] = [];
+  private menuAt = 0;
+  private checked = false;
+  private reading: Promise<void> | undefined;
+  private readonly listeners = new Set<() => void>();
 
   constructor(private readonly options: FreebuffAdapterOptions = {}) {
     this.pacer = new Pacer(options.pace ?? AUTOMATIC_SEND_PACE);
@@ -98,17 +124,97 @@ export class FreebuffAdapter implements ProviderAdapter {
     return { ...CAPABILITIES };
   }
 
+  /**
+   * The models Freebuff's own /model menu offered when it was last read, plus `freebuff`,
+   * which runs whatever Freebuff has selected. The list is never hard-coded: without a read
+   * (no CLI, no terminals, no read yet) it is just that one entry.
+   */
   models(): ModelInfo[] {
-    return [
+    const rows: ModelInfo[] = [
       {
-        id: "freebuff",
+        id: FREEBUFF_SELECTED_MODEL_ID,
         label: "Freebuff",
+        description: "Whatever Freebuff has selected in its /model menu",
         efforts: [],
         isDefault: true,
         free: true,
         dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
       },
     ];
+    const seen = new Set([FREEBUFF_SELECTED_MODEL_ID]);
+    for (const model of this.menu) {
+      const id = modelIdForName(model.name);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      rows.push({
+        id,
+        label: model.name,
+        description: costDescription(model),
+        efforts: [],
+        free: true,
+        dataPolicy: UNKNOWN_MODEL_DATA_POLICY,
+      });
+    }
+    return rows;
+  }
+
+  modelsChecked(): boolean {
+    return this.checked;
+  }
+
+  /**
+   * Read the menu out of Freebuff's own CLI: open it in a fresh run, arrow through every row,
+   * and keep what it showed. Never throws; a failed read keeps the last list.
+   */
+  async refreshModels(opts: RefreshModelsOptions = {}): Promise<void> {
+    if (
+      opts.maxAgeMs !== undefined &&
+      this.menu.length > 0 &&
+      Date.now() - this.menuAt < opts.maxAgeMs &&
+      freebuffCliVersion(this.options.cli?.home ?? freebuffCliHome()) === this.menuVersion
+    )
+      return;
+    this.reading ??= this.readMenuOnce().finally(() => {
+      this.reading = undefined;
+    });
+    await this.reading;
+  }
+
+  private menuVersion: string | null = null;
+
+  private async readMenuOnce(): Promise<void> {
+    const pty = this.options.pty?.();
+    const exe = this.cliPath();
+    if (!pty || !exe) return;
+    this.checked = true;
+    const abort = new AbortController();
+    const cli = new FreebuffCli(
+      pty,
+      exe,
+      listingDir(),
+      undefined,
+      this.options.cliTimings ?? FREEBUFF_CLI_TIMINGS,
+    );
+    try {
+      if (!(await cli.waitReady(abort.signal))) return;
+      const models = await cli.readMenu(abort.signal);
+      if (models && models.length > 0) {
+        this.menu = models;
+        this.menuAt = Date.now();
+        this.menuVersion = freebuffCliVersion(this.options.cli?.home ?? freebuffCliHome());
+        for (const listener of this.listeners) listener();
+      }
+    } finally {
+      abort.abort();
+      cli.stop();
+    }
+  }
+
+  onModelsChanged(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   async openSession(opts: SessionOptions): Promise<ProviderSession> {
