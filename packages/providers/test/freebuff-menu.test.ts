@@ -94,7 +94,8 @@ class FreebuffScreen {
               this.focus = (this.focus + 1) % (this.rows.length + 1);
               this.emit(this.stepFrame());
             } else if (data === "\r" && this.focus < this.rows.length) {
-              this.picked = this.rows[this.focus].name;
+              const row = this.rows[this.focus];
+              if (row) this.picked = row.name;
               this.emit(COMPOSER);
             }
           },
@@ -126,8 +127,10 @@ class FreebuffScreen {
     if (this.full || this.focus === this.rows.length || this.focus <= this.revealed) {
       return "";
     }
+    const row = this.rows[this.focus];
+    if (!row) return "";
     this.revealed = this.focus;
-    return card(this.rows[this.focus].name, this.rows[this.focus].chips, true).join("\n");
+    return card(row.name, row.chips, true).join("\n");
   }
 }
 

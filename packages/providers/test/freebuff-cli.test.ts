@@ -5,6 +5,7 @@ import type { AgentEvent, SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { FreebuffAdapter } from "../src/freebuff/adapter";
+import { FREEBUFF_CLI_TIMINGS } from "../src/freebuff/cli";
 import { adsOn } from "../src/freebuff/screen";
 import { Pacer } from "../src/util/pacer";
 import type { PtyModule } from "../src/util/pty";
@@ -62,7 +63,15 @@ function adapter(
     root: home,
     pty: () => pty,
     cli: { exe: "freebuff", home },
-    cliTimings: { readyMs: 300, settleMs: 5, ...cliTimings },
+    cliTimings: {
+      ...FREEBUFF_CLI_TIMINGS,
+      readyMs: 300,
+      settleMs: 5,
+      menuMs: 300,
+      pressMs: 5,
+      closeMs: 60,
+      ...cliTimings,
+    },
     timings: { pollMs: 10, cliSendMs: 300, ...timings },
     pace,
   });
