@@ -646,6 +646,26 @@ describe("estimated tokens from the transcript", () => {
     expect(after.totals.estimatedTokenTurns).toBe(1);
   });
 
+  it("marks a finished turn with no text done, so later starts skip it", () => {
+    const database = openDatabase(":memory:");
+    open.push(database);
+    const store = new EventStore(database.db);
+    const session = { ...sampleSession, provider: "capy", model: "particle/particle-1" };
+    store.append([{ type: "session.created", sessionId: "s1", payload: { session } }]);
+    const events: AgentEvent[] = [
+      { type: "thread.started", thread: { id: "t" } },
+      { type: "turn.started", threadId: "t", turnId: "u1" },
+      { type: "turn.completed", threadId: "t", turnId: "u1", stopReason: "end_turn" },
+    ];
+    store.append(events.map((e) => agentEventToNewEvent("s1", e)));
+    database.client.prepare("UPDATE usage_ledger SET tokens_estimated = 0").run();
+    expect(backfillEstimatedTokens(database.db)).toBe(0);
+    const row = database.client
+      .prepare("SELECT tokens_estimated FROM usage_ledger WHERE turn_id = 'u1'")
+      .get() as { tokens_estimated: number };
+    expect(row.tokens_estimated).toBe(1);
+  });
+
   it("backfills estimated tokens for past turns in the ledger", () => {
     const database = openDatabase(":memory:");
     open.push(database);

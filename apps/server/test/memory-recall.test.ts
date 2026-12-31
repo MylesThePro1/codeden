@@ -41,6 +41,7 @@ function addEntry(
     updatedAt: created,
     decidedAt: patch.state === "staged" ? null : created,
     ...patch,
+    skillPath: patch.skillPath ?? null,
   };
   env.env.store.append([
     { type: "memory.entry", sessionId: entry.sourceSessionId, payload: { entry } },

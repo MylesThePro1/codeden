@@ -169,6 +169,7 @@ export function backfillEstimatedTokens(db: Db): number {
             turnId: turns.id,
             threadId: turns.threadId,
             startedAt: turns.startedAt,
+            completedAt: turns.completedAt,
             data: items.data,
           })
           .from(turns)
@@ -181,6 +182,7 @@ export function backfillEstimatedTokens(db: Db): number {
           | {
               turnId: string;
               threadId: string;
+              completed: boolean;
               context: number;
               output: number;
               reasoning: number;
@@ -188,11 +190,15 @@ export function backfillEstimatedTokens(db: Db): number {
           | undefined;
         const finish = () => {
           if (!current) return;
-          const { turnId, threadId, context, output, reasoning } = current;
+          const { turnId, threadId, completed, context, output, reasoning } = current;
           const before = contextByThread.get(threadId) ?? 0;
           contextByThread.set(threadId, before + context);
           const updatedAt = targets.get(turnId);
-          if (updatedAt === undefined || (output === 0 && context === 0)) return;
+          if (updatedAt === undefined) return;
+          targets.delete(turnId);
+          // A finished turn with no text is marked done too, or every start reloads its session.
+          const empty = output === 0 && context === 0;
+          if (empty && !completed) return;
           tx.update(usageLedger)
             .set({
               inputTokens: before + context,
@@ -205,7 +211,7 @@ export function backfillEstimatedTokens(db: Db): number {
             })
             .where(and(eq(usageLedger.sessionId, sessionId), eq(usageLedger.turnId, turnId)))
             .run();
-          updated++;
+          if (!empty) updated++;
         };
         for (const row of rows) {
           if (current?.turnId !== row.turnId) {
@@ -213,6 +219,7 @@ export function backfillEstimatedTokens(db: Db): number {
             current = {
               turnId: row.turnId,
               threadId: row.threadId,
+              completed: row.completedAt !== null,
               context: 0,
               output: 0,
               reasoning: 0,
@@ -225,6 +232,15 @@ export function backfillEstimatedTokens(db: Db): number {
           current.reasoning += estimateTokens(text.reasoning);
         }
         finish();
+        // Ledger rows whose turn is gone can never be estimated.
+        const found = new Set(rows.map((r) => r.turnId));
+        for (const [turnId, updatedAt] of targets) {
+          if (found.has(turnId)) continue;
+          tx.update(usageLedger)
+            .set({ tokensEstimated: true, updatedAt })
+            .where(and(eq(usageLedger.sessionId, sessionId), eq(usageLedger.turnId, turnId)))
+            .run();
+        }
       }
       return updated;
     }),
