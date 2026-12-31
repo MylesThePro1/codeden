@@ -47,6 +47,23 @@ function ForkedFrom({ origin, className }: { origin: ForkOrigin; className?: str
   );
 }
 
+/** Link from a delegate-child session back to the session that delegated the work. */
+function DelegatedBy({ parentId, className }: { parentId: string; className?: string }) {
+  const source = useSession(parentId);
+  const title = source ? (source.title ?? source.purpose) : "another session";
+  return (
+    <Link
+      to="/sessions/$sessionId"
+      params={{ sessionId: parentId }}
+      title={`Delegated by ${title}`}
+      className={cn(fact, "hover:text-foreground", className)}
+    >
+      <Bot />
+      <span className="truncate">Delegated by {title}</span>
+    </Link>
+  );
+}
+
 /**
  * Where the session's workspace is, only when that is worth knowing: it runs somewhere other than
  * this computer, or its checkout is paused or was released.
@@ -87,6 +104,10 @@ export const ThreadHeader = memo(function ThreadHeader({
     Boolean(session.limited);
   const note = workspaceNote(session);
   const waiting = session.workspace?.waiting;
+  const delegateParentId =
+    session.startedBy?.kind === "agent"
+      ? (session.parentSessionId ?? session.startedBy.id ?? null)
+      : null;
   const title =
     session.role === "orchestrator"
       ? "Orchestrator"
@@ -184,6 +205,9 @@ export const ThreadHeader = memo(function ThreadHeader({
         <SessionGithubBadges session={session} className="inline-flex shrink-0" />
         {session.forkedFrom && (
           <ForkedFrom origin={session.forkedFrom} className="hidden @[52rem]:inline-flex" />
+        )}
+        {delegateParentId && (
+          <DelegatedBy parentId={delegateParentId} className="hidden @[52rem]:inline-flex" />
         )}
         {session.branch && (
           <span
