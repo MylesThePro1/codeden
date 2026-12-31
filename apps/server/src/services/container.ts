@@ -105,6 +105,7 @@ import { CirclesGuard } from "./sessions/circles-guard";
 import { crowdedMeter } from "./sessions/crowded";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
+import { HeldPathGuard } from "./sessions/held-path-guard";
 import { HooksLoop } from "./sessions/hooks-loop";
 import { issueTextFromDb } from "./sessions/issue-text";
 import { SessionLauncher } from "./sessions/launcher";
@@ -374,6 +375,8 @@ export interface AppServices {
   checksLoop: ChecksLoop;
   /** The circles guard: stops and redirects an agent turn that repeats failing commands or churns one file. */
   circlesGuard: CirclesGuard;
+  /** Held-path guard (#586): one advisory notice when a turn edits a path another live session holds. */
+  heldPathGuard: HeldPathGuard;
   /** Heavy-build slots per project and machine-wide (`build-lanes.ts`), shared with the factory. */
   buildLanes: BuildLanes;
   /** Event-driven project hooks after tool calls and turns (§9.1). */
@@ -1441,6 +1444,12 @@ export function createServices(opts: ServicesOptions): AppServices {
       hasPendingMessage: (id) => sessions.hasOutbox(id) || sessions.isDelivering(id),
       issueBody: (projectId, number) => github.data.issue(projectId, number)?.body ?? null,
       run: (id) => automations.runs.find(id),
+      log: opts.log,
+    }),
+    heldPathGuard: new HeldPathGuard({
+      store: opts.store,
+      repo: sessionRepo,
+      pathClaims,
       log: opts.log,
     }),
     buildLanes,
