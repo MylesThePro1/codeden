@@ -263,12 +263,12 @@ function reconcileRemote(
           `Updated the Azure DevOps remote of ${azureLabel(az)} to ${az.remoteUrl}`,
         );
       }
-      return keep("unchanged", `Connected to Azure DevOps ${azureLabel(az)} (read-only)`);
+      return keep("unchanged", `Connected to Azure DevOps ${azureLabel(az)}`);
     }
     return update(
       { ...rest, azureDevOps: az },
       "azure_connected",
-      `Connected to Azure DevOps ${azureLabel(az)} (read-only)`,
+      `Connected to Azure DevOps ${azureLabel(az)}`,
     );
   }
   if (project.azureDevOps) {

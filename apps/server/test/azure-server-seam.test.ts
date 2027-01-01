@@ -9,6 +9,7 @@ import {
   WorkQueueQuery,
 } from "@codeden/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { projectToRow, rowToProject } from "../src/db/rows";
 import { trackerKindOf } from "../src/services/factory/tracker-kind";
 import type { AzurePullRequestRaw } from "../src/services/forges/azure/rows";
 import { AzureDevOpsService } from "../src/services/forges/azure/service";
@@ -363,5 +364,28 @@ describe("Azure DevOps in the work queue and factory tracker status", () => {
     expect(trackerKindOf({ kind: "github" })).toBe("github");
     expect(trackerKindOf({ kind: "local" })).toBe("local");
     expect(trackerKindOf(base)).toBe("azure");
+  });
+});
+
+describe("Azure DevOps project persistence", () => {
+  it("round-trips the Azure remote through the project row", () => {
+    const remote = parseAzureDevOpsRemote(AZURE_ORIGIN);
+    const azure = Project.parse({
+      id: "p-az",
+      name: "Widgets",
+      slug: "widgets",
+      path: "C:/work/widgets",
+      kind: "local",
+      defaultBranch: "main",
+      defaultProvider: null,
+      autonomy: null,
+      timezone: null,
+      createdAt: ts,
+      updatedAt: ts,
+      archivedAt: null,
+      azureDevOps: remote,
+    });
+    const restored = rowToProject(projectToRow(azure));
+    expect(restored.kind === "local" ? restored.azureDevOps : undefined).toEqual(remote);
   });
 });

@@ -845,13 +845,17 @@ nullable `projects.tracker`) is still ahead. Azure work items now plug into that
   creates or updates the Azure PR, linking it on the session.
 - **Work queue and factory status**: Azure projects contribute their synced issues and PRs to
   the work queue and are labelled `azure`; the factory panel reports tracker `azure`. The
-  project kind itself still stays `local` with `azureDevOps` until the projection migration
-  lands.
+  Azure remote is stored in the existing project JSON column, so it survives restart without
+  a migration.
+- **Web write UI**: with an Azure PAT configured, PR rows open the same details dialog as
+  GitHub (files, checks, reviews and merge; conflicting Azure PRs disable merge with a pointer
+  to Azure DevOps). Bitbucket stays read-only. The project kind itself still stays `local`
+  with `azureDevOps` until the projection migration lands.
 
 #### Remaining capability gaps
 
-- No inline review threads; PR comments are not read as tracker commenters, and the PR write
-  routes have no web UI yet (the project view remains read-only for Azure).
+- No inline review threads; PR comments are not read as tracker commenters, and there is no
+  web UI yet for creating Azure PRs or posting PR/work-item comments (the agent tools do).
 - The factory and PR feedback stay GitHub-only; the project kind stays `local` until the
   tracker projection migration lands.
 - PR diffs have no patch text or per-file line counts because Azure's change listing does not
@@ -968,7 +972,7 @@ adding a second diagnostics surface.
 
 | Gap | Issue | Blocked by |
 |---|---|---|
-| Azure DevOps inline review threads, write UI, first-class project kind | [#265](https://github.com/MylesThePro1/codeden/issues/265) | tracker projection migration for a first-class project |
+| Azure DevOps inline review threads, PR/comment creation UI, first-class project kind | [#265](https://github.com/MylesThePro1/codeden/issues/265) | tracker projection migration for a first-class project |
 | Session pin/snooze | [#266](https://github.com/MylesThePro1/codeden/issues/266) | none |
 | Messaging bridge | [#272](https://github.com/MylesThePro1/codeden/issues/272) | #176 done; notices shipped, chat-side buttons and inbound in the owner's bot |
 | SSH runner transport | [#276](https://github.com/MylesThePro1/codeden/issues/276) | none |

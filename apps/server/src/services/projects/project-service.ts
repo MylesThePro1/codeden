@@ -464,6 +464,9 @@ export class ProjectService {
     // The remote is on one of the user's own Gitea servers (a configured host or CLI login):
     // treat it as that project's forge, the same way a GitHub origin connects on its own.
     if (detected.gitea) return { ...base, kind: "github", github: detected.gitea };
+    if (detected.forge?.kind === "azure_devops") {
+      return { ...base, kind: "local", azureDevOps: detected.forge };
+    }
     return { ...base, kind: "local" };
   }
 
