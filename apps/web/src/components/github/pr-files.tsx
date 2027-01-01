@@ -1,4 +1,9 @@
-import type { GithubPrDetails, GithubPrDiffFile, GithubPrFile } from "@codeden/contracts";
+import type {
+  ForgeKind,
+  GithubPrDetails,
+  GithubPrDiffFile,
+  GithubPrFile,
+} from "@codeden/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, ExternalLink, FileCode2 } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
@@ -16,21 +21,33 @@ import { useResolvedTheme } from "@/stores/theme";
 /** "Expand all" renders every diff at once, so it is offered up to this many files. */
 const EXPAND_ALL_MAX = 100;
 
-/** The PR's "Files changed" page on GitHub. */
-function filesUrl(pr: GithubPrDetails): string {
-  return `${pr.url}/files`;
+function forgeName(forge: ForgeKind): string {
+  return forge === "azure_devops" ? "Azure DevOps" : "GitHub";
 }
 
-function OpenOnGithub({ pr, label = "Open on GitHub" }: { pr: GithubPrDetails; label?: string }) {
+/** The PR's "Files changed" page on GitHub, or the PR on Azure DevOps. */
+function filesUrl(pr: GithubPrDetails, forge: ForgeKind): string {
+  return forge === "azure_devops" ? pr.url : `${pr.url}/files`;
+}
+
+function OpenOnGithub({
+  pr,
+  forge,
+  label,
+}: {
+  pr: GithubPrDetails;
+  forge: ForgeKind;
+  label?: string;
+}) {
   if (pr.local) return null;
   return (
     <Button
       variant="link"
       size="xs"
       className="h-auto px-0 text-2xs"
-      onClick={() => platform.openExternal(filesUrl(pr))}
+      onClick={() => platform.openExternal(filesUrl(pr, forge))}
     >
-      {label} <ExternalLink className="size-3" />
+      {label ?? `Open on ${forgeName(forge)}`} <ExternalLink className="size-3" />
     </Button>
   );
 }
@@ -67,10 +84,12 @@ export function PrFiles({
   pr,
   open,
   onToggle,
+  forge = "github",
 }: {
   pr: GithubPrDetails;
   open: ReadonlySet<string>;
   onToggle: (path: string) => void;
+  forge?: ForgeKind;
 }) {
   const client = useClient();
   const diff = useQuery({
@@ -100,7 +119,7 @@ export function PrFiles({
                   ) : diff.error ? (
                     <p className="px-3 py-2 text-xs text-status-failed">{diff.error.message}</p>
                   ) : (
-                    <FileDiffBody pr={pr} file={f} diff={byPath.get(f.path)} />
+                    <FileDiffBody pr={pr} file={f} diff={byPath.get(f.path)} forge={forge} />
                   )}
                 </div>
               )}
@@ -113,8 +132,8 @@ export function PrFiles({
       </div>
       {truncated && (
         <p className="flex flex-wrap items-center gap-x-2 text-2xs text-muted-foreground">
-          GitHub lists the first {pr.files.length} of {pr.changedFiles} files.
-          <OpenOnGithub pr={pr} label="See the rest on GitHub" />
+          {forgeName(forge)} lists the first {pr.files.length} of {pr.changedFiles} files.
+          <OpenOnGithub pr={pr} forge={forge} label={`See the rest on ${forgeName(forge)}`} />
         </p>
       )}
     </div>
@@ -162,10 +181,12 @@ function FileDiffBody({
   pr,
   file,
   diff,
+  forge,
 }: {
   pr: GithubPrDetails;
   file: GithubPrFile;
   diff: GithubPrDiffFile | undefined;
+  forge: ForgeKind;
 }) {
   const theme = useResolvedTheme();
   const syntax = useDiffThemes();
@@ -177,7 +198,7 @@ function FileDiffBody({
         fallback={
           <DiffNote>
             Couldn't render this file's diff.
-            <OpenOnGithub pr={pr} />
+            <OpenOnGithub pr={pr} forge={forge} />
           </DiffNote>
         }
       >
@@ -199,11 +220,11 @@ function FileDiffBody({
     ? "This file is no longer in the pull request's latest diff."
     : file.status === "renamed" && file.additions + file.deletions === 0
       ? "Renamed without content changes."
-      : "GitHub shows no diff for this file (binary, empty or too large).";
+      : `${forgeName(forge)} shows no diff for this file (binary, empty or too large).`;
   return (
     <DiffNote>
       {message}
-      {diff && <OpenOnGithub pr={pr} />}
+      {diff && <OpenOnGithub pr={pr} forge={forge} />}
     </DiffNote>
   );
 }

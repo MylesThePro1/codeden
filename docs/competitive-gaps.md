@@ -804,10 +804,12 @@ nullable `projects.tracker`) is still ahead. Azure work items now plug into that
 - **Background sync and projection** (`apps/server/src/services/forges/azure/sync.ts`):
   Azure projects sync on the same schedule and pacing as GitHub, projecting PRs, work items
   and bounded changes into the shared tables so the data survives restart.
-- **Read-only web projection** (`apps/web/src/components/github/project-github.tsx`,
+- **Web projection** (`apps/web/src/components/github/project-github.tsx`,
   `apps/server/src/services/github/github-service.ts`): a local project with an Azure
-  `origin` shows its synced work items and pull requests read-only, with the Azure repository
-  named in the project header.
+  `origin` shows its synced work items and pull requests, with the Azure repository named in
+  the project header. When the Azure PAT is configured, PR rows open the shared details dialog
+  (files, checks, reviews and merge); without one the synced items stay visible with a
+  connection notice, and Bitbucket stays read-only.
 - **Pull-request writes** (`service.ts`, `routes/forges.ts`): create a PR, list and post PR
   comments, and complete a PR (plain JSON PATCH with `lastMergeSourceCommit` and
   `completionOptions`); branch refs are normalized to `refs/heads/...`.
