@@ -14,6 +14,12 @@ export const finish = defineTool({
     summary: z.string().min(1).max(4_000).describe("What was done, in a few sentences"),
   }),
   handler: async (input, { services, sessionId }) => {
+    // The done gate (#577): a done claim missing evidence is not recorded; the agent is told what.
+    const refusal = await services.doneGate.finish(sessionId, {
+      outcome: input.outcome,
+      tests: input.tests,
+    });
+    if (refusal) return refusal;
     const result = { ...input, at: new Date().toISOString() };
     services.sessionRepo.update(sessionId, (s) => ({ ...s, result }));
     return "Result recorded.";
