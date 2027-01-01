@@ -44,6 +44,7 @@ import { isRemoteRequest, loopbackOrigins, securityMiddleware } from "./security
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
+import { yieldToEventLoop } from "./services/maintenance/cooperative";
 import { RequestPace } from "./services/maintenance/request-pace";
 import { routerRuntime } from "./services/routers/router-service";
 import { SearchBackfill } from "./services/search/backfill";
@@ -315,6 +316,9 @@ async function startOwnedServer(
     connectTimeoutMs: opts.sandboxConnectTimeoutMs,
     log,
   });
+  // Starting a big home is a lot of synchronous work: yield between the stages so timers,
+  // health checks and whatever else was already scheduled still run (#640).
+  await yieldToEventLoop();
   const services = createServices({
     db: database.db,
     store,
@@ -370,6 +374,7 @@ async function startOwnedServer(
     },
     log,
   });
+  await yieldToEventLoop();
   // Find out early whether `generate_image` can be offered to agents.
   void services.images.refresh();
   services.lifecycle.start();
@@ -420,6 +425,7 @@ async function startOwnedServer(
     hub.broadcastBrowser(sessionId, acting),
   );
   services.updates.start();
+  await yieldToEventLoop();
 
   let baseOrigins = new Set<string>();
   const app = new Hono();

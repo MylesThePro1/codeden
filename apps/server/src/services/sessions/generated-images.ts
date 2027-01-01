@@ -8,12 +8,13 @@ import {
   type RawEventEnvelope,
 } from "@codeden/contracts";
 import { imageInfo, platformPath } from "@codeden/providers";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { items } from "../../db/schema";
 import type { EventStore } from "../../events/store";
 import { type ArtifactService, MAX_ATTACHMENT_BYTES, sharedArtifactNotice } from "../artifacts";
 import { errorMessage } from "../errors";
+import { ITEMS_SCAN_CHUNK, yieldToEventLoop } from "../maintenance/cooperative";
 import { isRemoteRunner, type RunnerDeps, type RunnerPort, runnerForSession } from "../runner-port";
 import { RunnerWorkspaceFs } from "../workspace-fs/runner";
 import type { SessionRepo } from "./repo";
@@ -75,27 +76,37 @@ export class GeneratedImages {
     }
   }
 
-  /** Finished tool calls with images that have no notice yet. */
+  /** Finished tool calls with images that have no notice yet, scanned in rowid chunks (#640). */
   private async recover(): Promise<void> {
-    const rows = this.deps.db
-      .select({
-        sessionId: items.sessionId,
-        threadId: items.threadId,
-        turnId: items.turnId,
-        item: items.data,
-      })
-      .from(items)
-      .where(
-        and(
-          eq(items.kind, "tool_call"),
-          eq(items.status, "completed"),
-          sql`json_extract(${items.data}, '$.generatedImages') is not null`,
-        ),
-      )
-      .all();
-    for (const row of rows) {
-      const { sessionId, ...event } = row;
-      await this.post(sessionId, { type: "item.completed", ...event });
+    const c = this.deps.db.$client;
+    const maxRow =
+      (c.prepare("SELECT max(rowid) AS m FROM items").get() as { m: number | null }).m ?? 0;
+    const scan = c.prepare(
+      `SELECT session_id AS sessionId, thread_id AS threadId, turn_id AS turnId, data
+         FROM items
+        WHERE rowid > ? AND rowid <= ?
+          AND kind = 'tool_call' AND status = 'completed'
+          AND json_extract(data, '$.generatedImages') IS NOT NULL
+        ORDER BY rowid`,
+    );
+    for (let after = 0; after < maxRow; after += ITEMS_SCAN_CHUNK) {
+      const rows = scan.all(after, Math.min(after + ITEMS_SCAN_CHUNK, maxRow)) as Array<{
+        sessionId: string;
+        threadId: string;
+        turnId: string;
+        data: string;
+      }>;
+      for (const row of rows) {
+        const item = JSON.parse(row.data) as Item;
+        if (!hasImages(item)) continue;
+        await this.post(row.sessionId, {
+          type: "item.completed",
+          threadId: row.threadId,
+          turnId: row.turnId,
+          item,
+        });
+      }
+      await yieldToEventLoop();
     }
   }
 

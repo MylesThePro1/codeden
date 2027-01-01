@@ -22,7 +22,8 @@ export class RequestPace {
 
   constructor(opts: RequestPaceOptions = {}) {
     this.quietMs = opts.quietMs ?? 25;
-    this.maxWaitMs = opts.maxWaitMs ?? 750;
+    // Default stays below the 250 ms health budget: a busy request still gets progress (#640).
+    this.maxWaitMs = opts.maxWaitMs ?? 250;
     this.pollMs = opts.pollMs ?? 5;
     this.now = opts.now ?? Date.now;
   }

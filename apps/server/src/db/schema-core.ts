@@ -254,6 +254,9 @@ export const items = sqliteTable(
     index("items_thread").on(t.sessionId, t.threadId, t.position),
     // A transcript page reads a few turns' items, not a whole thread's (#27).
     index("items_turn").on(t.sessionId, t.threadId, t.turnId),
+    // Startup leftover checks and the background token estimate seek instead of scanning (#640).
+    index("items_kind_status").on(t.kind, t.status),
+    index("items_session_turn_position").on(t.sessionId, t.turnId, t.position, t.id),
   ],
 );
 

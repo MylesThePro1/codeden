@@ -6,6 +6,7 @@ import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { itemSearchBackfill } from "../../db/schema-search";
 import type { Tx } from "../../events/projection-db";
+import { ITEMS_SCAN_CHUNK, yieldToEventLoop } from "../maintenance/cooperative";
 import type { RequestPace } from "../maintenance/request-pace";
 import { indexItem } from "./index-writer";
 import { indexedText } from "./item-text";
@@ -105,8 +106,11 @@ export class SearchBackfill {
   async run(): Promise<void> {
     const log = this.opts.log ?? (() => {});
     const now = this.opts.now ?? Date.now;
-    const total = this.pending();
-    if (total === 0) return;
+    // Let the startup path return before counting and indexing (#640).
+    await yieldToEventLoop();
+    if (this.stopped) return;
+    const total = await this.countPending();
+    if (this.stopped || total === 0) return;
     log(`search: indexing ${total} transcript items in the background`);
     const started = now();
     let lastLog = started;
@@ -140,8 +144,29 @@ export class SearchBackfill {
         lastLog = now();
         log(`search: indexed ${Math.min(read, total)} of ${total} transcript items`);
       }
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await yieldToEventLoop();
     }
+  }
+
+  /**
+   * `pending()` without holding the event loop: a huge items table is counted in rowid ranges
+   * between yields (#640).
+   */
+  private async countPending(): Promise<number> {
+    const c = this.db.$client;
+    const maxRow =
+      (c.prepare("SELECT max(rowid) AS m FROM items").get() as { m: number | null }).m ?? 0;
+    const from = resumePoint(this.db);
+    if (maxRow <= from) return 0;
+    const count = c.prepare("SELECT count(*) AS n FROM items WHERE rowid > ? AND rowid <= ?");
+    let total = 0;
+    for (let after = from; after < maxRow; after += ITEMS_SCAN_CHUNK) {
+      if (this.stopped) return total;
+      const upto = Math.min(after + ITEMS_SCAN_CHUNK, maxRow);
+      total += (count.get(after, upto) as { n: number }).n;
+      await yieldToEventLoop();
+    }
+    return total;
   }
 
   /**
