@@ -1,4 +1,5 @@
 import {
+  AcpRegistryResponse,
   AndroidToolchainResponse,
   AnswerInboxResponse,
   ArchivedSessionsPage,
@@ -140,6 +141,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
   return {
     kind: "http",
     getSnapshot: () => get("/snapshot", (v) => Snapshot.parse(v)),
+    getAcpRegistry: () => get("/acp-registry", (v) => AcpRegistryResponse.parse(v)),
     getSessionSnapshot: (id, query = {}) => {
       const params = new URLSearchParams();
       if (query.turns !== undefined) params.set("turns", String(query.turns));

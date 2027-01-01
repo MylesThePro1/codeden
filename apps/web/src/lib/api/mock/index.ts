@@ -109,6 +109,21 @@ export function createMockClient(opts: MockClientOptions = {}): CodeDenClient {
   const client: CodeDenClient = {
     kind: "mock",
     getSnapshot: () => delay(world.snapshot, 150),
+    getAcpRegistry: () =>
+      delay({
+        agents: [
+          {
+            id: "auggie",
+            name: "Auggie CLI",
+            version: "1.3.1",
+            description: "An ACP agent from the registry",
+            license: "proprietary",
+            command: "npx",
+            args: ["-y", "@augmentcode/auggie@1.3.1", "--acp"],
+            distribution: "npx" as const,
+          },
+        ],
+      }),
     // The mock's sessions are short: it always answers with the whole session.
     getSessionSnapshot: (id) => delay(world.sessionSnapshot(id), 120),
     searchTranscripts: (req) => delay(mockSearch(world, req), 150),
