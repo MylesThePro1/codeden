@@ -6,6 +6,28 @@ All notable changes to CodeDen are documented here. The format follows [Keep a C
 
 The notes for the next release are in [`changes/`](changes/README.md), one file per change. The release moves them into a version section here.
 
+## [0.18.0] - 2026-12-28
+
+### Added
+
+- **You can see that it is working.** From the moment you send something in the Den until you have your answer, a small board of lamps above the field shows what is being done ("Reading vision.md", "Running npm test") and for how long. In between it says what your agents are on.
+- **Point at a piece of work and see its phase.** Plan, Build, Review and Merge stand under its title, with the one it is in lit.
+- **Work in progress is easy to tell.** In Lights out, a steady blue light stays under every block an agent is working on, however long a build takes. The other worlds got a sign of their own.
+
+### Changed
+
+- **Lights out looks as good in software factory mode as in the dark.** Warm work lamps hang in the hall and throw pools of light, with real darkness between them, instead of a grey haze over everything.
+- **Every project in the Den has its own conversation.** You now talk to the project manager of the project on screen instead of the orchestrator, so news, questions and answers of one project no longer turn up in another. What you were typing waits in its own project. **All factories** still talks to the orchestrator.
+- **New project asks two things and gets going.** What would you like to build, and what shall we call it? From then on you talk to the new project's own manager, who sets it up with you. Until its factory is on, it stands in the menu as **Being set up**.
+
+### Fixed
+
+- **Lights out stays sharp.** The picture could turn coarse and pixelated after a while, even on a fast graphics card, and stayed that way. It now goes by what the card really needs, gets sharp again by itself, and is finer than before on a card with room to spare.
+- **Stop only ever stops the project you see.** A question about stopping one project, left open while you went to another, could stop that one instead.
+- **Blocks keep their place in Lights out.** After you went to another project and back, or to another tab, a block that was being worked on could stand somewhere else, without its shape or its light.
+- **No more waiting for nothing in the Den.** What you type while your project manager waits for an answer is now that answer, instead of hanging behind the question. A turn that was stopped, or ended without a word, says so, and a message that was never read comes back to you.
+- **Replies stay until you have read them.** In Exposure and The sentence, an open question or a glance at another tab could take a reply away too soon.
+
 ## [0.17.2] - 2026-12-27
 
 ### Added

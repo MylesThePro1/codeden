@@ -53,7 +53,7 @@ function trailOf(w: FactoryWorkItem, dayStart: number, now: number): DenStay[] {
 export function mockDenApi(
   world: MockWorld,
   factory: FactoryApi,
-): Pick<CodeDenClient, "getDen" | "stopDen" | "resumeDen"> {
+): Pick<CodeDenClient, "getDen" | "newDenProject" | "stopDen" | "resumeDen"> {
   /** The projects the Den's stop stopped (`FactoryLoop.stoppedInDen`). */
   const stoppedHere = new Set<string>();
   const factoryProjects = () =>
@@ -107,6 +107,9 @@ export function mockDenApi(
   };
 
   return {
+    async newDenProject() {
+      throw new Error("The mock server makes no projects.");
+    },
     async getDen() {
       const now = Date.now();
       const dayStart = new Date(now).setHours(0, 0, 0, 0);

@@ -13,6 +13,8 @@ export class AskQueue {
   private settling = new Set<string>();
   /** Put off by the person, and until when. */
   private later = new Map<string, number>();
+  /** The one that was asked for (`want`). */
+  wanted: string | null = null;
   /** Since when something waits that nothing says more about. */
   private unsure = new Map<string, number>();
 
@@ -46,12 +48,13 @@ export class AskQueue {
   }
 
   /**
-   * The next thing to ask: what the orchestrator itself asks first, because the person is talking to
-   * it, and then the oldest. With others behind it, it can be put off, so none is held up.
+   * The next thing to ask: what the person wants to see now, then what whoever they talk to asks, and
+   * then the oldest. With others behind it, it can be put off, so none is held up.
    */
   next(now: number): LiveNeed | undefined {
     const due = this.waiting.filter((n) => !n.loading && (this.later.get(n.id) ?? 0) < now);
-    const next = due.find((n) => n.asker === null) ?? due[0];
+    const next =
+      due.find((n) => n.id === this.wanted) ?? due.find((n) => n.asker === null) ?? due[0];
     return next && this.offered(next, due.length > 1);
   }
 
@@ -78,5 +81,12 @@ export class AskQueue {
 
   putOff(id: string, now: number): void {
     this.later.set(id, now + LATER_MS);
+    if (this.wanted === id) this.wanted = null;
+  }
+
+  /** The person wants to see this one now. */
+  want(id: string): void {
+    this.later.delete(id);
+    this.wanted = id;
   }
 }

@@ -30,6 +30,8 @@ interface Shown {
   body: NonNullable<Page["body"]> | null;
   isLogOpen: boolean;
   messages: DenMessage[];
+  /** Whom they are with. */
+  partner: string;
   /** How many of them the open conversation shows, counted from the last. */
   count: number;
   /** Changes with every message, whose fields change in place. */
@@ -63,6 +65,7 @@ export function createReader({
     body: null,
     isLogOpen: false,
     messages: engine.state.messages,
+    partner: engine.state.partner,
     count: PAGE,
     turn: 0,
   };
@@ -78,7 +81,10 @@ export function createReader({
       return () => listeners.delete(listen);
     },
   };
-  const refresh = () => update({ messages: engine.state.messages, turn: shown.turn + 1 });
+  const refresh = () => {
+    const { messages, partner } = engine.state;
+    update({ messages, partner, turn: shown.turn + 1 });
+  };
   const offs = [
     engine.on("message", refresh),
     engine.on("said", refresh),
@@ -164,11 +170,11 @@ function Earlier({
   choose: Choose;
   openLink: OpenLink;
 }) {
-  const { isLogOpen, messages, count } = shown;
+  const { isLogOpen, messages, count, partner } = shown;
   const complete = messages.filter((message) => !message.streaming && message.text);
   return complete.slice(isLogOpen ? -count : -SPOKEN).map((message) => (
     <article key={message.id} data-from={message.from}>
-      <span className="sr-only">{message.from === "you" ? "You said:" : "The orchestrator:"}</span>
+      <span className="sr-only">{speakerOf(message, partner)}</span>
       {isLogOpen && message.links && message.markdown === undefined ? (
         <Linked message={message} openLink={openLink} />
       ) : isLogOpen ? (
@@ -182,6 +188,12 @@ function Earlier({
       )}
     </article>
   ));
+}
+
+/** Who says it, for those who don't see whose voice it is set in. */
+function speakerOf({ from, markdown }: DenMessage, partner: string): string {
+  if (from === "you") return "You said:";
+  return markdown === undefined ? "The Den:" : `${partner[0]?.toUpperCase()}${partner.slice(1)}:`;
 }
 
 /** What CodeDen says itself, with the way on in its words. */

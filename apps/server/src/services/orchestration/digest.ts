@@ -213,42 +213,34 @@ function clock(now: number, timeZone: string): string {
   return `at="${at.toISOString()}" tz="${timeZone}" local="${localDateTime(at, timeZone)}"`;
 }
 
-/** The PM's digest for its project; `timeZone` is the user's IANA timezone. */
+/** Said to the PM of a project that was started in the Den until its factory is on. */
+const SETTING_UP =
+  "The user started this project in the Den, a view where they see only their conversation with you: nobody else sets it up. Its folder is there, and nothing is in it yet. Take them from what it should be to its first change yourself, as factory_guide `setup` describes (from its step 2 on), one question at a time.";
+
+/**
+ * The PM's digest for its project; `timeZone` is the user's IANA timezone. `isNew`: it was started
+ * in the Den and is still being set up.
+ */
 export function renderProjectDigest(
   s: ProjectStatus,
   now = Date.now(),
   timeZone = machineTimezone(),
+  isNew = false,
 ): string {
   return block(
     `<codeden_status project=${quote(neutralizeTags(s.project.name))} mode="${s.project.mode}" ${clock(now, timeZone)}>`,
     "</codeden_status>",
-    projectLines(s, now),
+    [...(isNew ? [SETTING_UP] : []), ...projectLines(s, now)],
   );
 }
 
-/** What the person has in front of them in the Den: one project, or one that is only being set up. */
-export interface ShownInDen {
-  projectId: string | null;
-  isNew: boolean;
-}
-
-/** The orchestrator's digest: every project rolled up. `shown`: what the person looks at. */
+/** The orchestrator's digest: every project rolled up. */
 export function renderOverviewDigest(
   o: Overview,
   now = Date.now(),
   timeZone = machineTimezone(),
-  shown: ShownInDen = { projectId: null, isNew: false },
 ): string {
   const lines: string[] = [];
-  const open = o.projects.find((p) => p.project.id === shown.projectId)?.project;
-  if (shown.isNew)
-    lines.push(
-      "The user pressed New project: what they write is about a project that is only being set up, from what it should be to its first change (factory_guide `setup`). Leave the projects below out of it, besides the one you create for this, unless they bring one up.",
-    );
-  else if (open)
-    lines.push(
-      `The user has ${quote(neutralizeTags(open.name))} (${open.id}) open: what they ask without naming another project, or a new one, is about it.`,
-    );
   if (o.projects.length === 0) lines.push("No projects yet.");
   for (const p of o.projects) {
     lines.push(`## ${p.project.name} (${p.project.id})`);

@@ -6,8 +6,9 @@ import { FactoryNeedKind } from "./factory-needs-you";
 import { DiscoveryArea, PipelineStep, WorkType } from "./factory-pipeline";
 
 /**
- * The Den (§13): the full-screen view for people who run factories. You talk to the orchestrator,
- * and every factory project's work is drawn around that conversation as one of several worlds.
+ * The Den (§13): the full-screen view for people who run factories. You talk to a project's
+ * manager, or to the orchestrator about all of them, and the factories' work is drawn around that
+ * conversation as one of several worlds.
  * It reads `GET /api/den`, which combines every factory project, so the view never assembles
  * them itself.
  */
@@ -132,6 +133,14 @@ export const DenStopResult = z.object({
 });
 export type DenStopResult = z.infer<typeof DenStopResult>;
 
+/** `POST /api/den/projects`: a new app of that name, in a folder of its own. */
+export const DenNewProjectRequest = z.object({ name: z.string().trim().min(1).max(100) });
+export type DenNewProjectRequest = z.infer<typeof DenNewProjectRequest>;
+
+/** What `POST /api/den/projects` made. */
+export const DenNewProjectResult = z.object({ id: Id, name: z.string() });
+export type DenNewProjectResult = z.infer<typeof DenNewProjectResult>;
+
 /** `POST /api/den/resume`: the same, for one project or all of them. */
 export const DenResumeRequest = z.object({ projectId: Id.optional() });
 export type DenResumeRequest = z.infer<typeof DenResumeRequest>;
@@ -161,5 +170,10 @@ export const DenSettings = z.object({
   invitedAt: Timestamp.nullable().default(null),
   /** When the short introduction inside the Den was finished or closed. */
   introducedAt: Timestamp.nullable().default(null),
+  /**
+   * Projects that were started in the Den and are no factory yet: it shows them as well, with
+   * their project manager, who sets them up. The latest last.
+   */
+  settingUp: z.array(Id).default([]),
 });
 export type DenSettings = z.infer<typeof DenSettings>;

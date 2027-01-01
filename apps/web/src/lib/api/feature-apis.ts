@@ -70,7 +70,6 @@ import type {
   ProjectGroupStatus,
   ProjectGroupsResponse,
   ProjectStatus,
-  RoleMessageRequestInit,
   RoleMessageResponse,
   RouterCreateInput,
   RouterListResponse,
@@ -282,16 +281,12 @@ export type OrchestrationRole = "orchestrator" | "pm";
 export interface OrchestrationApi {
   /** Create the role session if it does not exist yet (the PM needs `projectId`). */
   ensure(role: OrchestrationRole, projectId: string | null): Promise<Session | null>;
-  /**
-   * Send to the orchestrator or a project's PM; creates the session on first use. `shown`: what the
-   * person has open in the Den, which the orchestrator is told.
-   */
+  /** Send to the orchestrator or a project's PM; creates the session on first use. */
   send(
     role: OrchestrationRole,
     projectId: string | null,
     input: UserInputInit,
     whenBusy?: "queue" | "steer" | "reject",
-    shown?: Pick<RoleMessageRequestInit, "about" | "newProject">,
   ): Promise<RoleMessageResponse>;
   /**
    * "Start fresh": archive the role session `sessionId` (read-only, kept) and start a new one on

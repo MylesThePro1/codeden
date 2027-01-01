@@ -91,8 +91,9 @@ export function createDemoEngine({
 
   /** What each turn ends with: whether someone speaks, and telling whoever renders. */
   function settle(): void {
-    const speaks = state.speaking !== day.speaking;
+    const speaks = state.speaking !== day.speaking || state.doing !== day.doing;
     state.speaking = day.speaking;
+    state.doing = day.doing;
     if (emitter.takeDirty() || speaks) emitter.changed();
   }
 
@@ -192,6 +193,7 @@ export function createDemoEngine({
     });
     scene = to;
     state.speaking = day.speaking;
+    state.doing = day.doing;
     emitter.emit("reset", {});
     settle();
   }
@@ -303,6 +305,8 @@ export function createDemoEngine({
       settle();
     },
     loadEarlier() {},
+    // The story asks one thing at a time, and it is on screen.
+    recall() {},
     askStop() {
       day.inCharge = "you";
       askWhichStop(day);

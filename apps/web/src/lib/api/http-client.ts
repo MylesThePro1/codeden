@@ -11,6 +11,7 @@ import {
   CreateProjectResponse,
   DailyControlSummary,
   DelegateChild,
+  DenNewProjectResult,
   DenResumeResult,
   DenSnapshot,
   DenStopResult,
@@ -151,11 +152,13 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
       return get(`/sessions/${enc(id)}/snapshot${qs}`, (v) => SessionSnapshot.parse(v));
     },
     getDen: () => get("/den", (v) => DenSnapshot.parse(v)),
+    newDenProject: (name) => post("/den/projects", { name }, (v) => DenNewProjectResult.parse(v)),
     stopDen: (mode, projectId) =>
       post("/den/stop", { mode, projectId }, (v) => DenStopResult.parse(v)),
     resumeDen: (projectId) => post("/den/resume", { projectId }, (v) => DenResumeResult.parse(v)),
     subscribe: (fromSeq, onMessage) => socket.subscribe(fromSeq, onMessage),
     watchSession: (id, fromSeq, onMessage) => socket.watch(id, fromSeq, onMessage),
+    watchActivity: (sessionIds, onActs) => socket.watchActivity(sessionIds, onActs),
     onConnectionChange: (listener) => socket.onState(listener),
 
     getSessionDetail: (id) => get(`/sessions/${enc(id)}`, (v) => SessionDetail.parse(v)),

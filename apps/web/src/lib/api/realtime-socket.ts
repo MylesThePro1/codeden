@@ -1,23 +1,8 @@
-import { type UiClientMessage, UiServerMessage } from "@codeden/contracts";
+import { type AgentAct, type UiClientMessage, UiServerMessage } from "@codeden/contracts";
+import { onPageHidden, pageHidden } from "../page-hidden";
 import type { TranscriptWatchMessage } from "./client";
 
 export type ConnectionState = "connecting" | "open" | "closed";
-
-/**
- * How long a socket may sit open without the server's `hello` before it is closed and retried.
- * The server greets on open, so anything longer means the greeting was lost or the peer is not
- * this server; without the timeout the UI waits in "connecting" for ever.
- */
-export const REALTIME_HELLO_TIMEOUT_MS = 10_000;
-
-/**
- * Post-`hello` heartbeat (#65): while subscribed or watching, ping this often (the server
- * answers `pong`); a ping with no `pong` within the pong timeout means a half-open
- * connection the peer never closes, so the socket is closed and the existing backoff
- * reconnect + resubscribe runs.
- */
-export const REALTIME_PING_INTERVAL_MS = 25_000;
-export const REALTIME_PONG_TIMEOUT_MS = 10_000;
 
 interface Subscription {
   seq: number;
@@ -29,26 +14,46 @@ interface Watch {
   listeners: Set<(msg: TranscriptWatchMessage) => void>;
 }
 
+interface Follower {
+  sessionIds: ReadonlySet<string>;
+  onActs: (acts: readonly AgentAct[]) => void;
+}
+
+const FIRST_DELAY_MS = 500;
+const MAX_DELAY_MS = 10_000;
+/** After this long without a word from the server it is asked whether it is still there. */
+const QUIET_MS = 15_000;
+/** It has this long to answer: a computer full of agents can keep it waiting. */
+const ANSWER_MS = 20_000;
+/** And this long when somebody has just come back, and looks at what may be old. */
+const ANSWER_SOON_MS = 5_000;
+
 /**
  * The UI WebSocket (`/ws`, §6). One socket carries the global domain stream (`subscribe`,
- * agent events off) and per-session transcript watches (`watch_session`). It reconnects with
- * backoff and resumes from the highest seq seen on every stream.
+ * agent events off), per-session transcript watches (`watch_session`) and what the agents of
+ * other sessions do (`watch_activity`). It reconnects with backoff, and at once when the page is
+ * shown or the network is back, and resumes from the highest seq seen on every stream. A
+ * connection can be gone without the browser noticing (a computer that slept, another network),
+ * so a quiet one is asked.
  */
 export class RealtimeSocket {
   private ws: WebSocket | undefined;
   private subscription: Subscription | undefined;
   private readonly watches = new Map<string, Watch>();
+  private readonly followers = new Set<Follower>();
   private readonly stateListeners = new Set<(s: ConnectionState) => void>();
   private state: ConnectionState = "closed";
-  private delay = 500;
+  private delay = FIRST_DELAY_MS;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private helloTimer: ReturnType<typeof setTimeout> | undefined;
-  private pingTimer: ReturnType<typeof setInterval> | undefined;
-  private pongTimer: ReturnType<typeof setTimeout> | undefined;
-  private pingSeq = 0;
-  private awaitingPong: string | undefined;
+  /** Until the server is asked whether it is there, or until it should have said something. */
+  private quiet: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(private readonly url: string) {}
+  constructor(private readonly url: string) {
+    onPageHidden(() => {
+      if (!pageHidden()) this.lookAgain();
+    });
+    window.addEventListener("online", () => this.lookAgain());
+  }
 
   subscribe(fromSeq: number, listener: (msg: UiServerMessage) => void): () => void {
     const sub: Subscription = { seq: fromSeq, listener };
@@ -90,6 +95,19 @@ export class RealtimeSocket {
     };
   }
 
+  /** The server follows one set of sessions for the whole page: everybody's together. */
+  watchActivity(sessionIds: readonly string[], onActs: Follower["onActs"]): () => void {
+    const follower: Follower = { sessionIds: new Set(sessionIds), onActs };
+    this.followers.add(follower);
+    this.ensureOpen();
+    this.sendFollowed();
+    return () => {
+      if (!this.followers.delete(follower)) return;
+      this.sendFollowed();
+      this.closeIfIdle();
+    };
+  }
+
   onState(listener: (s: ConnectionState) => void): () => void {
     this.stateListeners.add(listener);
     listener(this.state);
@@ -102,6 +120,10 @@ export class RealtimeSocket {
     for (const l of this.stateListeners) l(state);
   }
 
+  private get isWanted(): boolean {
+    return this.subscription !== undefined || this.watches.size > 0 || this.followers.size > 0;
+  }
+
   private ensureOpen(): void {
     if (this.ws || this.timer) return;
     this.connect();
@@ -112,31 +134,65 @@ export class RealtimeSocket {
     this.setState("connecting");
     const ws = new WebSocket(this.url);
     this.ws = ws;
+    this.expectWord(ws, ANSWER_MS);
     ws.onopen = () => {
-      this.delay = 500;
+      this.delay = FIRST_DELAY_MS;
       this.sendSubscribe();
       for (const [sessionId, w] of this.watches) {
         this.send({ type: "watch_session", sessionId, fromSeq: w.seq });
       }
-      clearTimeout(this.helloTimer);
-      this.helloTimer = setTimeout(() => {
-        // Never greeted: close so `onclose` reconnects with backoff instead of waiting for ever.
-        if (this.ws === ws) ws.close();
-      }, REALTIME_HELLO_TIMEOUT_MS);
+      if (this.followers.size > 0) this.sendFollowed();
+      this.heard();
     };
-    ws.onmessage = (event) => this.onMessage(event.data);
-    ws.onclose = () => {
-      // Only the current socket's close clears its greeting timer (a replaced socket's
-      // close must not cancel its successor's).
+    ws.onmessage = (event) => {
       if (this.ws !== ws) return;
-      clearTimeout(this.helloTimer);
-      this.stopHeartbeat();
-      this.ws = undefined;
-      this.setState("closed");
-      if (!this.subscription && this.watches.size === 0) return;
-      this.timer = setTimeout(() => this.connect(), this.delay);
-      this.delay = Math.min(this.delay * 2, 10_000);
+      this.heard();
+      this.onMessage(event.data);
     };
+    ws.onclose = () => this.lost(ws);
+  }
+
+  /** The connection is gone, whether the browser says so or the server didn't answer. */
+  private lost(ws: WebSocket): void {
+    if (this.ws !== ws) return;
+    this.ws = undefined;
+    clearTimeout(this.quiet);
+    this.setState("closed");
+    if (!this.isWanted) return;
+    this.timer = setTimeout(() => this.connect(), this.delay);
+    this.delay = Math.min(this.delay * 2, MAX_DELAY_MS);
+  }
+
+  private heard(): void {
+    clearTimeout(this.quiet);
+    this.quiet = setTimeout(() => this.ask(ANSWER_MS), QUIET_MS);
+  }
+
+  /** Asks whether the server is still there; anything it says within `ms` is an answer. */
+  private ask(ms: number): void {
+    if (this.ws?.readyState !== WebSocket.OPEN) return;
+    this.send({ type: "ping", id: "there" });
+    this.expectWord(this.ws, ms);
+  }
+
+  private expectWord(ws: WebSocket, ms: number): void {
+    clearTimeout(this.quiet);
+    this.quiet = setTimeout(() => {
+      // Closing one that is dead can take the browser a minute; nobody waits for that.
+      ws.close();
+      this.lost(ws);
+    }, ms);
+  }
+
+  /** Somebody is here again, or the network is: no waiting for the next try. */
+  private lookAgain(): void {
+    if (!this.timer) {
+      this.ask(ANSWER_SOON_MS);
+      return;
+    }
+    clearTimeout(this.timer);
+    this.delay = FIRST_DELAY_MS;
+    this.connect();
   }
 
   private onMessage(data: unknown): void {
@@ -150,17 +206,10 @@ export class RealtimeSocket {
     if (!parsed.success) return;
     const msg = parsed.data;
     switch (msg.type) {
-      case "hello":
-        clearTimeout(this.helloTimer);
-        this.setState("open");
-        this.startHeartbeat();
-        break;
       case "pong":
-        if (msg.id === this.awaitingPong) {
-          this.awaitingPong = undefined;
-          clearTimeout(this.pongTimer);
-          this.pongTimer = undefined;
-        }
+        return;
+      case "hello":
+        this.setState("open");
         break;
       case "events": {
         const sub = this.subscription;
@@ -178,6 +227,12 @@ export class RealtimeSocket {
         for (const l of watch.listeners) l(msg);
         return;
       }
+      case "activity":
+        for (const { sessionIds, onActs } of [...this.followers]) {
+          const acts = msg.acts.filter((a) => sessionIds.has(a.sessionId));
+          if (acts.length > 0) onActs(acts);
+        }
+        return;
       default:
         break;
     }
@@ -190,50 +245,21 @@ export class RealtimeSocket {
     }
   }
 
+  private sendFollowed(): void {
+    const sessionIds = [...new Set([...this.followers].flatMap((f) => [...f.sessionIds]))];
+    this.send({ type: "watch_activity", sessionIds });
+  }
+
   private send(msg: UiClientMessage): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg));
   }
 
-  /**
-   * Ping every `REALTIME_PING_INTERVAL_MS` while subscribed or watching, expecting `pong`
-   * within `REALTIME_PONG_TIMEOUT_MS`; on timeout close the socket so `onclose` reconnects
-   * with backoff and resubscribes (#65). Started on `hello` (the pre-hello case has its own
-   * timer) and stopped when the socket closes or goes idle.
-   */
-  private startHeartbeat(): void {
-    if (this.pingTimer || (!this.subscription && this.watches.size === 0)) return;
-    this.pingTimer = setInterval(() => {
-      const ws = this.ws;
-      if (!ws) return this.stopHeartbeat();
-      const id = String(++this.pingSeq);
-      this.awaitingPong = id;
-      this.send({ type: "ping", id });
-      clearTimeout(this.pongTimer);
-      this.pongTimer = setTimeout(() => {
-        this.pongTimer = undefined;
-        this.awaitingPong = undefined;
-        // No pong: half-open. Close so `onclose` reconnects; only the current socket's
-        // timeout may close it, a replaced socket's must not touch its successor.
-        if (this.ws === ws) ws.close();
-      }, REALTIME_PONG_TIMEOUT_MS);
-    }, REALTIME_PING_INTERVAL_MS);
-  }
-
-  private stopHeartbeat(): void {
-    if (this.pingTimer) clearInterval(this.pingTimer);
-    this.pingTimer = undefined;
-    clearTimeout(this.pongTimer);
-    this.pongTimer = undefined;
-    this.awaitingPong = undefined;
-  }
-
   private closeIfIdle(): void {
-    if (this.subscription || this.watches.size > 0) return;
+    if (this.isWanted) return;
     const ws = this.ws;
     this.ws = undefined;
-    clearTimeout(this.helloTimer);
-    this.stopHeartbeat();
-    if (this.timer) clearTimeout(this.timer);
+    clearTimeout(this.timer);
+    clearTimeout(this.quiet);
     this.timer = undefined;
     ws?.close();
     this.setState("closed");

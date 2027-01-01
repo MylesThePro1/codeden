@@ -19,7 +19,7 @@ For a shorter walk-through of what the loop does between events (its states, the
 
 ## Set one up with the orchestrator
 
-Tell the orchestrator what you want: "Set up a software factory for the storefront", or "I want to start a new app and have a factory build it". It asks one question at a time, each with its own suggestion, and does the work in between. A project's manager can do the same for its project.
+Tell the orchestrator what you want: "Set up a software factory for the storefront", or "I want to start a new app and have a factory build it". It asks one question at a time, each with its own suggestion, and does the work in between. A project's manager can do the same for its project, and for a **New project** in [the Den](den.md#one-project-or-all-of-them) it is the manager who does it.
 
 1. **The project.** One you have, or a new app in a folder of its own.
 2. **The vision.** It asks what the app is, who it is for, what matters most, what must never change without you and what to stay away from. It shows you the whole draft in the chat and saves it as the project's [vision file](#the-vision-file) when you agree.
@@ -679,6 +679,7 @@ Everything in the UI is also available over the local API (with the install toke
 |---|---|
 | `GET /api/projects/:id/factory` | Panel status (items with their pipeline step and how long they've been in it, ignored issues, the scout, and for the Factory view: its figures in `stats`, in `viewRecent` the escalations, open or recent failures and today's merges that the capped `recent` list can leave out, and each item's `ownedPr`) |
 | `GET /api/den` | Every factory project's work today in one answer, as [the Den](den.md) shows it: the projects with their loop state, scout, spend and budget, and each piece of work with its step, what it needs from you and its day so far |
+| `POST /api/den/projects` | A new app for the Den, `{ name }`: a folder of its own with git, and the project. Its project manager sets it up with you from there (409 `folder_exists`, `git_missing`) |
 | `GET /api/tutorial`, `POST /api/tutorial/open`, `POST /api/tutorial/answer` | [The tutorial](den.md#build-a-small-factory-together): where it is, its offer, and your answer to the step it names (409 `tutorial_moved_on` when it has moved on) |
 | `GET /api/projects/:id/factory/scorecard?days=30` | [The scorecard](#the-scorecard) over the last 7, 30 (the default) or 90 days: `builders`, `reviewers` and `pairs`, each a list of rows by provider and model. Any other `days` is a 400 |
 | `GET /api/factory/model-scores?days=30` | The Control page's [model scores](#the-scorecard) over the last 7, 30 (the default) or 90 days: `builders` and `reviewers`, each a list of rows by provider and model (`accepted`, `sentBack`, `failed`, `finished`, `reviseRounds`, `projectIds`) summed across non-archived projects from the same counted items; a currently chosen model with no finished work has a `finished` 0 row. Any other `days` is a 400 |

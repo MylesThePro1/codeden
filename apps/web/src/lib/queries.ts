@@ -359,6 +359,12 @@ export function useTranscript(
   opts: { turns?: number; item?: string } = {},
 ): {
   transcript: TranscriptState | undefined;
+  /**
+   * Whether the transcript is as the server has it. False while it is only what was loaded on an
+   * earlier look, or before the connection was lost; the update that makes it true brings what was
+   * said since, all at once.
+   */
+  isCurrent: boolean;
   isLoading: boolean;
   error: Error | null;
   retry: () => void;
@@ -388,17 +394,24 @@ export function useTranscript(
   const seq = query.data?.seq;
   useEffect(() => {
     if (!sessionId || seq === undefined) return;
-    return client.watchSession(sessionId, seq, (msg) => {
+    const watched = useTranscriptsStore.getState().watch(sessionId);
+    const off = client.watchSession(sessionId, seq, (msg) => {
       if (msg.type === "transcript") useTranscriptsStore.getState().applyTranscript(msg);
       else {
         resynced.current = true;
         void queryClient.invalidateQueries({ queryKey: ["session", sessionId] });
       }
     });
+    return () => {
+      off();
+      watched();
+    };
   }, [client, queryClient, sessionId, seq]);
   const transcript = useTranscriptsStore((s) => (sessionId ? s.byId[sessionId] : undefined));
+  const isCurrent = useTranscriptsStore((s) => Boolean(sessionId && s.current[sessionId]));
   return {
     transcript,
+    isCurrent,
     isLoading: query.isLoading,
     error: query.error,
     retry: () => void query.refetch(),

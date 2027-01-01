@@ -2,6 +2,7 @@ import type { PipelineStep } from "@codeden/contracts";
 import { readReply } from "../live/plain";
 import { createEmitter } from "../model/emitter";
 import {
+  type DenDoing,
   type DenMessage,
   type DenNeed,
   type DenState,
@@ -13,6 +14,9 @@ import { CLOCK, HELLO, OPENING, PROJECTS, type ScriptLine } from "./story";
 
 /** Characters of the orchestrator's words that arrive per second. */
 const TYPING_SPEED = 62;
+const CHAT = { who: "chat", detail: null, since: null } as const;
+const THINKING: DenDoing = { ...CHAT, act: "think", label: "Thinking" };
+const WRITING: DenDoing = { ...CHAT, act: "write", label: "Writing" };
 
 /**
  * The example's day so far: its clock, work, conversation and what is due. `happenings.ts` and
@@ -101,7 +105,9 @@ export class Day {
       messages: this.hello === null ? [] : [this.message("den", this.hello)],
       stopped: false,
       draining: false,
+      partner: "the orchestrator",
       speaking: false,
+      doing: null,
       earlier: false,
       offline: false,
     } satisfies Partial<DenState>);
@@ -190,6 +196,12 @@ export class Day {
       this.thinking--;
       this.say(reply());
     });
+  }
+
+  /** The same two objects every time, so a change of what is done is a change of the object. */
+  get doing(): DenDoing | null {
+    if (this.writing.length > 0) return WRITING;
+    return this.thinking > 0 ? THINKING : null;
   }
 
   get speaking(): boolean {

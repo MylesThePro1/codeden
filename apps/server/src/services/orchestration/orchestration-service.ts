@@ -20,6 +20,7 @@ import type { EventStore } from "../../events/store";
 import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { isValidTimezone, machineTimezone } from "../automations/cron";
+import { isSettingUp } from "../den/setting-up";
 import { errorMessage } from "../errors";
 import type { TrustedAuthors } from "../github/review-trust";
 import type { InboxService } from "../inbox-service";
@@ -38,7 +39,6 @@ import {
   dayAgo,
   renderOverviewDigest,
   renderProjectDigest,
-  type ShownInDen,
   sharedWork,
 } from "./digest";
 import { deriveGithubNotices, GITHUB_NOTICE_EVENTS } from "./github-notices";
@@ -111,7 +111,7 @@ export interface OrchestrationDeps {
 }
 
 const WAKE_TEXT =
-  "Automatic wake-up for the updates above. Act on anything that needs it; otherwise reply in one short line.";
+  "Automatic wake-up for the updates above. Act on anything that needs it. If there is something the user has to know or decide, tell them in a line or two; otherwise reply with exactly: Nothing new.";
 
 /**
  * Orchestration (§8): the orchestrator and PM sessions, the status digest injected on every
@@ -311,12 +311,6 @@ export class OrchestrationService {
     return tz && isValidTimezone(tz) ? tz : machineTimezone();
   }
 
-  /** The project the person had in front of them when they last wrote to the orchestrator. */
-  private shown: ShownInDen = { projectId: null, isNew: false };
-  lookingAt(shown: ShownInDen): void {
-    this.shown = shown;
-  }
-
   /** The digest text for a role session's next turn. */
   digestFor(session: Session): string {
     if (session.role === "pm" && session.projectId) {
@@ -324,13 +318,13 @@ export class OrchestrationService {
         this.projectStatus(session.projectId),
         Date.now(),
         this.timezone(),
+        isSettingUp(this.deps, session.projectId),
       );
     }
     return renderOverviewDigest(
       { ...this.overview(), pmMessages: [] },
       Date.now(),
       this.timezone(),
-      this.shown,
     );
   }
 

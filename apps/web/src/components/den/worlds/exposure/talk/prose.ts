@@ -1,7 +1,7 @@
 import { DOCUMENT } from "../../../model/documents";
 
 /**
- * The orchestrator writes Markdown. Here it speaks, so only what helps reading is kept: paragraphs,
+ * An agent writes Markdown. Here it speaks, so only what helps reading is kept: paragraphs,
  * lists, code, links and stress. The text is cut into words, because words develop one line at a
  * time while more of the message is still on its way.
  */
