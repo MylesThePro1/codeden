@@ -5,6 +5,7 @@ import type {
   UsageQuery,
   UsageReport,
 } from "@codeden/contracts";
+import { hardenCsvCell } from "../../harden/csv-formula";
 import {
   addDays,
   daysBetween,
@@ -261,7 +262,7 @@ export function* toCsv(rows: PricedRow[], q: UsageQuery, names: ReportNames): Jo
         r.costSource,
         r.unreported ? "no" : "yes",
       ]
-        .map(csvCell)
+        .map((v) => csvCell(hardenCsvCell(v)))
         .join(","),
     );
   });
