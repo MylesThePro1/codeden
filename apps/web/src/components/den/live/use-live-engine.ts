@@ -3,6 +3,7 @@ import {
   type InboxItem,
   isFactoryMode,
   type QueuedMessage,
+  type QueuedMessageList,
   type Snapshot,
   stillRunningInboxId,
 } from "@codeden/contracts";
@@ -147,12 +148,12 @@ function useQueued(sessionId: string | null, onDropped: (text: string) => void) 
       if (queueEventSession(env) !== sessionId) return;
       if (env.type === "message.dequeued" && env.payload.reason === "dropped") {
         const { messageId } = env.payload;
-        const known = queryClient.getQueryData<QueuedMessage[]>(queueKey(sessionId));
-        const message = known?.find((m) => m.id === messageId);
+        const known = queryClient.getQueryData<QueuedMessageList>(queueKey(sessionId));
+        const message = known?.messages.find((m) => m.id === messageId);
         // At once, or it would be taken for one that still waits until the queue is read again.
-        queryClient.setQueryData<QueuedMessage[]>(
+        queryClient.setQueryData<QueuedMessageList>(
           queueKey(sessionId),
-          known?.filter((m) => m !== message),
+          known && { ...known, messages: known.messages.filter((m) => m !== message) },
         );
         if (message?.from === "user") dropped(message.input.text);
       }
@@ -163,7 +164,7 @@ function useQueued(sessionId: string | null, onDropped: (text: string) => void) 
     queryKey: queueKey(sessionId ?? ""),
     queryFn: () => client.queue.list(sessionId ?? ""),
     enabled: sessionId !== null,
-  }).data;
+  }).data?.messages;
 }
 
 export interface LiveDen {
