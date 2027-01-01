@@ -61,12 +61,21 @@ export async function startBuilder(
     const session = ctx.repo.find(res.sessionId)?.session;
     if (fallback) recordModelFallback(ctx, item, fallback);
     const previous = item.builderSessionId;
+    // A feature's Analyze step, or a requested spec revision: record what ran the spec.
+    const specStep = purpose === "spec" || (item.type === "feature" && !item.investigation);
     ctx.store.updateItem(item.id, (i) => ({
       ...i,
       stage: "building",
       builderSessionId: res.sessionId,
       pr: null,
       builderProvider: session?.provider ?? (provider === "auto" ? null : provider),
+      ...(specStep
+        ? {
+            specSessionId: res.sessionId,
+            specProvider: session?.provider ?? (provider === "auto" ? null : provider),
+            specModel: session?.model ?? null,
+          }
+        : {}),
       builderLabelRule: routedLabel,
       earlierSessionIds:
         previous && previous !== res.sessionId
