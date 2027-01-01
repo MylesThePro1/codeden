@@ -42,6 +42,7 @@ export * from "./registry";
 export * from "./replay";
 export { agentEnv } from "./util/agent-env";
 export { type AgentProcess, AgentProcesses, wordsOf } from "./util/agent-process";
+export { retryTransientFs } from "./util/retry-fs";
 export {
   type DatabaseFailure,
   type DatabaseFailureKind,

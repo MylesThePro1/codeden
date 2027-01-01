@@ -1,10 +1,12 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { readTextFile, renameOver } from "./json-file-retry";
 
-/** Read and parse a JSON file; `undefined` when missing or unparsable. */
+/** Read and parse a JSON file; `undefined` when missing or unparsable. Throws while locked. */
 export function readJsonFile(file: string): unknown {
+  const text = readTextFile(file);
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    return text === undefined ? undefined : JSON.parse(text);
   } catch {
     return undefined;
   }
@@ -15,5 +17,5 @@ export function writeJsonFile(file: string, value: unknown, mode?: number): void
   mkdirSync(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, mode ? { mode } : undefined);
-  renameSync(tmp, file);
+  renameOver(tmp, file);
 }

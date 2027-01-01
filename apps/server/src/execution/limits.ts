@@ -6,8 +6,9 @@ import type {
   Settings,
 } from "@codeden/contracts";
 import { z } from "zod";
-import { readJsonFile, writeJsonFile } from "../json-file";
+import { writeJsonFile } from "../json-file";
 import { ServiceError } from "../services/errors";
+import { type HeldRecord, LedgerFile } from "./ledger-file";
 
 type Policy = Settings["worktrees"];
 /** Provider secrets are deliberately opt-in for each provider. Only the selected
@@ -61,16 +62,43 @@ const Ledger = z.record(
 export class RunnerLimits {
   private data: z.infer<typeof Ledger> = {};
   private pending = new Map<string, number>();
+  private ledger?: LedgerFile;
   constructor(
     private policy?: () => Policy,
     private home?: string,
   ) {
-    if (home) this.data = Ledger.parse(readJsonFile(join(home, "runner-usage.json")) ?? {});
+    if (home) this.ledger = new LedgerFile(join(home, "runner-usage.json"));
+    this.load();
   }
-  record(id: string, backend: string, running: boolean) {
+  /** Reads the ledger; once it can be read, applies the records held while it couldn't. */
+  private load() {
+    const saved = this.ledger?.read(Ledger.parse);
+    if (!saved) return;
+    this.data = saved;
+    this.ledger?.replay((...record) => this.record(...record));
+  }
+  private reload() {
+    if (this.ledger?.unreadable) this.load();
+  }
+  private readAgain(kind: string) {
+    this.reload();
+    this.ledger?.refusePaid(kind);
+  }
+  /** True while the ledger can't be read: the record is held, and `load` applies it after the
+   * earlier ones once it can. */
+  private holds(record: HeldRecord): boolean {
+    if (!this.ledger?.unreadable) return false;
+    this.ledger.hold(record);
+    this.load();
+    return true;
+  }
+  private save() {
+    if (this.home) writeJsonFile(join(this.home, "runner-usage.json"), this.data);
+  }
+  record(id: string, backend: string, running: boolean, now = Date.now()) {
     if (backend !== "docker" && backend !== "upstash-box") return;
-    const now = Date.now(),
-      month = new Date(now).toISOString().slice(0, 7);
+    if (this.holds([id, backend, running, now])) return;
+    const month = new Date(now).toISOString().slice(0, 7);
     const entry = this.data[id];
     const ms = entry ? this.elapsed(entry, now) : 0;
     this.data[id] = {
@@ -81,11 +109,12 @@ export class RunnerLimits {
       ms,
       startedMonth: entry?.startedMonth ?? entry?.month ?? month,
     };
-    if (this.home) writeJsonFile(join(this.home, "runner-usage.json"), this.data);
+    this.save();
   }
   /** Keep high-water marks even after deletion. A counter that straddles
    * midnight UTC has no exact split, so baseline it at the first new sample. */
   observe(records: RunnerRecord[], items: SandboxSummary[]) {
+    this.reload();
     const month = new Date().toISOString().slice(0, 7);
     let changed = false;
     for (const item of items) {
@@ -117,7 +146,7 @@ export class RunnerLimits {
       }
       if (before !== JSON.stringify(e)) changed = true;
     }
-    if (changed && this.home) writeJsonFile(join(this.home, "runner-usage.json"), this.data);
+    if (changed) this.save();
   }
   private elapsed(entry: z.infer<typeof Ledger>[string], now: number) {
     const month = new Date(now).toISOString().slice(0, 7);
@@ -169,6 +198,7 @@ export class RunnerLimits {
     });
   }
   check(kind: string, records: RunnerRecord[], create: boolean) {
+    this.readAgain(kind);
     const pending = this.pending.get(kind) ?? 0;
     const policy = this.policy?.();
     if (policy) {
