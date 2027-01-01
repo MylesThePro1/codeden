@@ -50,6 +50,9 @@ export interface AzurePullRequestCommentRaw {
   id?: number;
   parentCommentId?: number;
   content?: string;
+  /** Azure sends numeric `1` for user text and `"system"` for votes/status changes. */
+  commentType?: number | string;
+  isDeleted?: boolean;
   author?: { displayName?: string; uniqueName?: string };
   publishedDate?: string;
   lastUpdatedDate?: string;
@@ -221,7 +224,7 @@ export function toPullRequestComment(
     author: raw.author?.displayName ?? raw.author?.uniqueName ?? null,
     body: raw.content ?? "",
     createdAt: raw.publishedDate ?? raw.lastUpdatedDate ?? new Date(0).toISOString(),
-    url: raw._links?.self?.href ?? opts.url ?? null,
+    url: opts.url ?? raw._links?.self?.href ?? null,
   };
 }
 

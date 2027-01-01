@@ -185,8 +185,17 @@ export function fakeAzure(
       const threads = prThreads.get(id) ?? [];
       if (method === "POST") {
         const input = JSON.parse(body ?? "{}") as {
-          comments?: Array<{ content?: string }>;
+          comments?: Array<{ parentCommentId?: number; content?: string; commentType?: number }>;
         };
+        const first = input.comments?.[0];
+        if (
+          !first ||
+          first.parentCommentId !== 0 ||
+          first.commentType !== 1 ||
+          typeof first.content !== "string"
+        ) {
+          return json({ message: "invalid text comment" }, 400);
+        }
         const threadId = nextThread++;
         const commentId = nextPrComment++;
         const made: AzurePullRequestThreadRaw = {
@@ -229,12 +238,18 @@ export function fakeAzure(
           status?: string;
           lastMergeSourceCommit?: { commitId?: string };
         };
-        if (patch.status) pr.status = patch.status;
-        if (patch.lastMergeSourceCommit) pr.lastMergeSourceCommit = patch.lastMergeSourceCommit;
         if (patch.status === "completed") {
+          if (
+            !patch.lastMergeSourceCommit?.commitId ||
+            patch.lastMergeSourceCommit.commitId !== pr.lastMergeSourceCommit?.commitId
+          ) {
+            return json({ message: "lastMergeSourceCommit is required" }, 400);
+          }
           pr.closedDate = now();
           pr.mergeStatus = "succeeded";
         }
+        if (patch.status) pr.status = patch.status;
+        if (patch.lastMergeSourceCommit) pr.lastMergeSourceCommit = patch.lastMergeSourceCommit;
       }
       return json(pr);
     }

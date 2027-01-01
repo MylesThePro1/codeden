@@ -115,6 +115,64 @@ describe("Azure DevOps pull-request writes", () => {
     expect(post?.contentType).toBe("application/json");
   });
 
+  it("lists only user comments, oldest first, with the web discussion URL", async () => {
+    const { azure, fake } = await env({
+      pullRequests: [
+        {
+          pullRequestId: 7,
+          title: "Add retry",
+          status: "active",
+          lastMergeSourceCommit: { commitId: "source-7" },
+        },
+      ],
+    });
+    fake.prThreads.set(7, [
+      {
+        id: 2,
+        comments: [
+          {
+            id: 3,
+            content: "Second",
+            commentType: 1,
+            publishedDate: "2026-12-16T10:00:00.000Z",
+            _links: {
+              self: { href: "https://dev.azure.com/acme/Widgets/_apis/git/pullrequests/7" },
+            },
+          },
+          {
+            id: 4,
+            content: "A vote",
+            commentType: "system",
+            publishedDate: "2026-12-16T09:30:00.000Z",
+          },
+          {
+            id: 5,
+            content: "Deleted",
+            commentType: 1,
+            isDeleted: true,
+            publishedDate: "2026-12-16T09:00:00.000Z",
+          },
+        ],
+      },
+      {
+        id: 1,
+        comments: [
+          {
+            id: 1,
+            content: "First",
+            commentType: "text",
+            publishedDate: "2026-12-16T09:00:00.000Z",
+          },
+        ],
+      },
+    ]);
+    const listed = await azure.pullRequestComments(widgets, 7);
+    expect(listed.comments.map((c) => c.body)).toEqual(["First", "Second"]);
+    expect(listed.comments[1]?.url).toBe(
+      "https://dev.azure.com/acme/Widgets/_git/widgets/pullrequest/7?discussionId=2",
+    );
+  });
+
   it("completes a pull request with a plain JSON PATCH", async () => {
     const { azure, fake } = await env();
     const { pr } = await azure.createPullRequest(widgets, createInput);

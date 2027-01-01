@@ -267,7 +267,7 @@ export class AzureDevOpsService {
     return { repo, pr: toPullRequest(raw, { projectId: project.id, repo, builds: [] }) };
   }
 
-  /** Every comment in a pull request's discussion threads, oldest thread first. */
+  /** Every user comment in a pull request's discussion threads, oldest thread first. */
   async pullRequestComments(
     project: Project,
     number: number,
@@ -278,14 +278,25 @@ export class AzureDevOpsService {
       `${this.pullRequestPath(repo, this.requirePullRequestNumber(number))}/threads`,
     );
     const base = pullRequestWebUrl(repo, number);
-    const comments = (body.value ?? []).flatMap((thread) =>
-      (thread.comments ?? []).map((comment, index) =>
-        toPullRequestComment(comment, {
-          url: `${base}?discussionId=${thread.id ?? 0}`,
-          index,
-        }),
-      ),
-    );
+    const threads = [...(body.value ?? [])].sort((a, b) => (a.id ?? 0) - (b.id ?? 0));
+    const comments = threads
+      .flatMap((thread) =>
+        (thread.comments ?? [])
+          .filter(
+            (comment) =>
+              comment.isDeleted !== true &&
+              (comment.commentType === undefined ||
+                comment.commentType === 1 ||
+                comment.commentType === "text"),
+          )
+          .map((comment, index) =>
+            toPullRequestComment(comment, {
+              url: `${base}?discussionId=${thread.id ?? 0}`,
+              index,
+            }),
+          ),
+      )
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     return { repo, comments };
   }
 
@@ -333,9 +344,10 @@ export class AzureDevOpsService {
     const current = await this.client.get<AzurePullRequestRaw>(repo, path);
     const commitId = current.lastMergeSourceCommit?.commitId;
     if (!commitId) {
-      throw badRequest(
+      throw new ServiceError(
+        502,
+        "azure_error",
         "Azure DevOps did not report the pull request's source commit",
-        "invalid_pull_request",
       );
     }
     const commitMessage = opts.commitMessage?.trim();

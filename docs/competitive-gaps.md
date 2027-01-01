@@ -992,7 +992,7 @@ claims were not used. "Cheap" below means one service and one view, no new provi
 
 | Item | Fork today | Disposition |
 |---|---|---|
-| Linear/Jira ticket assignment | No tracker code beyond GitHub. The `IssueTracker` design (#180/#720) has `setLabels`, `setStatus`, `link` and capability flags that map onto Jira/Linear; #217 is the #699 evaluation. | Document the mapping only; no new tracker in this fork. Azure already has a code-host path and a work-item adapter behind the tracker seam. |
+| Linear/Jira ticket assignment | No tracker code beyond GitHub and Azure DevOps. The `IssueTracker` design (#180/#720) has `setLabels`, `setStatus`, `link` and capability flags that map onto Jira/Linear; #217 is the #699 evaluation. | Document the mapping only; no new tracker in this fork. |
 | Perforce hosting | No support (`rg -i perforce` finds nothing). | Docs row only: CodeDen works with git; Perforce would need a workspace provider, not a remote parser. Not planned. |
 | CLI/headless full mode | `codeden serve` and `--no-open` exist (§3). | Covered. |
 | Local models (Ollama, LM Studio, llama.cpp) | First-class through model-provider templates: Ollama (`127.0.0.1:11434`), LM Studio (`127.0.0.1:1234`) and vLLM are `openai-compatible` local templates, found by a bounded localhost probe (`apps/server/src/services/model-providers/templates.ts:255-279`, `probe.ts` `probeLocalTemplate`); routers landed too (#290/#291). llama.cpp works through the same OpenAI-compatible shape. | **Exists** for detection and setup. Don't build a second provider registry here. |
@@ -1055,7 +1055,7 @@ flowchart LR
 | Runner ↔ provider | **Exists** | `packages/providers` |
 | Provider ↔ local models | **Exists**: local templates (Ollama, LM Studio, vLLM) are probed, and routers route to configured endpoints (#291) | §7 distribution |
 | Server ↔ code hosts | **Partial**: GitHub and Bitbucket Cloud full, Azure PR read/write but no files/reviews, GitLab/Gitea in flight | §2; #187/#191 |
-| Server ↔ trackers | **Partial**: GitHub Issues only; seam in flight | #180/#217/#720 |
+| Server ↔ trackers | **Partial**: GitHub Issues and Azure DevOps work items behind the seam; other trackers not yet | #180/#217/#720 |
 | Server ↔ CI | **Partial**: GitHub Actions checks read by the factory loop | `docs/software-factory.md`; `apps/server/src/services/github/sync.ts` |
 | Provider ↔ cloud/DB/observability | **Docs-only / MCP preset**: the user's CLIs and servers | the tables below |
 
