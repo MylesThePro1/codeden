@@ -82,7 +82,8 @@ export class AzureDevOpsClient {
 
   /**
    * PATCH with an Azure JSON Patch body (`[{ op, path, value }]`), the shape work-item
-   * updates take.
+   * updates take. Pass `contentType: "application/json"` for a plain JSON PATCH (completing
+   * a pull request carries an object, not operations).
    */
   patch<T>(
     repo: AzureDevOpsRepo,
@@ -90,11 +91,11 @@ export class AzureDevOpsClient {
     body: unknown,
     params: Record<string, string> = {},
     scope: AzureApiScope = "project",
-    opts: { apiVersion?: string } = {},
+    opts: { apiVersion?: string; contentType?: string } = {},
   ): Promise<T> {
     return this.request<T>("PATCH", repo, path, params, scope, body, {
       ...opts,
-      contentType: "application/json-patch+json",
+      contentType: opts.contentType ?? "application/json-patch+json",
     });
   }
 

@@ -1,8 +1,11 @@
 import {
   AzureCommentRequest,
   AzureCreateIssueRequest,
+  AzureCreatePullRequestRequest,
   AzureIssueListQuery,
   AzureListQuery,
+  AzureMergePullRequestRequest,
+  AzurePullRequestCommentRequest,
   AzureUpdateIssueRequest,
 } from "@codeden/contracts";
 import { Hono } from "hono";
@@ -34,6 +37,13 @@ export function forgeRoutes(s: AppServices) {
     }
     return number;
   };
+  const pullRequestNumber = (raw: string): number => {
+    const number = Number(raw);
+    if (!Number.isInteger(number) || number < 1) {
+      throw badRequest("Invalid pull request number", "invalid_pull_request");
+    }
+    return number;
+  };
   return new Hono()
     .get("/azure/status", async (c) => c.json(await s.azure.connection()))
     .get("/azure/projects/:projectId", async (c) =>
@@ -51,6 +61,52 @@ export function forgeRoutes(s: AppServices) {
         }),
       );
     })
+    .post(
+      "/azure/projects/:projectId/pull-requests",
+      jsonBody(AzureCreatePullRequestRequest),
+      async (c) => {
+        const created = await s.azure.createPullRequest(
+          project(c.req.param("projectId")),
+          c.req.valid("json"),
+        );
+        return c.json(created, 201);
+      },
+    )
+    .get("/azure/projects/:projectId/pull-requests/:number/comments", async (c) => {
+      return c.json(
+        await s.azure.pullRequestComments(
+          project(c.req.param("projectId")),
+          pullRequestNumber(c.req.param("number")),
+        ),
+      );
+    })
+    .post(
+      "/azure/projects/:projectId/pull-requests/:number/comments",
+      jsonBody(AzurePullRequestCommentRequest),
+      async (c) => {
+        return c.json(
+          await s.azure.commentOnPullRequest(
+            project(c.req.param("projectId")),
+            pullRequestNumber(c.req.param("number")),
+            c.req.valid("json").body,
+          ),
+          201,
+        );
+      },
+    )
+    .post(
+      "/azure/projects/:projectId/pull-requests/:number/merge",
+      jsonBody(AzureMergePullRequestRequest),
+      async (c) => {
+        return c.json(
+          await s.azure.mergePullRequest(
+            project(c.req.param("projectId")),
+            pullRequestNumber(c.req.param("number")),
+            c.req.valid("json"),
+          ),
+        );
+      },
+    )
     .get("/azure/projects/:projectId/work-items", queryOf(AzureListQuery), async (c) => {
       const query = c.req.valid("query");
       return c.json(

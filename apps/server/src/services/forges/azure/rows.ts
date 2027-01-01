@@ -1,5 +1,6 @@
 import {
   type AzureDevOpsRepo,
+  type AzurePullRequestComment,
   type GithubCheck,
   type GithubChecksSummary,
   type GithubIssue,
@@ -42,6 +43,25 @@ export interface AzurePullRequestRaw {
   lastMergeSourceCommit?: { commitId?: string };
   reviewers?: Array<{ displayName?: string; uniqueName?: string; vote?: number }>;
   _links?: { web?: { href?: string } };
+}
+
+/** One comment inside an Azure pull request discussion thread. */
+export interface AzurePullRequestCommentRaw {
+  id?: number;
+  parentCommentId?: number;
+  content?: string;
+  author?: { displayName?: string; uniqueName?: string };
+  publishedDate?: string;
+  lastUpdatedDate?: string;
+  _links?: { self?: { href?: string } };
+}
+
+/** One Azure pull request discussion thread. */
+export interface AzurePullRequestThreadRaw {
+  id?: number;
+  status?: string;
+  comments?: AzurePullRequestCommentRaw[];
+  _links?: { self?: { href?: string } };
 }
 
 export interface AzureBuildRaw {
@@ -184,6 +204,25 @@ function prState(raw: AzurePullRequestRaw): GithubPr["state"] {
 
 function fallbackPrUrl(repo: AzureDevOpsRepo, number: number): string {
   return `${repo.baseUrl}/${encodeURIComponent(repo.project)}/_git/${encodeURIComponent(repo.repo)}/pullrequest/${number}`;
+}
+
+/** A pull request's web URL without asking Azure for its links. */
+export function pullRequestWebUrl(repo: AzureDevOpsRepo, number: number): string {
+  return fallbackPrUrl(repo, number);
+}
+
+/** One Azure pull request comment in the shape the forge routes return. */
+export function toPullRequestComment(
+  raw: AzurePullRequestCommentRaw,
+  opts: { url?: string | null; index?: number } = {},
+): AzurePullRequestComment {
+  return {
+    id: raw.id ?? opts.index ?? 0,
+    author: raw.author?.displayName ?? raw.author?.uniqueName ?? null,
+    body: raw.content ?? "",
+    createdAt: raw.publishedDate ?? raw.lastUpdatedDate ?? new Date(0).toISOString(),
+    url: raw._links?.self?.href ?? opts.url ?? null,
+  };
 }
 
 /** One Azure pull request in the GitHub PR shape, its builds as checks on the source branch. */

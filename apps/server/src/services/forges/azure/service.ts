@@ -1,6 +1,9 @@
 import {
   type AzureConnection,
+  type AzureCreatePullRequestRequest,
   type AzureDevOpsRepo,
+  type AzureMergePullRequestRequest,
+  type AzurePullRequestComment,
   type AzureRepository,
   type GithubChecksSummary,
   type GithubIssue,
@@ -10,7 +13,7 @@ import {
 } from "@codeden/contracts";
 import type { Db } from "../../../db/client";
 import type { EventStore } from "../../../events/store";
-import { badRequest } from "../../errors";
+import { badRequest, ServiceError } from "../../errors";
 import type { Exec } from "../../exec";
 import { GithubStore } from "../../github/store";
 import type { ProjectService } from "../../projects/project-service";
@@ -20,12 +23,15 @@ import { AzureDevOpsClient } from "./client";
 import {
   type AzureBuildRaw,
   type AzurePullRequestRaw,
+  type AzurePullRequestThreadRaw,
   type AzureRepositoryRaw,
   type AzureWorkItemRaw,
   buildToCheck,
+  pullRequestWebUrl,
   summarizeAzureChecks,
   toIssue,
   toPullRequest,
+  toPullRequestComment,
 } from "./rows";
 import { AzureSync } from "./sync";
 
@@ -49,12 +55,13 @@ export interface AzureDevOpsServiceDeps {
  * Azure DevOps: the project folder's remote is detected with git, and repositories, pull
  * requests (with builds as checks) and work items are fetched through the REST API and
  * returned in the shapes the GitHub projection already uses. Work-item writes live in the
- * `IssueTracker` adapter (`services/tracker/azure-issue-tracker.ts`), which shares this
- * service's remote detection and PAT-bearing client.
+ * `IssueTracker` adapter (`services/tracker/azure-issue-tracker.ts`); pull-request writes
+ * (create, comment, complete) live here. Both share this service's remote detection and
+ * PAT-bearing client, and background sync projects the reads into the GitHub tables.
  *
- * Not here yet (named in `docs/competitive-gaps.md`): a background sync and database
- * projection, the web views, pull-request write paths, and the project-kind seam that would
- * make an Azure project first-class (upstream #720, fork #180).
+ * Not here yet (named in `docs/competitive-gaps.md`): PR files/diffs and review threads,
+ * evidence attach, and the project-kind seam that would make an Azure project first-class
+ * (upstream #720, fork #180).
  */
 export class AzureDevOpsService {
   readonly auth: AzureDevOpsAuth;
@@ -227,6 +234,137 @@ export class AzureDevOpsService {
     };
   }
 
+  private pullRequestPath(repo: AzureDevOpsRepo, number?: number): string {
+    const base = `git/repositories/${encodeURIComponent(repo.repo)}/pullrequests`;
+    return number === undefined ? base : `${base}/${number}`;
+  }
+
+  private requirePullRequestNumber(number: number): number {
+    if (!Number.isInteger(number) || number < 1) {
+      throw badRequest("Invalid pull request number", "invalid_pull_request");
+    }
+    return number;
+  }
+
+  /** Create an Azure pull request from `sourceBranch` into `targetBranch`. */
+  async createPullRequest(
+    project: Project,
+    input: AzureCreatePullRequestRequest,
+  ): Promise<{ repo: AzureDevOpsRepo; pr: GithubPr }> {
+    const repo = await this.requireRepo(project);
+    const title = input.title.trim();
+    if (!title) throw badRequest("A pull request title is required", "invalid_pull_request");
+    const raw = await this.client.post<AzurePullRequestRaw>(repo, this.pullRequestPath(repo), {
+      sourceRefName: headRef(input.sourceBranch, "source"),
+      targetRefName: headRef(input.targetBranch, "target"),
+      title,
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.draft !== undefined ? { isDraft: input.draft } : {}),
+    });
+    if (!raw.pullRequestId) {
+      throw new ServiceError(502, "azure_error", "Azure DevOps created a pull request with no id");
+    }
+    return { repo, pr: toPullRequest(raw, { projectId: project.id, repo, builds: [] }) };
+  }
+
+  /** Every comment in a pull request's discussion threads, oldest thread first. */
+  async pullRequestComments(
+    project: Project,
+    number: number,
+  ): Promise<{ repo: AzureDevOpsRepo; comments: AzurePullRequestComment[] }> {
+    const repo = await this.requireRepo(project);
+    const body = await this.client.get<{ value?: AzurePullRequestThreadRaw[] }>(
+      repo,
+      `${this.pullRequestPath(repo, this.requirePullRequestNumber(number))}/threads`,
+    );
+    const base = pullRequestWebUrl(repo, number);
+    const comments = (body.value ?? []).flatMap((thread) =>
+      (thread.comments ?? []).map((comment, index) =>
+        toPullRequestComment(comment, {
+          url: `${base}?discussionId=${thread.id ?? 0}`,
+          index,
+        }),
+      ),
+    );
+    return { repo, comments };
+  }
+
+  /** Post one comment on an Azure pull request and return it. */
+  async commentOnPullRequest(
+    project: Project,
+    number: number,
+    body: string,
+  ): Promise<{ repo: AzureDevOpsRepo; comment: AzurePullRequestComment }> {
+    const repo = await this.requireRepo(project);
+    const text = body.trim();
+    if (!text) throw badRequest("A comment body is required", "invalid_comment");
+    const raw = await this.client.post<AzurePullRequestThreadRaw>(
+      repo,
+      `${this.pullRequestPath(repo, this.requirePullRequestNumber(number))}/threads`,
+      { comments: [{ parentCommentId: 0, content: text, commentType: 1 }], status: "active" },
+    );
+    const commentRaw = raw.comments?.[0];
+    if (!commentRaw || commentRaw.id === undefined) {
+      throw new ServiceError(
+        502,
+        "azure_error",
+        "Azure DevOps created a pull request comment with no id",
+      );
+    }
+    return {
+      repo,
+      comment: toPullRequestComment(commentRaw, {
+        url: pullRequestWebUrl(repo, number),
+      }),
+    };
+  }
+
+  /**
+   * Complete (merge) an Azure pull request. Azure requires the source commit it read back,
+   * so the PR is GET first; the PATCH is plain JSON, not a JSON Patch.
+   */
+  async mergePullRequest(
+    project: Project,
+    number: number,
+    opts: Partial<AzureMergePullRequestRequest>,
+  ): Promise<{ repo: AzureDevOpsRepo; pr: GithubPr }> {
+    const repo = await this.requireRepo(project);
+    const path = this.pullRequestPath(repo, this.requirePullRequestNumber(number));
+    const current = await this.client.get<AzurePullRequestRaw>(repo, path);
+    const commitId = current.lastMergeSourceCommit?.commitId;
+    if (!commitId) {
+      throw badRequest(
+        "Azure DevOps did not report the pull request's source commit",
+        "invalid_pull_request",
+      );
+    }
+    const commitMessage = opts.commitMessage?.trim();
+    const raw = await this.client.patch<AzurePullRequestRaw>(
+      repo,
+      path,
+      {
+        status: "completed",
+        lastMergeSourceCommit: { commitId },
+        completionOptions: {
+          ...(commitMessage ? { mergeCommitMessage: commitMessage } : {}),
+          deleteSourceBranch: opts.deleteSourceBranch ?? false,
+          transitionWorkItems: opts.transitionWorkItems ?? false,
+          bypassPolicy: opts.bypassPolicy ?? false,
+        },
+      },
+      {},
+      "project",
+      { contentType: "application/json" },
+    );
+    return {
+      repo,
+      pr: toPullRequest(
+        { ...raw, status: raw.status ?? "completed" },
+        { projectId: project.id, repo, builds: [] },
+      ),
+    };
+  }
+
   /** Work items of the project's team project, newest changed first, in the issue shape. */
   async workItems(
     project: Project,
@@ -295,4 +433,18 @@ export class AzureDevOpsService {
     });
     return body.value ?? [];
   }
+}
+
+/** `feature/x` or `refs/heads/feature/x` → `refs/heads/feature/x`; empty or tag refs fail. */
+function headRef(branch: string, field: string): string {
+  const trimmed = branch.trim();
+  if (!trimmed) throw badRequest(`A ${field} branch is required`, "invalid_branch");
+  if (trimmed.startsWith("refs/") && !trimmed.startsWith("refs/heads/")) {
+    throw badRequest(`${field} must be a branch name`, "invalid_branch");
+  }
+  const name = trimmed.startsWith("refs/heads/")
+    ? trimmed.slice("refs/heads/".length)
+    : trimmed.replace(/^heads\//, "");
+  if (!name) throw badRequest(`A ${field} branch is required`, "invalid_branch");
+  return `refs/heads/${name}`;
 }
