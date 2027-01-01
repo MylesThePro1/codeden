@@ -69,6 +69,20 @@ export const RunnerEvent = z.discriminatedUnion("kind", [
     command: BackgroundCommand,
     output: z.string().max(BACKGROUND_FULL_LIMIT),
   }),
+  /**
+   * Something the runner did to a session that the agent should hear about (#638: a
+   * long-running search outside its workspace was stopped). The server turns it into a
+   * `session.note` event: the notes service adds a notice to the transcript and wakes the agent.
+   */
+  z.object({
+    kind: z.literal("session.note"),
+    sessionId: Id,
+    /** Short machine code for the notice (`NoticeItem.code`, e.g. `outside_search`). */
+    code: z.string().min(1).max(80),
+    level: z.enum(["info", "warning"]),
+    /** What to tell the agent; never includes command lines, which may hold secrets. */
+    text: z.string().min(1).max(4000),
+  }),
 ]);
 export type RunnerEvent = z.infer<typeof RunnerEvent>;
 export type RunnerEventKind = RunnerEvent["kind"];

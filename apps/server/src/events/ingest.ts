@@ -101,6 +101,15 @@ export function runnerEventToNewEvents(
           payload: { command: event.command, output: event.output },
         },
       ];
+    case "session.note":
+      if (!reader.getSession(event.sessionId)) return [];
+      return [
+        {
+          type: "session.note",
+          sessionId: event.sessionId,
+          payload: { code: event.code, level: event.level, text: event.text },
+        },
+      ];
   }
 }
 
@@ -112,6 +121,7 @@ export function runnerEventSessionId(event: RunnerEvent): string | null {
     case "workspace.setup":
     case "checkpoint.created":
     case "background.completed":
+    case "session.note":
       return event.sessionId;
     case "pty.exited":
     case "runner.draining":

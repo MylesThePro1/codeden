@@ -240,6 +240,18 @@ export const EventEnvelope = z.discriminatedUnion("type", [
       output: z.string().max(BACKGROUND_FULL_LIMIT),
     }),
   ),
+  /**
+   * A note the runner sent about a session (#638): the agent is told in the transcript and woken
+   * with the same text. Not projected: the notes service acts on the stored event.
+   */
+  globalEvent(
+    "session.note",
+    z.object({
+      code: z.string().min(1).max(80),
+      level: z.enum(["info", "warning"]),
+      text: z.string().min(1).max(4000),
+    }),
+  ),
   // GitHub sync (§9); `sessionId` is the PR's linked session when there is one.
   globalEvent("github.synced", GITHUB_EVENT_PAYLOADS["github.synced"]),
   globalEvent("issue.opened", GITHUB_EVENT_PAYLOADS["issue.opened"]),

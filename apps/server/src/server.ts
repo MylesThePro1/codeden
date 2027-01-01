@@ -401,6 +401,7 @@ async function startOwnedServer(
   // auto-compaction judged right after a turn defers to it instead of racing it.
   services.autoCompact.start();
   services.backgrounds.start();
+  services.notes.start();
   services.delegate.start();
   // Settles failed runs whose work moved on, including those left from before a restart.
   services.inboxSettler.start();
@@ -611,6 +612,7 @@ async function startOwnedServer(
       services.goalLoop.stop();
       services.autoCompact.stop();
       services.backgrounds.stop();
+      services.notes.stop();
       services.delegate.stop();
       services.inboxSettler.stop();
       services.chatBridge.stop();
