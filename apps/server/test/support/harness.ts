@@ -85,6 +85,13 @@ export async function startHarness(
     runnerRequestTimeoutFloorMs: RUNNER_REQUEST_TIMEOUT_FLOOR_MS,
     // A fixed, roomy machine: tests never depend on this computer's free memory or cores.
     turnLimit: { machine: async () => ({ freeBytes: 64 * 1024 ** 3, cores: 64 }) },
+    machinePressure: {
+      probe: async () => ({
+        cpuPercent: 10,
+        availableBytes: 64 * 1024 ** 3,
+        totalBytes: 128 * 1024 ** 3,
+      }),
+    },
     ...extra,
   });
   // One test file runs many sessions in one server, so the machine-wide agent limit would

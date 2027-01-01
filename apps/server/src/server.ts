@@ -160,6 +160,8 @@ export interface StartServerOptions {
   autoRetry?: ServicesOptions["autoRetry"];
   /** Shared turn limit seams (tests): the machine reading and how often it is retried. */
   turnLimit?: ServicesOptions["turnLimit"];
+  /** Machine pressure seams (tests): the reading and sampling timings. */
+  machinePressure?: ServicesOptions["machinePressure"];
   /** Auto-compact waits (tests). */
   autoCompact?: ServicesOptions["autoCompact"];
   /** Chat bridge deliveries (tests): HTTP, interval and clock. */
@@ -339,6 +341,7 @@ async function startOwnedServer(
     worktreeCleanup: opts.worktreeCleanup,
     autoRetry: opts.autoRetry,
     turnLimit: opts.turnLimit,
+    machinePressure: opts.machinePressure,
     autoCompact: opts.autoCompact,
     gitBroker: opts.gitBroker,
     parallelStarts: opts.parallelStarts,

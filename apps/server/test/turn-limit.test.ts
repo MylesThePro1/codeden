@@ -156,6 +156,7 @@ describe("SharedTurnLimit", () => {
       pressure: () => monitor.snapshot(),
       onPressureChange: (listener) => monitor.onChange(() => listener()),
     });
+    await limit.sample();
     const first = session("first");
     const second = session("second", { projectId: "project-b" });
     repo.sessions.set(first.id, first);

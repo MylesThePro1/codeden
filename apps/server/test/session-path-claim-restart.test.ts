@@ -29,6 +29,13 @@ describe("session path claims after restart", () => {
       realtimeFlushMs: 10,
       runnerRequestTimeoutFloorMs: RUNNER_REQUEST_TIMEOUT_FLOOR_MS,
       turnLimit: { machine: async () => ({ freeBytes: 64 * 1024 ** 3, cores: 64 }) },
+      machinePressure: {
+        probe: async () => ({
+          cpuPercent: 10,
+          availableBytes: 64 * 1024 ** 3,
+          totalBytes: 128 * 1024 ** 3,
+        }),
+      },
     });
 
   beforeAll(() => {
