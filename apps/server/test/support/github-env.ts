@@ -35,6 +35,7 @@ export interface GithubEnv {
   store: EventStore;
   service: GithubService;
   repo: SessionRepo;
+  projects: ProjectService;
   artifacts: ArtifactService;
   inbox: InboxService;
   secrets: MemorySecretStore;
@@ -85,6 +86,8 @@ export interface GithubEnvOptions {
   factoryRail?: GithubServiceDeps["factoryRail"];
   /** The user settings the merge rail reads; defaults to `Settings.parse({})`. */
   settings?: Settings;
+  /** Azure DevOps service for Azure-backed project tests (#265). */
+  azure?: GithubServiceDeps["azure"];
 }
 
 export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
@@ -242,6 +245,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     fetch: gh.fetch,
     baseUrl: "https://api.github.test",
     settings: { get: () => env.settings },
+    ...(opts.azure ? { azure: opts.azure } : {}),
     log: (message: string) => env.logs.push(message),
     // Scripted merge-fix starter (#130): records the brief and creates the fixer session row;
     // the test then plays the agent (reports, result, GitHub state) deterministically.
@@ -271,6 +275,7 @@ export function createGithubEnv(opts: GithubEnvOptions = {}): GithubEnv {
     store,
     service,
     repo,
+    projects,
     artifacts,
     inbox,
     secrets,

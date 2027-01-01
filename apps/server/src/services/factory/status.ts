@@ -36,6 +36,7 @@ import { spotCheckStatus } from "./spot-checks";
 import { factoryStats, viewRecentItems, viewWindow } from "./stats";
 import { endedByStop } from "./stops";
 import { ACTIVE_STAGES, DONE_STAGES, VIEW_ITEMS, WAITING_STAGES } from "./store";
+import { trackerKindOf } from "./tracker-kind";
 import { wipOf } from "./wip";
 
 /**
@@ -177,7 +178,7 @@ export async function buildStatus(ctx: FactoryContext, projectId: string): Promi
   const wip = wipOf(ctx, project, loop);
   return {
     projectId,
-    tracker: project.kind === "local" ? "local" : "github",
+    tracker: trackerKindOf(project),
     localChecks: checksOf(readProjectConfig(project.path)).map(checkLabel),
     moving: (await ctx.move?.status(project).catch(() => null)) ?? null,
     mode: project.autonomyMode,

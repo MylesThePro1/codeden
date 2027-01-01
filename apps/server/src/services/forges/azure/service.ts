@@ -8,6 +8,9 @@ import {
   type GithubChecksSummary,
   type GithubIssue,
   type GithubPr,
+  type GithubPrDetails,
+  type GithubPrDiff,
+  type GithubPrDiffFile,
   type Project,
   parseAzureDevOpsRemote,
 } from "@codeden/contracts";
@@ -15,6 +18,7 @@ import type { Db } from "../../../db/client";
 import type { EventStore } from "../../../events/store";
 import { badRequest, ServiceError } from "../../errors";
 import type { Exec } from "../../exec";
+import { evidenceFileNames, safeFileName } from "../../github/evidence";
 import { GithubStore } from "../../github/store";
 import type { ProjectService } from "../../projects/project-service";
 import type { SecretStore } from "../../secrets";
@@ -22,11 +26,18 @@ import { AzureDevOpsAuth } from "./auth";
 import { AzureDevOpsClient } from "./client";
 import {
   type AzureBuildRaw,
+  type AzurePrCommitRaw,
+  type AzurePullRequestIterationChangeRaw,
+  type AzurePullRequestIterationRaw,
   type AzurePullRequestRaw,
   type AzurePullRequestThreadRaw,
+  type AzureRefRaw,
   type AzureRepositoryRaw,
   type AzureWorkItemRaw,
+  azurePath,
   buildToCheck,
+  changeStatusOf,
+  mergeStateOf,
   pullRequestWebUrl,
   summarizeAzureChecks,
   toIssue,
@@ -246,6 +257,127 @@ export class AzureDevOpsService {
     return number;
   }
 
+  /** One pull request with its commits and builds, plus the raw payload (description, merge status). */
+  async pullRequest(
+    project: Project,
+    number: number,
+  ): Promise<{ repo: AzureDevOpsRepo; pr: GithubPr; raw: AzurePullRequestRaw }> {
+    const repo = await this.requireRepo(project);
+    const path = this.pullRequestPath(repo, this.requirePullRequestNumber(number));
+    const raw = await this.client.get<AzurePullRequestRaw>(repo, path);
+    if (raw.commits === undefined) {
+      try {
+        const commits = await this.client.get<{ value?: AzurePrCommitRaw[] }>(
+          repo,
+          `${path}/commits`,
+        );
+        raw.commits = commits.value ?? [];
+      } catch {
+        raw.commits = [];
+      }
+    }
+    const builds = await this.builds(repo).catch(() => []);
+    return {
+      repo,
+      raw,
+      pr: toPullRequest(raw, { projectId: project.id, repo, builds }),
+    };
+  }
+
+  /**
+   * Changed files of a pull request (its latest iteration). Azure's change list carries no
+   * per-file line counts or patch text, so those stay honest zeros and nulls.
+   */
+  async pullRequestFiles(repo: AzureDevOpsRepo, number: number): Promise<GithubPrDiffFile[]> {
+    const base = `${this.pullRequestPath(repo, number)}/iterations`;
+    const iterations = await this.client.get<{ value?: AzurePullRequestIterationRaw[] }>(
+      repo,
+      base,
+    );
+    const latest = [...(iterations.value ?? [])]
+      .filter((i) => typeof i.id === "number")
+      .sort((a, b) => (a.id ?? 0) - (b.id ?? 0))
+      .at(-1);
+    if (!latest?.id) return [];
+    const changes = await this.client.get<AzurePullRequestIterationChangeRaw>(
+      repo,
+      `${base}/${latest.id}/changes`,
+    );
+    return (changes.changeEntries ?? []).flatMap((entry) => {
+      const path = entry.item?.path;
+      if (!path || entry.item?.isFolder) return [];
+      const previousPath = entry.originalPath ?? entry.sourceServerItem;
+      return [
+        {
+          path: azurePath(path),
+          ...(previousPath && previousPath !== path
+            ? { previousPath: azurePath(previousPath) }
+            : {}),
+          status: changeStatusOf(entry.changeType),
+          additions: 0,
+          deletions: 0,
+          patch: null,
+        },
+      ];
+    });
+  }
+
+  /** `/api/prs/:id` for an Azure pull request: description, files and the detailed merge state. */
+  async pullRequestDetails(
+    project: Project,
+    number: number,
+  ): Promise<{ repo: AzureDevOpsRepo; details: GithubPrDetails }> {
+    const { repo, pr, raw } = await this.pullRequest(project, number);
+    const files = await this.pullRequestFiles(repo, number);
+    return {
+      repo,
+      details: {
+        ...pr,
+        body: raw.description ?? "",
+        additions: 0,
+        deletions: 0,
+        changedFiles: files.length,
+        mergeState: mergeStateOf(raw),
+        files: files.map(({ patch: _patch, ...file }) => file),
+      },
+    };
+  }
+
+  /** `/api/prs/:id/diff` for an Azure pull request: changed files, patches unavailable (null). */
+  async pullRequestDiff(
+    project: Project,
+    number: number,
+  ): Promise<{ repo: AzureDevOpsRepo; diff: GithubPrDiff }> {
+    const { repo, pr } = await this.pullRequest(project, number);
+    const files = await this.pullRequestFiles(repo, number);
+    return {
+      repo,
+      diff: { headSha: pr.headSha, changedFiles: files.length, files },
+    };
+  }
+
+  /** Update an open Azure pull request's title, description or draft state. */
+  async updatePullRequest(
+    project: Project,
+    number: number,
+    input: { title?: string; description?: string; isDraft?: boolean },
+  ): Promise<{ repo: AzureDevOpsRepo; pr: GithubPr }> {
+    const repo = await this.requireRepo(project);
+    const raw = await this.client.patch<AzurePullRequestRaw>(
+      repo,
+      this.pullRequestPath(repo, this.requirePullRequestNumber(number)),
+      {
+        ...(input.title !== undefined ? { title: input.title } : {}),
+        ...(input.description !== undefined ? { description: input.description } : {}),
+        ...(input.isDraft !== undefined ? { isDraft: input.isDraft } : {}),
+      },
+      {},
+      "project",
+      { contentType: "application/json" },
+    );
+    return { repo, pr: toPullRequest(raw, { projectId: project.id, repo, builds: [] }) };
+  }
+
   /** Create an Azure pull request from `sourceBranch` into `targetBranch`. */
   async createPullRequest(
     project: Project,
@@ -377,6 +509,99 @@ export class AzureDevOpsService {
     };
   }
 
+  /**
+   * Publish evidence files to the `codeden/evidence` branch through Azure's Git push API,
+   * encoding contents in the request body (never in a URL) and creating the branch when it
+   * does not exist yet. Returns the new commit and each file's web URL.
+   */
+  async publishEvidenceFiles(
+    project: Project,
+    folder: string,
+    files: Array<{ name: string; bytes: Buffer; caption?: string }>,
+    message: string,
+  ): Promise<{
+    repo: AzureDevOpsRepo;
+    commitSha: string | null;
+    files: Array<{ name: string; path: string; url: string; caption?: string }>;
+  }> {
+    if (files.length === 0)
+      return { repo: await this.requireRepo(project), commitSha: null, files: [] };
+    const repo = await this.requireRepo(project);
+    const branch = "codeden/evidence";
+    const branchRef = `refs/heads/${branch}`;
+    const refs = await this.client.get<{ value?: AzureRefRaw[] }>(
+      repo,
+      `git/repositories/${encodeURIComponent(repo.repo)}/refs`,
+      { filter: `heads/${branch}` },
+    );
+    const parent = (refs.value ?? []).find((ref) => ref.name === branchRef);
+    const existing = parent
+      ? await this.existingEvidencePaths(repo, folder, branch)
+      : new Set<string>();
+    const names = evidenceFileNames(files.map((f) => f.name));
+    const entries = files.map((file, i) => {
+      const name = names[i] ?? safeFileName(file.name);
+      return { ...file, name, path: `/${folder}/${name}` };
+    });
+    const zero = "0".repeat(40);
+    const response = await this.client.post<{
+      commits?: Array<{ commitId?: string }>;
+      refUpdates?: Array<{ newObjectId?: string }>;
+    }>(repo, `git/repositories/${encodeURIComponent(repo.repo)}/pushes`, {
+      refUpdates: [{ name: branchRef, oldObjectId: parent?.objectId ?? zero }],
+      commits: [
+        {
+          comment: message,
+          changes: entries.map((entry) => ({
+            changeType: existing.has(entry.path) ? "edit" : "add",
+            item: { path: entry.path },
+            newContent: {
+              content: entry.bytes.toString("base64"),
+              contentType: "base64encoded",
+            },
+          })),
+        },
+      ],
+    });
+    const commitSha =
+      response.commits?.[0]?.commitId ??
+      response.refUpdates?.[0]?.newObjectId ??
+      parent?.objectId ??
+      null;
+    return {
+      repo,
+      commitSha,
+      files: entries.map((entry) => ({
+        name: entry.name,
+        path: entry.path,
+        url: evidenceItemUrl(repo, branch, commitSha, entry.path),
+        caption: entry.caption,
+      })),
+    };
+  }
+
+  private async existingEvidencePaths(
+    repo: AzureDevOpsRepo,
+    folder: string,
+    branch: string,
+  ): Promise<Set<string>> {
+    try {
+      const items = await this.client.get<{ value?: Array<{ path?: string }> }>(
+        repo,
+        `git/repositories/${encodeURIComponent(repo.repo)}/items`,
+        {
+          scopePath: `/${folder}`,
+          recursionLevel: "oneLevel",
+          "versionDescriptor.version": branch,
+          "versionDescriptor.versionType": "branch",
+        },
+      );
+      return new Set((items.value ?? []).flatMap((item) => (item.path ? [item.path] : [])));
+    } catch {
+      return new Set();
+    }
+  }
+
   /** Work items of the project's team project, newest changed first, in the issue shape. */
   async workItems(
     project: Project,
@@ -459,4 +684,21 @@ function headRef(branch: string, field: string): string {
     : trimmed.replace(/^heads\//, "");
   if (!name) throw badRequest(`A ${field} branch is required`, "invalid_branch");
   return `refs/heads/${name}`;
+}
+
+/** The Azure web URL of one evidence file pinned to the commit that added it. */
+function evidenceItemUrl(
+  repo: AzureDevOpsRepo,
+  branch: string,
+  commitSha: string | null,
+  path: string,
+): string {
+  const base = repo.baseUrl.replace(/\/+$/, "");
+  const version = commitSha ? `GC${commitSha}` : `GB${branch}`;
+  const url = new URL(
+    `${base}/${encodeURIComponent(repo.project)}/_git/${encodeURIComponent(repo.repo)}`,
+  );
+  url.searchParams.set("path", path);
+  url.searchParams.set("version", version);
+  return url.toString();
 }

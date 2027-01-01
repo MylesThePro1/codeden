@@ -2,6 +2,7 @@ import {
   Artifact,
   Automation,
   type AutomationRun,
+  AzureDevOpsRepo,
   GroupMemoryEntry,
   InboxItem,
   type ItemRecord,
@@ -66,7 +67,12 @@ export function projectToRow(p: Project): ProjectRow {
     executionBackend: p.execution?.backend ?? "local",
     pinned: p.pinned,
     sortOrder: p.sortOrder,
-    github: p.kind === "github" ? p.github : null,
+    github:
+      p.kind === "github"
+        ? p.github
+        : p.kind === "local"
+          ? ((p.azureDevOps ?? null) as unknown as NonNullable<ProjectRow["github"]>)
+          : null,
     bitbucket: p.kind === "bitbucket" ? p.bitbucket : null,
     pendingGithub: p.kind === "local" ? (p.pendingGithub ?? null) : null,
     remoteWarning: p.remoteWarning ?? null,
@@ -95,6 +101,9 @@ export function rowToProject(r: ProjectRow): Project {
     ...(r.kind === "github" ? { github } : {}),
     ...(r.kind === "bitbucket" ? { bitbucket } : {}),
     ...(r.kind === "local" && pendingGithub ? { pendingGithub } : {}),
+    ...(r.kind === "local" && github && AzureDevOpsRepo.safeParse(github).success
+      ? { azureDevOps: AzureDevOpsRepo.parse(github) }
+      : {}),
     ...(remoteWarning ? { remoteWarning } : {}),
   });
 }

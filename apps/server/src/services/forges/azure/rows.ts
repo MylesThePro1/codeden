@@ -9,6 +9,7 @@ import {
   type GithubReview,
   githubPrId,
   type Mergeable,
+  type PrMergeState,
   type ReviewDecision,
 } from "@codeden/contracts";
 
@@ -65,6 +66,31 @@ export interface AzurePullRequestThreadRaw {
   status?: string;
   comments?: AzurePullRequestCommentRaw[];
   _links?: { self?: { href?: string } };
+}
+
+/** One iteration (a push's snapshot) of an Azure pull request. */
+export interface AzurePullRequestIterationRaw {
+  id?: number;
+}
+
+/** One changed file inside a pull request iteration's change list. */
+export interface AzurePullRequestChangeEntryRaw {
+  changeTrackingId?: number;
+  changeType?: string;
+  originalPath?: string;
+  item?: { path?: string; isFolder?: boolean };
+  sourceServerItem?: string;
+}
+
+/** The response of a pull request iteration's changes endpoint. */
+export interface AzurePullRequestIterationChangeRaw {
+  changeEntries?: AzurePullRequestChangeEntryRaw[];
+}
+
+/** One ref from the Azure Git refs endpoint. */
+export interface AzureRefRaw {
+  name?: string;
+  objectId?: string;
 }
 
 export interface AzureBuildRaw {
@@ -190,6 +216,17 @@ function reviewDecision(reviews: GithubReview[]): ReviewDecision {
   if (reviews.some((r) => r.state === "changes_requested")) return "changes_requested";
   if (reviews.some((r) => r.state === "approved")) return "approved";
   return reviews.length > 0 ? "review_required" : "none";
+}
+
+/** Azure's merge status in the detailed merge-state vocabulary. */
+export function mergeStateOf(raw: AzurePullRequestRaw): PrMergeState {
+  if (raw.isDraft && raw.status !== "completed" && raw.status !== "abandoned") return "draft";
+  const status = (raw.mergeStatus ?? "").toLowerCase();
+  if (status === "succeeded") return "clean";
+  if (status === "conflicts") return "dirty";
+  if (status === "failure") return "unstable";
+  if (status === "queued" || status === "notset") return "unknown";
+  return "unknown";
 }
 
 function mergeableOf(raw: AzurePullRequestRaw): Mergeable {
@@ -396,4 +433,28 @@ export function toIssue(
     stateReason: workItemStateReason(raw),
     sessionIds: [],
   };
+}
+
+/** Normalize an Azure item path: `/src/a.ts` → `src/a.ts`. */
+export function azurePath(path: string): string {
+  return path.replace(/^\/+/, "");
+}
+
+const CHANGE_STATUS: Record<string, string> = {
+  add: "added",
+  delete: "removed",
+  edit: "modified",
+  rename: "renamed",
+  sourceRename: "renamed",
+  targetRename: "renamed",
+};
+
+/** An Azure change type (`add`, `edit`, `edit, rename`, ...) in GitHub's file-status words. */
+export function changeStatusOf(changeType: string | undefined): string {
+  const parts = (changeType ?? "").split(",").map((part) => part.trim());
+  for (const part of parts) {
+    const mapped = CHANGE_STATUS[part];
+    if (mapped) return mapped;
+  }
+  return (changeType ?? "changed").trim().toLowerCase() || "changed";
 }

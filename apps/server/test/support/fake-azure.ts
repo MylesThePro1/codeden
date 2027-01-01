@@ -1,5 +1,6 @@
 import type { Exec, ExecResult } from "../../src/services/exec";
 import type {
+  AzurePullRequestChangeEntryRaw,
   AzurePullRequestRaw,
   AzurePullRequestThreadRaw,
   AzureWorkItemCommentRaw,
@@ -68,6 +69,7 @@ export function fakeAzure(
     viewer?: string;
     states?: AzureWorkItemStateRaw[];
     pullRequests?: AzurePullRequestRaw[];
+    changes?: Record<number, AzurePullRequestChangeEntryRaw[]>;
   } = {},
 ) {
   const viewer = opts.viewer ?? AZURE_VIEWER;
@@ -78,12 +80,30 @@ export function fakeAzure(
     if (pr.pullRequestId) pullRequests.set(pr.pullRequestId, { ...pr });
   }
   const prThreads = new Map<number, AzurePullRequestThreadRaw[]>();
+  const prChanges = new Map<number, AzurePullRequestChangeEntryRaw[]>(
+    Object.entries(opts.changes ?? {}).map(([id, entries]) => [Number(id), entries]),
+  );
+  const refs = new Map<string, string>();
+  const branchFiles = new Map<string, Map<string, string>>();
+  const pushes: Array<{
+    refUpdates?: Array<{ name?: string; oldObjectId?: string }>;
+    commits?: Array<{
+      comment?: string;
+      changes?: Array<{
+        changeType?: string;
+        item?: { path?: string };
+        newContent?: { content?: string; contentType?: string };
+      }>;
+    }>;
+  }> = [];
   const calls: AzureCall[] = [];
   let nextItem = 100;
   let nextComment = 1;
   let nextPr = Math.max(0, ...pullRequests.keys()) + 1;
   let nextThread = 1;
   let nextPrComment = 1;
+  let nextCommit = 1;
+  const zero = "0".repeat(40);
   const now = () => new Date().toISOString();
 
   const itemUrl = (id: number) => `https://dev.azure.com/acme/Widgets/_workitems/edit/${id}`;
@@ -178,6 +198,85 @@ export function fakeAzure(
       }
       return json(item);
     }
+    const prIterationChanges =
+      /_apis\/git\/repositories\/([^/?]+)\/pullrequests\/(\d+)\/iterations\/(\d+)\/changes/i.exec(
+        url,
+      );
+    if (prIterationChanges) {
+      const id = Number(prIterationChanges[2]);
+      if (!pullRequests.has(id)) return json({ message: "not found" }, 404);
+      return json({ changeEntries: prChanges.get(id) ?? [] });
+    }
+    const prIterations =
+      /_apis\/git\/repositories\/([^/?]+)\/pullrequests\/(\d+)\/iterations(?:\?|$)/i.exec(url);
+    if (prIterations) {
+      const id = Number(prIterations[2]);
+      if (!pullRequests.has(id)) return json({ message: "not found" }, 404);
+      return json({ value: [{ id: 1 }] });
+    }
+    const refsRoute = /_apis\/git\/repositories\/([^/?]+)\/refs(?:\?|$)/i.exec(url);
+    if (refsRoute) {
+      const wanted = new URL(url).searchParams.get("filter");
+      const prefix = wanted ? `refs/heads/${wanted}` : null;
+      const value = [...refs.entries()]
+        .filter(([name]) => !prefix || name === prefix)
+        .map(([name, objectId]) => ({ name, objectId }));
+      return json({ value });
+    }
+    const itemsRoute = /_apis\/git\/repositories\/([^/?]+)\/items(?:\?|$)/i.exec(url);
+    if (itemsRoute) {
+      const params = new URL(url).searchParams;
+      const scope = (params.get("scopePath") ?? "").replace(/\/+$/, "");
+      const version = params.get("versionDescriptor.version") ?? "";
+      const branch = version.startsWith("heads/")
+        ? `refs/${version}`
+        : refs.has(`refs/heads/${version}`)
+          ? `refs/heads/${version}`
+          : version;
+      const files = branchFiles.get(branch) ?? new Map<string, string>();
+      const value = [...files.keys()]
+        .filter((path) => !scope || path === scope || path.startsWith(`${scope}/`))
+        .map((path) => ({ path, isFolder: false }));
+      return json({ value });
+    }
+    const pushesRoute = /_apis\/git\/repositories\/([^/?]+)\/pushes(?:\?|$)/i.exec(url);
+    if (pushesRoute && method === "POST") {
+      const input = JSON.parse(body ?? "{}") as (typeof pushes)[number];
+      const refUpdate = input.refUpdates?.[0];
+      if (!refUpdate?.name) return json({ message: "refUpdates is required" }, 400);
+      const current = refs.get(refUpdate.name) ?? zero;
+      if (current !== (refUpdate.oldObjectId ?? zero)) {
+        return json({ message: "stale oldObjectId" }, 409);
+      }
+      const files = branchFiles.get(refUpdate.name) ?? new Map<string, string>();
+      for (const commit of input.commits ?? []) {
+        for (const change of commit.changes ?? []) {
+          const path = change.item?.path;
+          if (!path) continue;
+          if (change.changeType === "delete") files.delete(path);
+          else if (change.changeType === "add" && files.has(path)) {
+            return json({ message: "path already exists" }, 409);
+          } else if (change.changeType === "edit" && !files.has(path)) {
+            return json({ message: "path does not exist" }, 400);
+          } else {
+            const content = change.newContent?.content ?? "";
+            const decoded =
+              change.newContent?.contentType === "base64encoded"
+                ? Buffer.from(content, "base64").toString("utf8")
+                : content;
+            files.set(path, decoded);
+          }
+        }
+      }
+      branchFiles.set(refUpdate.name, files);
+      const commitId = `evidence-${nextCommit++}`;
+      refs.set(refUpdate.name, commitId);
+      pushes.push(input);
+      return json(
+        { commits: [{ commitId }], refUpdates: [{ name: refUpdate.name, newObjectId: commitId }] },
+        201,
+      );
+    }
     const prThread = /_apis\/git\/repositories\/([^/?]+)\/pullrequests\/(\d+)\/threads/i.exec(url);
     if (prThread) {
       const id = Number(prThread[2]);
@@ -236,6 +335,9 @@ export function fakeAzure(
       if (method === "PATCH") {
         const patch = JSON.parse(body ?? "{}") as {
           status?: string;
+          title?: string;
+          description?: string;
+          isDraft?: boolean;
           lastMergeSourceCommit?: { commitId?: string };
         };
         if (patch.status === "completed") {
@@ -250,6 +352,9 @@ export function fakeAzure(
         }
         if (patch.status) pr.status = patch.status;
         if (patch.lastMergeSourceCommit) pr.lastMergeSourceCommit = patch.lastMergeSourceCommit;
+        if (patch.title !== undefined) pr.title = patch.title;
+        if (patch.description !== undefined) pr.description = patch.description;
+        if (patch.isDraft !== undefined) pr.isDraft = patch.isDraft;
       }
       return json(pr);
     }
@@ -301,5 +406,9 @@ export function fakeAzure(
     comments,
     pullRequests,
     prThreads,
+    prChanges,
+    refs,
+    branchFiles,
+    pushes,
   };
 }

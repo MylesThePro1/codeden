@@ -12,6 +12,7 @@ import {
   type GithubPrDiff,
   type GithubPrsResponse,
   type GithubSyncStatus,
+  type IssueTracker,
   isFactoryMode,
   isLocalWorkUrl,
   type MergeFixReport,
@@ -45,6 +46,7 @@ import type { SettingsStore } from "../../settings-store";
 import type { ArtifactService } from "../artifacts";
 import { badRequest, conflict, errorMessage, notFound, ServiceError } from "../errors";
 import type { Exec } from "../exec";
+import { attachAzureEvidence } from "../forges/azure/evidence";
 import type { AzureDevOpsService } from "../forges/azure/service";
 import type { GitBroker } from "../git-broker";
 import type { InboxService } from "../inbox-service";
@@ -53,8 +55,11 @@ import type { LocalWork } from "../local-work/service";
 import type { NoticeDraft } from "../orchestration/notices";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerDeps } from "../runner-port";
+import { runnerForSession, toServiceError } from "../runner-port";
 import type { SecretStore } from "../secrets";
 import type { SessionRepo } from "../sessions/repo";
+import { sessionWorkdir } from "../sessions/workdir";
+import { fromTrackerIssue, fromTrackerIssueDetails } from "../tracker/issue-shape";
 import { TrackerRegistry } from "../tracker/tracker-registry";
 import { remoteWorkspaceFs } from "../workspace-fs/workspace-fs";
 import { type AttachEvidenceInput, type AttachEvidenceResult, attachEvidence } from "./attach";
@@ -71,6 +76,8 @@ import {
   type CreatePullRequestInput,
   type CreatePullRequestResult,
   createPullRequest,
+  pullRequestBody,
+  pushBranch,
   recordFetchedPr,
   refreshPr,
 } from "./pull-requests";
@@ -342,6 +349,10 @@ export class GithubService {
 
   /** One issue, fresh from GitHub, with its latest comments. */
   async getIssue(projectId: string, number: number): Promise<GithubIssueDetails> {
+    if (this.azureProject(projectId)) {
+      const tracker = await this.azureTracker(projectId);
+      return githubIssueDetails(fromTrackerIssueDetails(await tracker.getIssue(number)));
+    }
     if (this.local(projectId)) return this.deps.local.items.details(projectId, number);
     return issues.getIssueDetails(this.issueDeps(), projectId, this.githubRepo(projectId), number);
   }
@@ -351,11 +362,29 @@ export class GithubService {
     number: number,
     req: TriageIssueRequest,
   ): Promise<TriageIssueResult> {
+    if (this.azureProject(projectId)) {
+      throw conflict(
+        "Triage decisions are not supported for Azure DevOps work items yet",
+        "triage_unsupported",
+      );
+    }
     if (this.local(projectId)) return this.deps.local.items.triage(projectId, number, req);
     return issues.triageIssue(this.issueDeps(), projectId, this.githubRepo(projectId), number, req);
   }
 
   async createIssue(projectId: string, req: CreateGithubIssueRequest): Promise<GithubIssue> {
+    if (this.azureProject(projectId)) {
+      const tracker = await this.azureTracker(projectId);
+      const ref = await tracker.createIssue({
+        title: req.title,
+        body: req.body,
+        labels: req.labels,
+      });
+      if (ref.number === null) {
+        throw new ServiceError(502, "azure_error", "Azure DevOps created a work item with no id");
+      }
+      return githubIssue(fromTrackerIssue(await tracker.getIssue(ref.number)));
+    }
     if (this.local(projectId)) return this.deps.local.items.create(projectId, req);
     return issues.createIssue(this.issueDeps(), projectId, this.githubRepo(projectId), req);
   }
@@ -366,6 +395,15 @@ export class GithubService {
     body: string,
     by: CommentBy = "codeden",
   ): Promise<{ id: number; url: string }> {
+    if (this.azureProject(projectId)) {
+      const tracker = await this.azureTracker(projectId);
+      if (!tracker.capabilities().comments) {
+        throw conflict("This issue tracker cannot comment on issues", "tracker_unsupported");
+      }
+      const posted = await tracker.comment(number, body);
+      const id = Number(posted.id);
+      return { id: Number.isInteger(id) ? id : 0, url: posted.url };
+    }
     if (this.local(projectId)) return this.deps.local.items.comment(projectId, number, body, by);
     return issues.commentOnIssue(this.issueDeps(), this.githubRepo(projectId), number, body);
   }
@@ -375,12 +413,38 @@ export class GithubService {
     number: number,
     req: GithubLabelRequest,
   ): Promise<GithubIssue> {
+    if (this.azureProject(projectId)) {
+      const tracker = await this.azureTracker(projectId);
+      if (!tracker.capabilities().labels) {
+        throw conflict("This issue tracker cannot label issues", "tracker_unsupported");
+      }
+      await tracker.setLabels(number, { add: req.add, remove: req.remove });
+      return githubIssue(fromTrackerIssue(await tracker.getIssue(number)));
+    }
     if (this.local(projectId)) return this.deps.local.items.label(projectId, number, req);
     return issues.labelIssue(this.issueDeps(), projectId, this.githubRepo(projectId), number, req);
   }
 
-  /** Close or reopen a work item kept here; on GitHub that is done on GitHub. */
-  setIssueState(projectId: string, number: number, req: SetIssueStateRequest): GithubIssue {
+  /** Close or reopen a work item kept here (or on Azure DevOps); on GitHub that is done on GitHub. */
+  async setIssueState(
+    projectId: string,
+    number: number,
+    req: SetIssueStateRequest,
+  ): Promise<GithubIssue> {
+    if (this.azureProject(projectId)) {
+      const tracker = await this.azureTracker(projectId);
+      if (req.state === "open") {
+        await tracker.setStatus(number, "started");
+      } else {
+        const canceled = req.reason === "not_planned";
+        if (canceled && !tracker.capabilities().stateReasons) {
+          await tracker.setStatus(number, "completed");
+        } else {
+          await tracker.setStatus(number, canceled ? "canceled" : "completed");
+        }
+      }
+      return githubIssue(fromTrackerIssue(await tracker.getIssue(number)));
+    }
     if (this.local(projectId)) return this.deps.local.items.setState(projectId, number, req);
     throw conflict("Close or reopen this issue on GitHub", "on_github");
   }
@@ -398,6 +462,13 @@ export class GithubService {
     number: number,
     opts: { cached?: boolean } = {},
   ): Promise<GithubPr> {
+    const azure = this.azureProject(projectId);
+    if (azure) {
+      const cached = this.data.pr(projectId, number);
+      if (opts.cached && cached) return cached;
+      const { service } = this.azureTarget(projectId);
+      return (await service.pullRequest(azure, number)).pr;
+    }
     const local = this.local(projectId);
     if (local) {
       const { changes } = this.deps.local;
@@ -412,6 +483,12 @@ export class GithubService {
   /** `/api/prs/:id`: status plus body, size and every changed file (without patches). */
   async getPrDetails(prId: string, opts: { factory?: boolean } = {}): Promise<GithubPrDetails> {
     const { projectId, number } = this.parsePrId(prId);
+    const azure = this.azureProject(projectId);
+    if (azure) {
+      const { service } = this.azureTarget(projectId);
+      const { details } = await service.pullRequestDetails(azure, number);
+      return { ...details, mergeFix: this.mergeFix.latestForPr(projectId, number) };
+    }
     const local = this.local(projectId);
     if (local) return this.deps.local.changes.details(local, number);
     if (opts.factory) {
@@ -465,6 +542,11 @@ export class GithubService {
   /** `/api/prs/:id/diff`: every changed file with its patch, at the PR's current head. */
   async getPrDiff(prId: string): Promise<GithubPrDiff> {
     const { projectId, number } = this.parsePrId(prId);
+    const azure = this.azureProject(projectId);
+    if (azure) {
+      const { service } = this.azureTarget(projectId);
+      return (await service.pullRequestDiff(azure, number)).diff;
+    }
     const local = this.local(projectId);
     if (local) return this.deps.local.changes.diff(local, number);
     const repo = this.githubRepo(projectId);
@@ -484,6 +566,7 @@ export class GithubService {
   async requestMerge(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
     // The merge fixer works on GitHub's pull requests; a change kept here reports its own conflict.
+    if (this.azureProject(projectId)) return this.mergePr(prId, req);
     if (this.local(projectId)) return this.mergePr(prId, req);
     const pr = await this.getPrStatus(projectId, number);
     if (pr.state === "open" && pr.mergeable === "conflicting" && this.autoMergeFix()) {
@@ -518,6 +601,16 @@ export class GithubService {
   /** Merge a PR (squash by default); the merge follow-up runs from the `pr.merged` event. */
   async mergePr(prId: string, req: MergePrRequest): Promise<MergePrResponse> {
     const { projectId, number } = this.parsePrId(prId);
+    const azure = this.azureProject(projectId);
+    if (azure) {
+      const { service } = this.azureTarget(projectId);
+      const { pr } = await service.mergePullRequest(azure, number, {
+        ...((req.commitMessage ?? req.commitTitle)
+          ? { commitMessage: req.commitMessage ?? req.commitTitle }
+          : {}),
+      });
+      return { merged: pr.state === "merged", sha: null };
+    }
     const local = this.local(projectId);
     if (local) {
       const { sha = null, commitTitle: title } = req;
@@ -545,6 +638,9 @@ export class GithubService {
   /** Close a pull request of a project whose work is kept here, without merging it. */
   closePr(prId: string): GithubPr {
     const { projectId, number } = this.parsePrId(prId);
+    if (this.azureProject(projectId)) {
+      throw conflict("Close this pull request in Azure DevOps", "azure_ui");
+    }
     const local = this.local(projectId);
     if (!local) throw conflict("Close this pull request on GitHub", "on_github");
     return this.deps.local.changes.close(local, number);
@@ -553,6 +649,9 @@ export class GithubService {
   /** Undo a merged change of a project whose work is kept here, with a commit of its own. */
   async undoPr(prId: string): Promise<{ sha: string }> {
     const { projectId, number } = this.parsePrId(prId);
+    if (this.azureProject(projectId)) {
+      throw conflict("Revert this pull request in Azure DevOps", "azure_ui");
+    }
     const local = this.local(projectId);
     if (!local) throw conflict("Revert this pull request on GitHub", "on_github");
     return this.deps.local.merges.undo(local, number);
@@ -572,6 +671,8 @@ export class GithubService {
         "read_only",
       );
     }
+    const azure = this.azureProject(session.projectId);
+    if (azure) return this.createAzurePullRequest(session, azure, input);
     const local = this.local(session.projectId);
     if (local) return this.deps.local.changes.submit(local, session, input);
     // A fixer never pushes past its stops (#130): a reported or worktree-detected protected
@@ -587,12 +688,138 @@ export class GithubService {
     return result;
   }
 
+  /**
+   * `create_pull_request` for an Azure-backed project: push the session branch through its
+   * runner, then create or update the Azure pull request and link it to the session.
+   */
+  private async createAzurePullRequest(
+    session: Session,
+    project: Project,
+    input: CreatePullRequestInput,
+  ): Promise<CreatePullRequestResult> {
+    const { service } = this.azureTarget(project.id);
+    const branch = session.branch;
+    if (!branch) {
+      throw conflict("This session has no branch to open a pull request from", "no_branch");
+    }
+    const base = input.base ?? session.baseBranch ?? project.defaultBranch;
+    if (!base) {
+      throw conflict(
+        "This project has no default branch to open a pull request into",
+        "no_base_branch",
+      );
+    }
+    if (branch === base) {
+      throw conflict(
+        `The session works on ${base} itself; a pull request needs its own branch`,
+        "same_branch",
+      );
+    }
+    const cwd = sessionWorkdir(session);
+    const runner = runnerForSession(this.deps, session.id);
+    let commit: string | null = null;
+    let forcePushed = false;
+    try {
+      const status = await runner.request({ name: "git.status", cwd }, 30_000);
+      if (status.files.length > 0) {
+        if (!input.commitMessage) {
+          throw badRequest(
+            `There are ${status.files.length} uncommitted change(s). Commit them first or pass commitMessage.`,
+            "uncommitted_changes",
+          );
+        }
+        commit = (
+          await runner.request(
+            { name: "git.commit", cwd, message: input.commitMessage },
+            5 * 60_000,
+          )
+        ).commit;
+      }
+      // No brokered credential here: the Azure PAT stays in REST Authorization headers only.
+      forcePushed = await pushBranch(runner, session, cwd, branch, undefined);
+    } catch (error) {
+      throw toServiceError(error);
+    }
+    const issue = input.issue ?? session.issue?.number ?? null;
+    const tracker = await this.trackers.forProjectId(project.id).catch(() => null);
+    const issueText =
+      issue !== null && tracker
+        ? tracker.closingKeywordFor(issue)
+        : issue !== null
+          ? `Fixes AB#${issue}`
+          : null;
+    const text = input.body ?? "";
+    const withIssue =
+      issueText &&
+      !new RegExp(`\\b${issueText.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(text)
+        ? [text.trim(), issueText].filter(Boolean).join("\n\n")
+        : text;
+    const description = pullRequestBody(withIssue, null, session);
+    const open = await service.pullRequests(project, { state: "open", limit: 100 });
+    const existing = open.prs.find((pr) => pr.headBranch === branch && pr.baseBranch === base);
+    let number: number;
+    let url: string;
+    let state: GithubPr["state"];
+    if (existing) {
+      const updated = await service.updatePullRequest(project, existing.number, {
+        title: input.title,
+        description,
+        ...(input.draft !== undefined ? { isDraft: input.draft } : {}),
+      });
+      number = updated.pr.number;
+      url = updated.pr.url;
+      state = updated.pr.state;
+    } else {
+      const created = await service.createPullRequest(project, {
+        title: input.title,
+        description,
+        sourceBranch: branch,
+        targetBranch: base,
+        ...(input.draft !== undefined ? { draft: input.draft } : {}),
+      });
+      number = created.pr.number;
+      url = created.pr.url;
+      state = created.pr.state;
+    }
+    const issueRow = issue !== null ? this.data.issue(project.id, issue) : undefined;
+    this.deps.repo.update(session.id, (s) => ({
+      ...s,
+      pr: { number, url, state, title: input.title },
+      issue: s.issue ?? (issueRow ? { number: issueRow.number, url: issueRow.url } : s.issue),
+    }));
+    return {
+      number,
+      url,
+      state,
+      created: !existing,
+      branch,
+      base,
+      commit,
+      forcePushed,
+    };
+  }
+
   /** `attach_evidence`: files to the evidence branch plus a comment on the PR or issue. */
   async attachEvidence(
     sessionId: string,
     input: AttachEvidenceInput,
   ): Promise<AttachEvidenceResult> {
     const session = this.deps.repo.get(sessionId);
+    const azure = this.azureProject(session.projectId);
+    if (azure) {
+      const { service } = this.azureTarget(session.projectId);
+      const tracker = await this.trackers.forProjectId(azure.id).catch(() => null);
+      return attachAzureEvidence({
+        azure: service,
+        tracker,
+        project: azure,
+        session,
+        artifacts: this.deps.artifacts,
+        input,
+        home: this.deps.home,
+        remote: remoteWorkspaceFs(this.deps, session),
+      });
+    }
     const local = this.local(session.projectId);
     if (local) return this.deps.local.attachEvidence(local, session, input);
     return attachEvidence(
@@ -632,12 +859,14 @@ export class GithubService {
         ? await this.bitbucketConnection()
         : project.kind === "github"
           ? await this.connectionFor(project)
-          : {
-              connected: false,
-              source: null,
-              login: null,
-              message: "Local-only project: forge features are off",
-            };
+          : project.kind === "local" && project.azureDevOps
+            ? await this.azureConnection()
+            : {
+                connected: false,
+                source: null,
+                login: null,
+                message: "Local-only project: forge features are off",
+              };
     return { connection, issue: session.issue, pr };
   }
 
@@ -724,7 +953,7 @@ export class GithubService {
     const byId = new Map(scoped.map((p) => [p.id, p] as const));
     // Forge projects contribute entries; local-only ones are listed but empty.
     const forgeIds = scoped
-      .filter((p) => p.kind === "github" || p.kind === "bitbucket")
+      .filter((p) => p.kind === "github" || p.kind === "bitbucket" || isAzureProject(p))
       .map((p) => p.id);
     const after = query.cursor ? parseQueueCursor(query.cursor) : null;
     const wantIssues = query.kind === "all" || query.kind === "issue";
@@ -875,15 +1104,37 @@ export class GithubService {
       };
     }
     if (project.kind !== "github") {
+      if (!isAzureProject(project)) {
+        return {
+          id: project.id,
+          name: project.name,
+          kind: "local",
+          repo: null,
+          lastSyncAt: null,
+          sync: "local_only",
+          lastError: null,
+          factoryEnabled: false,
+          factoryBlockedBy: factory.blockedBy,
+        };
+      }
+      const azureSync = this.data.syncState(project.id);
+      const paused = rateLimitPause(azureSync).active;
+      const syncState = paused
+        ? "stale"
+        : azureSync.lastSyncAt === null
+          ? "never_synced"
+          : nowMs - Date.parse(azureSync.lastSyncAt) > WORK_QUEUE_STALE_AFTER_MS
+            ? "stale"
+            : "synced";
       return {
         id: project.id,
         name: project.name,
-        kind: "local",
-        repo: null,
-        lastSyncAt: null,
-        sync: "local_only",
-        lastError: null,
-        factoryEnabled: false,
+        kind: "azure",
+        repo: forgeLabel(project),
+        lastSyncAt: azureSync.lastSyncAt,
+        sync: syncState,
+        lastError: azureSync.lastError,
+        factoryEnabled: factory.enabled,
         factoryBlockedBy: factory.blockedBy,
       };
     }
@@ -1108,6 +1359,33 @@ export class GithubService {
 
   // ------------------------------------------------------------ helpers
 
+  /** The Azure-backed project, when the project's origin is an Azure DevOps remote. */
+  private azureProject(projectId: string | null): Project | null {
+    if (!projectId) return null;
+    const project = this.deps.projects.get(projectId);
+    return isAzureProject(project) ? project : null;
+  }
+
+  /** The Azure project and its service, or a 409 when Azure isn't wired on this server. */
+  private azureTarget(projectId: string | null): { project: Project; service: AzureDevOpsService } {
+    const project = this.azureProject(projectId);
+    if (!project)
+      throw conflict("This project is not an Azure DevOps project", "not_an_azure_project");
+    if (!this.deps.azure) {
+      throw conflict("Azure DevOps is unavailable here", "azure_unavailable");
+    }
+    return { project, service: this.deps.azure };
+  }
+
+  /** The project's issue tracker, or a 409 when no adapter can be resolved. */
+  private async azureTracker(projectId: string): Promise<IssueTracker> {
+    const tracker = await this.trackers.forProjectId(projectId);
+    if (!tracker) {
+      throw conflict("Azure DevOps is unavailable here", "azure_unavailable");
+    }
+    return tracker;
+  }
+
   /** The project, when its work is kept on this computer; null for one on GitHub. */
   private local(projectId: string | null): Project | null {
     return this.deps.local.projectOf(projectId);
@@ -1240,7 +1518,29 @@ function forgeLabel(project: Project): string | null {
   if (project.kind === "github") return `${project.github.owner}/${project.github.repo}`;
   if (project.kind === "bitbucket")
     return `${project.bitbucket.workspace}/${project.bitbucket.repo}`;
+  if (project.kind === "local" && project.azureDevOps) {
+    return `${project.azureDevOps.project}/${project.azureDevOps.repo}`;
+  }
   return null;
+}
+
+/** Whether a project's forge is Azure DevOps (kept `kind: "local"` with an Azure remote). */
+function isAzureProject(project: Project): boolean {
+  return project.kind === "local" && project.azureDevOps !== undefined;
+}
+
+function githubIssue(issue: GithubIssue | null): GithubIssue {
+  if (!issue) {
+    throw new ServiceError(502, "azure_error", "Azure DevOps returned a work item with no id");
+  }
+  return issue;
+}
+
+function githubIssueDetails(details: GithubIssueDetails | null): GithubIssueDetails {
+  if (!details) {
+    throw new ServiceError(502, "azure_error", "Azure DevOps returned a work item with no id");
+  }
+  return details;
 }
 
 /** Whether a project's factory runs, and why not when it doesn't (plain words). */
@@ -1252,7 +1552,12 @@ function factoryEligibility(project: Project): { enabled: boolean; blockedBy: st
     };
   }
   if (project.kind !== "github") {
-    return { enabled: false, blockedBy: "Local-only project: the factory needs a GitHub project" };
+    return {
+      enabled: false,
+      blockedBy: isAzureProject(project)
+        ? "Azure DevOps project: the factory needs a GitHub project"
+        : "Local-only project: the factory needs a GitHub project",
+    };
   }
   if (forgeOf(project.github) !== "github") {
     return {

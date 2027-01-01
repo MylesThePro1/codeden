@@ -804,10 +804,12 @@ nullable `projects.tracker`) is still ahead. Azure work items now plug into that
 - **Background sync and projection** (`apps/server/src/services/forges/azure/sync.ts`):
   Azure projects sync on the same schedule and pacing as GitHub, projecting PRs, work items
   and bounded changes into the shared tables so the data survives restart.
-- **Read-only web projection** (`apps/web/src/components/github/project-github.tsx`,
+- **Web projection** (`apps/web/src/components/github/project-github.tsx`,
   `apps/server/src/services/github/github-service.ts`): a local project with an Azure
-  `origin` shows its synced work items and pull requests read-only, with the Azure repository
-  named in the project header.
+  `origin` shows its synced work items and pull requests, with the Azure repository named in
+  the project header. When the Azure PAT is configured, PR rows open the shared details dialog
+  (files, checks, reviews and merge); without one the synced items stay visible with a
+  connection notice, and Bitbucket stays read-only.
 - **Pull-request writes** (`service.ts`, `routes/forges.ts`): create a PR, list and post PR
   comments, and complete a PR (plain JSON PATCH with `lastMergeSourceCommit` and
   `completionOptions`); branch refs are normalized to `refs/heads/...`.
@@ -824,12 +826,40 @@ nullable `projects.tracker`) is still ahead. Azure work items now plug into that
   Authorization header. `apps/server/test/azure-pr-writes.test.ts` covers PR create, comments,
   merge, branch normalization and the PAT staying out of URLs and responses.
 
-#### Named capability gaps (Phase 2, [#265](https://github.com/MylesThePro1/codeden/issues/265))
+#### Phase 2 server seam ([#265](https://github.com/MylesThePro1/codeden/issues/265))
 
-- No evidence attach, PR files/diff or inline review threads; reviews carry votes only, and PR
-  comments are not read as tracker commenters.
-- The PR write routes have no web UI yet; the project view remains read-only.
-- Project kind stays `local` until the seam lands; the factory and PR feedback stay GitHub-only.
+- **Issue writes through the seam**: Azure-backed projects now route `getIssue`,
+  `createIssue`, `commentOnIssue`, `labelIssue` and `setIssueState` to the project's
+  `IssueTracker` (capability-gated), mapping `TrackerIssue`/`TrackerIssueDetails` back to the
+  existing `GithubIssue`/`GithubIssueDetails` shapes. Triage stays unsupported with a clear
+  409.
+- **PR reads and writes**: `getPrDetails`, `getPrDiff`, `getPrStatus`, `requestMerge` and
+  `mergePr` work for Azure projects. Details carry the description, detailed merge state and
+  changed files from the PR's latest iteration; Azure's change list has no per-file line
+  counts or patch text, so additions/deletions stay 0 and patches stay null (honest, not
+  invented). Reviews remain votes only.
+- **Evidence attach**: files publish to the `codeden/evidence` branch through Azure's Git push
+  API (creating the branch on first use) and one comment lands on the target PR or work item.
+  The PAT stays only in REST `Authorization` headers.
+- **Session PRs**: `create_pull_request` pushes the session branch through its runner and
+  creates or updates the Azure PR, linking it on the session.
+- **Work queue and factory status**: Azure projects contribute their synced issues and PRs to
+  the work queue and are labelled `azure`; the factory panel reports tracker `azure`. The
+  Azure remote is stored in the existing project JSON column, so it survives restart without
+  a migration.
+- **Web write UI**: with an Azure PAT configured, PR rows open the same details dialog as
+  GitHub (files, checks, reviews and merge; conflicting Azure PRs disable merge with a pointer
+  to Azure DevOps). Bitbucket stays read-only. The project kind itself still stays `local`
+  with `azureDevOps` until the projection migration lands.
+
+#### Remaining capability gaps
+
+- No inline review threads; PR comments are not read as tracker commenters, and there is no
+  web UI yet for creating Azure PRs or posting PR/work-item comments (the agent tools do).
+- The factory and PR feedback stay GitHub-only; the project kind stays `local` until the
+  tracker projection migration lands.
+- PR diffs have no patch text or per-file line counts because Azure's change listing does not
+  supply them.
 
 Other forges stay with their own work: Bitbucket is a service on main, and GitLab/Gitea are
 tracked in #187/#191. This slice adds one Azure adapter; it does not re-implement them.
@@ -942,7 +972,7 @@ adding a second diagnostics surface.
 
 | Gap | Issue | Blocked by |
 |---|---|---|
-| Azure DevOps PR files/reviews, write UI, evidence attach | [#265](https://github.com/MylesThePro1/codeden/issues/265) | tracker seam (#180/#217) for a first-class project |
+| Azure DevOps inline review threads, PR/comment creation UI, first-class project kind | [#265](https://github.com/MylesThePro1/codeden/issues/265) | tracker projection migration for a first-class project |
 | Session pin/snooze | [#266](https://github.com/MylesThePro1/codeden/issues/266) | none |
 | Messaging bridge | [#272](https://github.com/MylesThePro1/codeden/issues/272) | #176 done; notices shipped, chat-side buttons and inbound in the owner's bot |
 | SSH runner transport | [#276](https://github.com/MylesThePro1/codeden/issues/276) | none |
@@ -1054,7 +1084,7 @@ flowchart LR
 | Server ↔ runner | **Exists** for loopback, Docker exec and Upstash Box; SSH missing | `docs/remote-runners.md:193`; #276 |
 | Runner ↔ provider | **Exists** | `packages/providers` |
 | Provider ↔ local models | **Exists**: local templates (Ollama, LM Studio, vLLM) are probed, and routers route to configured endpoints (#291) | §7 distribution |
-| Server ↔ code hosts | **Partial**: GitHub and Bitbucket Cloud full, Azure PR read/write but no files/reviews, GitLab/Gitea in flight | §2; #187/#191 |
+| Server ↔ code hosts | **Partial**: GitHub and Bitbucket Cloud full, Azure PR read/write with files/diff (no reviews/patches), GitLab/Gitea in flight | §2; #187/#191 |
 | Server ↔ trackers | **Partial**: GitHub Issues and Azure DevOps work items behind the seam; other trackers not yet | #180/#217/#720 |
 | Server ↔ CI | **Partial**: GitHub Actions checks read by the factory loop | `docs/software-factory.md`; `apps/server/src/services/github/sync.ts` |
 | Provider ↔ cloud/DB/observability | **Docs-only / MCP preset**: the user's CLIs and servers | the tables below |

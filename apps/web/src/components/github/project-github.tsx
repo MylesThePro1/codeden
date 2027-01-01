@@ -113,8 +113,8 @@ export function ListBox({ children, empty }: { children: React.ReactNode[]; empt
 
 /**
  * Project forge tab (§9): pull requests and issues with labels, status and checks. GitHub is
- * the full flow; Bitbucket and Azure DevOps share the read-only projections (their PR rows open
- * on the forge; details and writes are follow-up work).
+ * the full flow; Bitbucket keeps the read-only projection (its PR rows open on the forge), and
+ * Azure DevOps opens the same PR details and merge dialog once its PAT is configured.
  */
 export function ProjectGithub({ project }: { project: Project }) {
   const client = useClient();
@@ -124,7 +124,10 @@ export function ProjectGithub({ project }: { project: Project }) {
   const azure = project.kind === "local" && Boolean(project.azureDevOps);
   const forge = project.kind === "github" || project.kind === "bitbucket" || azure;
   const bitbucket = project.kind === "bitbucket";
-  const readOnly = bitbucket || azure;
+  const azureLabel =
+    project.kind === "local" && project.azureDevOps
+      ? `${project.azureDevOps.organization}/${project.azureDevOps.project}/${project.azureDevOps.repo}`
+      : "";
   const prs = useQuery({
     queryKey: ["github", "prs", project.id, state],
     queryFn: () => client.github.prs(project.id, state),
@@ -149,6 +152,8 @@ export function ProjectGithub({ project }: { project: Project }) {
   if (!azure && connection && !connection.connected) {
     return <GithubUnavailable connection={connection} />;
   }
+  const azureConnected = azure && Boolean(connection?.connected);
+  const readOnly = bitbucket || (azure && !azureConnected);
   const syncStatus = prs.data?.sync;
   const lastSuccess = syncStatus?.lastSuccessfulSyncAt ?? syncStatus?.lastSyncAt ?? null;
   const staleSince = syncStatus?.rateLimited && lastSuccess ? ago(lastSuccess) : null;
@@ -163,13 +168,20 @@ export function ProjectGithub({ project }: { project: Project }) {
       <RemoteWarningBanner project={project} />
       {azure && (
         <p className="rounded-lg border border-border bg-card/50 px-3 py-2 text-xs text-muted-foreground">
-          Azure DevOps (read-only): showing synced work items and pull requests for{" "}
-          <span className="font-medium text-foreground/85">
-            {project.kind === "local" && project.azureDevOps
-              ? `${project.azureDevOps.organization}/${project.azureDevOps.project}/${project.azureDevOps.repo}`
-              : ""}
-          </span>
-          .
+          Azure DevOps: showing synced work items and pull requests for{" "}
+          <span className="font-medium text-foreground/85">{azureLabel}</span>.
+          {azureConnected
+            ? " Pull requests open here with their files, checks, reviews and merge."
+            : " Connect an Azure DevOps personal access token to open pull requests and merge."}
+        </p>
+      )}
+      {azure && connection && !connection.connected && (
+        <p
+          className="rounded-lg border border-status-waiting/40 bg-card/50 px-3 py-2 text-xs text-muted-foreground"
+          data-testid="azure-disconnected"
+        >
+          Azure DevOps is not connected — showing synced items only.{" "}
+          {connection.message ?? "Add an Azure DevOps personal access token in Settings."}
         </p>
       )}
       {syncStatus?.rateLimited && (
@@ -258,7 +270,13 @@ export function ProjectGithub({ project }: { project: Project }) {
           <DialogHeader>
             <DialogTitle>Pull request #{openPr?.number}</DialogTitle>
           </DialogHeader>
-          {openPr && <PrDetailsView prId={openPr.id} />}
+          {openPr && (
+            <PrDetailsView
+              prId={openPr.id}
+              forge={azure ? "azure_devops" : "github"}
+              readOnly={readOnly}
+            />
+          )}
         </DialogContent>
       </Dialog>
     </div>
