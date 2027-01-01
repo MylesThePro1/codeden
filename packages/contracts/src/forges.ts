@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Timestamp } from "./common";
 import { GithubChecksSummary, GithubIssue, GithubPr } from "./github";
 import { TrackerIssueStatus } from "./issue-tracker";
 
@@ -269,6 +270,66 @@ export const AzureBuildsResponse = z.object({
   checks: GithubChecksSummary,
 });
 export type AzureBuildsResponse = z.infer<typeof AzureBuildsResponse>;
+
+/** `POST /api/forges/azure/projects/:id/pull-requests`: a new Azure pull request. */
+export const AzureCreatePullRequestRequest = z.object({
+  title: z.string().min(1).max(256),
+  /** Azure calls it the description; optional and defaults to empty. */
+  description: z.string().max(65_000).optional(),
+  /** Branch name (`feature/x`) or full ref (`refs/heads/feature/x`). */
+  sourceBranch: z.string().min(1),
+  /** Branch name (`main`) or full ref (`refs/heads/main`). */
+  targetBranch: z.string().min(1),
+  draft: z.boolean().optional(),
+});
+export type AzureCreatePullRequestRequest = z.infer<typeof AzureCreatePullRequestRequest>;
+
+/** A created (or merged) Azure pull request in the GitHub shape, with its repository. */
+export const AzurePullRequestResponse = z.object({
+  repo: AzureDevOpsRepo,
+  pr: GithubPr,
+});
+export type AzurePullRequestResponse = z.infer<typeof AzurePullRequestResponse>;
+
+/** One comment on an Azure pull request thread. */
+export const AzurePullRequestComment = z.object({
+  id: z.int(),
+  author: z.string().nullable(),
+  body: z.string(),
+  createdAt: Timestamp,
+  url: z.string().nullable(),
+});
+export type AzurePullRequestComment = z.infer<typeof AzurePullRequestComment>;
+
+/** `POST .../pull-requests/:number/comments`: one comment on an Azure pull request. */
+export const AzurePullRequestCommentRequest = z.object({
+  body: z.string().min(1).max(65_000),
+});
+export type AzurePullRequestCommentRequest = z.infer<typeof AzurePullRequestCommentRequest>;
+
+/** `POST .../pull-requests/:number/comments`: the posted comment. */
+export const AzurePullRequestCommentResponse = z.object({
+  repo: AzureDevOpsRepo,
+  comment: AzurePullRequestComment,
+});
+export type AzurePullRequestCommentResponse = z.infer<typeof AzurePullRequestCommentResponse>;
+
+/** `GET .../pull-requests/:number/comments`: every comment thread's comments. */
+export const AzurePullRequestCommentsResponse = z.object({
+  repo: AzureDevOpsRepo,
+  comments: z.array(AzurePullRequestComment),
+});
+export type AzurePullRequestCommentsResponse = z.infer<typeof AzurePullRequestCommentsResponse>;
+
+/** `POST .../pull-requests/:number/merge`: complete an Azure pull request. */
+export const AzureMergePullRequestRequest = z.object({
+  /** Azure's `mergeCommitMessage`. */
+  commitMessage: z.string().max(65_000).optional(),
+  deleteSourceBranch: z.boolean().default(false),
+  transitionWorkItems: z.boolean().default(false),
+  bypassPolicy: z.boolean().default(false),
+});
+export type AzureMergePullRequestRequest = z.infer<typeof AzureMergePullRequestRequest>;
 
 // ------------------------------------------------------- Azure issue tracker (the tracker seam)
 

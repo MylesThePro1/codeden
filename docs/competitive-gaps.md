@@ -801,26 +801,34 @@ nullable `projects.tracker`) is still ahead. Azure work items now plug into that
   flags are honest (labels, comments, state reasons and native PR linking on; hierarchy,
   phases, dependencies, checklists and priority off). Work-item writes use Azure JSON Patch
   and the same PAT-bearing client.
+- **Background sync and projection** (`apps/server/src/services/forges/azure/sync.ts`):
+  Azure projects sync on the same schedule and pacing as GitHub, projecting PRs, work items
+  and bounded changes into the shared tables so the data survives restart.
+- **Read-only web projection** (`apps/web/src/components/github/project-github.tsx`,
+  `apps/server/src/services/github/github-service.ts`): a local project with an Azure
+  `origin` shows its synced work items and pull requests read-only, with the Azure repository
+  named in the project header.
+- **Pull-request writes** (`service.ts`, `routes/forges.ts`): create a PR, list and post PR
+  comments, and complete a PR (plain JSON PATCH with `lastMergeSourceCommit` and
+  `completionOptions`); branch refs are normalized to `refs/heads/...`.
 - **Routes**: `GET /api/forges/azure/status`, `/projects/:id` (detected remote),
-  `/projects/:id/repositories`, `/pull-requests`, `/work-items`, `/builds`, plus the
-  tracker-backed `/projects/:id/issues` list, read, create, comment and update
-  (`apps/server/src/routes/forges.ts`).
+  `/projects/:id/repositories`, `/pull-requests`, `/work-items`, `/builds`, the PR-write
+  `POST .../pull-requests`, `GET`/`POST .../pull-requests/:number/comments` and
+  `POST .../pull-requests/:number/merge`, plus the tracker-backed `/projects/:id/issues`
+  list, read, create, comment and update (`apps/server/src/routes/forges.ts`).
 - **Tests**: `packages/contracts/test/forges.test.ts` (URL forms, credentials stripped,
   round-trips) and `apps/server/test/azure-devops.test.ts` (fake Azure fixtures: PAT header
   and URL, not-connected before and after a 401, rate limit, PR/build/issue mapping, on-prem URL
   building). `apps/server/test/azure-tracker.test.ts` runs the shared `IssueTracker` contract
   suite against the Azure adapter, checks registry resolution and that the PAT stays in the
-  Authorization header.
+  Authorization header. `apps/server/test/azure-pr-writes.test.ts` covers PR create, comments,
+  merge, branch normalization and the PAT staying out of URLs and responses.
 
 #### Named capability gaps (Phase 2, [#265](https://github.com/MylesThePro1/codeden/issues/265))
 
-- No background sync or database projection: reads are live per request and are gone on restart.
-- No UI: a project with only an Azure remote still looks local-only; the routes have no web views.
-- PR write paths are missing: PR create/comment/merge and evidence attach. Work-item writes go
-  through the tracker adapter, but PR comments are not read as tracker commenters.
-- No PR files/diff, review threads, or closing links; PR commits and linked issues are empty,
-  work-item bodies stay raw HTML and their comment count is 0 (the revision is not a count).
-- No proactive rate-limit pacing (GitHub has `pacing.ts`); Azure failures surface per request.
+- No evidence attach, PR files/diff or inline review threads; reviews carry votes only, and PR
+  comments are not read as tracker commenters.
+- The PR write routes have no web UI yet; the project view remains read-only.
 - Project kind stays `local` until the seam lands; the factory and PR feedback stay GitHub-only.
 
 Other forges stay with their own work: Bitbucket is a service on main, and GitLab/Gitea are
@@ -934,7 +942,7 @@ adding a second diagnostics surface.
 
 | Gap | Issue | Blocked by |
 |---|---|---|
-| Azure DevOps projection, UI, writes, PR files/reviews | [#265](https://github.com/MylesThePro1/codeden/issues/265) | tracker seam (#180/#217) for a first-class project |
+| Azure DevOps PR files/reviews, write UI, evidence attach | [#265](https://github.com/MylesThePro1/codeden/issues/265) | tracker seam (#180/#217) for a first-class project |
 | Session pin/snooze | [#266](https://github.com/MylesThePro1/codeden/issues/266) | none |
 | Messaging bridge | [#272](https://github.com/MylesThePro1/codeden/issues/272) | #176 done; notices shipped, chat-side buttons and inbound in the owner's bot |
 | SSH runner transport | [#276](https://github.com/MylesThePro1/codeden/issues/276) | none |
@@ -984,7 +992,7 @@ claims were not used. "Cheap" below means one service and one view, no new provi
 
 | Item | Fork today | Disposition |
 |---|---|---|
-| Linear/Jira ticket assignment | No tracker code beyond GitHub. The `IssueTracker` design (#180/#720) has `setLabels`, `setStatus`, `link` and capability flags that map onto Jira/Linear; #217 is the #699 evaluation. | Document the mapping only; no new tracker in this fork. The Azure slice is a code-host read path, not a tracker adapter. |
+| Linear/Jira ticket assignment | No tracker code beyond GitHub and Azure DevOps. The `IssueTracker` design (#180/#720) has `setLabels`, `setStatus`, `link` and capability flags that map onto Jira/Linear; #217 is the #699 evaluation. | Document the mapping only; no new tracker in this fork. |
 | Perforce hosting | No support (`rg -i perforce` finds nothing). | Docs row only: CodeDen works with git; Perforce would need a workspace provider, not a remote parser. Not planned. |
 | CLI/headless full mode | `codeden serve` and `--no-open` exist (§3). | Covered. |
 | Local models (Ollama, LM Studio, llama.cpp) | First-class through model-provider templates: Ollama (`127.0.0.1:11434`), LM Studio (`127.0.0.1:1234`) and vLLM are `openai-compatible` local templates, found by a bounded localhost probe (`apps/server/src/services/model-providers/templates.ts:255-279`, `probe.ts` `probeLocalTemplate`); routers landed too (#290/#291). llama.cpp works through the same OpenAI-compatible shape. | **Exists** for detection and setup. Don't build a second provider registry here. |
@@ -1046,8 +1054,8 @@ flowchart LR
 | Server ↔ runner | **Exists** for loopback, Docker exec and Upstash Box; SSH missing | `docs/remote-runners.md:193`; #276 |
 | Runner ↔ provider | **Exists** | `packages/providers` |
 | Provider ↔ local models | **Exists**: local templates (Ollama, LM Studio, vLLM) are probed, and routers route to configured endpoints (#291) | §7 distribution |
-| Server ↔ code hosts | **Partial**: GitHub and Bitbucket Cloud full, Azure read-only, GitLab/Gitea in flight | §2; #187/#191 |
-| Server ↔ trackers | **Partial**: GitHub Issues only; seam in flight | #180/#217/#720 |
+| Server ↔ code hosts | **Partial**: GitHub and Bitbucket Cloud full, Azure PR read/write but no files/reviews, GitLab/Gitea in flight | §2; #187/#191 |
+| Server ↔ trackers | **Partial**: GitHub Issues and Azure DevOps work items behind the seam; other trackers not yet | #180/#217/#720 |
 | Server ↔ CI | **Partial**: GitHub Actions checks read by the factory loop | `docs/software-factory.md`; `apps/server/src/services/github/sync.ts` |
 | Provider ↔ cloud/DB/observability | **Docs-only / MCP preset**: the user's CLIs and servers | the tables below |
 

@@ -3,9 +3,16 @@ import {
   AzureCommentRequest,
   AzureConnection,
   AzureCreateIssueRequest,
+  AzureCreatePullRequestRequest,
   AzureDevOpsRepo,
   AzureIssueListQuery,
   AzureListQuery,
+  AzureMergePullRequestRequest,
+  AzurePullRequestComment,
+  AzurePullRequestCommentRequest,
+  AzurePullRequestCommentResponse,
+  AzurePullRequestCommentsResponse,
+  AzurePullRequestResponse,
   AzurePullRequestsResponse,
   AzureUpdateIssueRequest,
   ForgeRemote,
@@ -114,6 +121,88 @@ describe("forge remotes", () => {
     expect(AzureUpdateIssueRequest.parse({ status: "completed" })).toEqual({
       status: "completed",
     });
+  });
+
+  it("round-trips the Azure pull-request write contracts", () => {
+    const repo = azure("https://dev.azure.com/acme/Widgets/_git/widgets");
+    if (!repo) throw new Error("expected an Azure DevOps remote");
+    const created = AzureCreatePullRequestRequest.parse({
+      title: "Add retry",
+      sourceBranch: "refs/heads/feature/retry",
+      targetBranch: "main",
+      draft: true,
+    });
+    expect(created).toEqual({
+      title: "Add retry",
+      sourceBranch: "refs/heads/feature/retry",
+      targetBranch: "main",
+      draft: true,
+    });
+    expect(
+      AzureCreatePullRequestRequest.safeParse({ title: "", sourceBranch: "a", targetBranch: "b" })
+        .success,
+    ).toBe(false);
+
+    const comment = AzurePullRequestComment.parse({
+      id: 1,
+      author: "Ada",
+      body: "Looks good",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      url: "https://dev.azure.com/acme/Widgets/_git/widgets/pullrequest/7",
+    });
+    expect(AzurePullRequestComment.parse(comment)).toEqual(comment);
+    expect(AzurePullRequestCommentRequest.parse({ body: "Looks good" })).toEqual({
+      body: "Looks good",
+    });
+    expect(AzurePullRequestCommentRequest.safeParse({ body: "" }).success).toBe(false);
+    expect(AzurePullRequestCommentResponse.safeParse({ repo, comment }).success).toBe(true);
+    expect(AzurePullRequestCommentsResponse.safeParse({ repo, comments: [comment] }).success).toBe(
+      true,
+    );
+
+    expect(AzureMergePullRequestRequest.parse({})).toEqual({
+      deleteSourceBranch: false,
+      transitionWorkItems: false,
+      bypassPolicy: false,
+    });
+    expect(
+      AzureMergePullRequestRequest.parse({
+        commitMessage: "Merge retry",
+        deleteSourceBranch: true,
+        transitionWorkItems: true,
+        bypassPolicy: true,
+      }),
+    ).toEqual({
+      commitMessage: "Merge retry",
+      deleteSourceBranch: true,
+      transitionWorkItems: true,
+      bypassPolicy: true,
+    });
+
+    const pr = {
+      id: "p-az:7",
+      projectId: "p-az",
+      number: 7,
+      title: "Add retry",
+      state: "open",
+      url: "https://dev.azure.com/acme/Widgets/_git/widgets/pullrequest/7",
+      author: "Ada",
+      headBranch: "feature/retry",
+      baseBranch: "main",
+      headSha: "abc123",
+      checks: { state: "none", total: 0, passed: 0, failed: 0, pending: 0, checks: [] },
+      reviewDecision: "none",
+      reviews: [],
+      mergeable: "unknown",
+      linkedIssues: [],
+      commits: [],
+      sessionId: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      mergedAt: null,
+      closedAt: null,
+    };
+    expect(AzurePullRequestResponse.parse({ repo, pr })).toEqual({ repo, pr });
   });
 
   it("round-trips a local project that carries an Azure DevOps remote (read-only surfacing)", () => {

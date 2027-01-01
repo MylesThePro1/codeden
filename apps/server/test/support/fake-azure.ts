@@ -1,5 +1,7 @@
 import type { Exec, ExecResult } from "../../src/services/exec";
 import type {
+  AzurePullRequestRaw,
+  AzurePullRequestThreadRaw,
   AzureWorkItemCommentRaw,
   AzureWorkItemRaw,
   AzureWorkItemStateRaw,
@@ -57,17 +59,31 @@ const DEFAULT_STATES: AzureWorkItemStateRaw[] = [
 ];
 
 /**
- * A small stateful Azure DevOps: work items, comments and states behind the REST paths the
- * tracker adapter uses. It records every call so a test can check the PAT never leaves the
- * Authorization header.
+ * A small stateful Azure DevOps: work items, comments, states, pull requests and their
+ * discussion threads behind the REST paths the service uses. It records every call so a test
+ * can check the PAT never leaves the Authorization header.
  */
-export function fakeAzure(opts: { viewer?: string; states?: AzureWorkItemStateRaw[] } = {}) {
+export function fakeAzure(
+  opts: {
+    viewer?: string;
+    states?: AzureWorkItemStateRaw[];
+    pullRequests?: AzurePullRequestRaw[];
+  } = {},
+) {
   const viewer = opts.viewer ?? AZURE_VIEWER;
   const items = new Map<number, AzureWorkItemRaw>();
   const comments = new Map<number, AzureWorkItemCommentRaw[]>();
+  const pullRequests = new Map<number, AzurePullRequestRaw>();
+  for (const pr of opts.pullRequests ?? []) {
+    if (pr.pullRequestId) pullRequests.set(pr.pullRequestId, { ...pr });
+  }
+  const prThreads = new Map<number, AzurePullRequestThreadRaw[]>();
   const calls: AzureCall[] = [];
   let nextItem = 100;
   let nextComment = 1;
+  let nextPr = Math.max(0, ...pullRequests.keys()) + 1;
+  let nextThread = 1;
+  let nextPrComment = 1;
   const now = () => new Date().toISOString();
 
   const itemUrl = (id: number) => `https://dev.azure.com/acme/Widgets/_workitems/edit/${id}`;
@@ -162,8 +178,128 @@ export function fakeAzure(opts: { viewer?: string; states?: AzureWorkItemStateRa
       }
       return json(item);
     }
+    const prThread = /_apis\/git\/repositories\/([^/?]+)\/pullrequests\/(\d+)\/threads/i.exec(url);
+    if (prThread) {
+      const id = Number(prThread[2]);
+      if (!pullRequests.has(id)) return json({ message: "not found" }, 404);
+      const threads = prThreads.get(id) ?? [];
+      if (method === "POST") {
+        const input = JSON.parse(body ?? "{}") as {
+          comments?: Array<{ parentCommentId?: number; content?: string; commentType?: number }>;
+        };
+        const first = input.comments?.[0];
+        if (
+          !first ||
+          first.parentCommentId !== 0 ||
+          first.commentType !== 1 ||
+          typeof first.content !== "string"
+        ) {
+          return json({ message: "invalid text comment" }, 400);
+        }
+        const threadId = nextThread++;
+        const commentId = nextPrComment++;
+        const made: AzurePullRequestThreadRaw = {
+          id: threadId,
+          status: "active",
+          comments: [
+            {
+              id: commentId,
+              parentCommentId: 0,
+              content: input.comments?.[0]?.content ?? "",
+              author: { displayName: viewer },
+              publishedDate: now(),
+              lastUpdatedDate: now(),
+              _links: {
+                self: {
+                  href: `https://dev.azure.com/acme/Widgets/_git/widgets/pullrequest/${id}?discussionId=${threadId}`,
+                },
+              },
+            },
+          ],
+        };
+        threads.push(made);
+        prThreads.set(id, threads);
+        return json(made, 201);
+      }
+      return json({ value: threads, count: threads.length });
+    }
+    const prCommits = /_apis\/git\/repositories\/([^/?]+)\/pullrequests\/(\d+)\/commits/i.exec(url);
+    if (prCommits) {
+      const pr = pullRequests.get(Number(prCommits[2]));
+      return pr ? json({ value: pr.commits ?? [] }) : json({ message: "not found" }, 404);
+    }
+    const prOne = /_apis\/git\/repositories\/([^/?]+)\/pullrequests\/(\d+)(?:[/?]|$)/i.exec(url);
+    if (prOne) {
+      const id = Number(prOne[2]);
+      const pr = pullRequests.get(id);
+      if (!pr) return json({ message: "not found" }, 404);
+      if (method === "PATCH") {
+        const patch = JSON.parse(body ?? "{}") as {
+          status?: string;
+          lastMergeSourceCommit?: { commitId?: string };
+        };
+        if (patch.status === "completed") {
+          if (
+            !patch.lastMergeSourceCommit?.commitId ||
+            patch.lastMergeSourceCommit.commitId !== pr.lastMergeSourceCommit?.commitId
+          ) {
+            return json({ message: "lastMergeSourceCommit is required" }, 400);
+          }
+          pr.closedDate = now();
+          pr.mergeStatus = "succeeded";
+        }
+        if (patch.status) pr.status = patch.status;
+        if (patch.lastMergeSourceCommit) pr.lastMergeSourceCommit = patch.lastMergeSourceCommit;
+      }
+      return json(pr);
+    }
+    const prList = /_apis\/git\/repositories\/([^/?]+)\/pullrequests(?:\?|$)/i.exec(url);
+    if (prList) {
+      if (method === "POST") {
+        const input = JSON.parse(body ?? "{}") as {
+          title?: string;
+          description?: string;
+          sourceRefName?: string;
+          targetRefName?: string;
+          isDraft?: boolean;
+        };
+        const id = nextPr++;
+        const pr: AzurePullRequestRaw = {
+          pullRequestId: id,
+          title: input.title ?? `Pull request ${id}`,
+          description: input.description ?? "",
+          status: "active",
+          isDraft: input.isDraft ?? false,
+          createdBy: { displayName: viewer },
+          creationDate: now(),
+          sourceRefName: input.sourceRefName,
+          targetRefName: input.targetRefName,
+          mergeStatus: "succeeded",
+          lastMergeSourceCommit: { commitId: `source-${id}` },
+          _links: {
+            web: {
+              href: `https://dev.azure.com/acme/Widgets/_git/widgets/pullrequest/${id}`,
+            },
+          },
+        };
+        pullRequests.set(id, pr);
+        return json(pr, 201);
+      }
+      const wanted = new URL(url).searchParams.get("searchCriteria.status");
+      const list = [...pullRequests.values()].filter(
+        (pr) => wanted !== "active" || (pr.status ?? "active") === "active",
+      );
+      return json({ value: list });
+    }
     return json({ value: [] });
   }) as typeof fetch;
 
-  return { fetch: fetchImpl as typeof fetch, calls, items, comments };
+  return {
+    fetch: fetchImpl as typeof fetch,
+    calls,
+    items,
+    comments,
+    pullRequests,
+    prThreads,
+  };
 }
