@@ -494,6 +494,19 @@ describe("runner protocol", () => {
     );
   });
 
+  it("round-trips the git.mergeBase command and result (#578)", () => {
+    roundTrip(RunnerCommand, { name: "git.mergeBase", cwd: "/repo", a: "main", b: "HEAD" });
+    roundTrip(RunnerCommandResults["git.mergeBase"], { sha: "abc1234" });
+    roundTrip(RunnerCommandResults["git.mergeBase"], { sha: null });
+    // Both refs are required: the merge base must name what it compares.
+    expect(
+      RunnerCommand.safeParse({ name: "git.mergeBase", cwd: "/repo", a: "main" }).success,
+    ).toBe(false);
+    expect(
+      RunnerCommand.safeParse({ name: "git.mergeBase", cwd: "/repo", a: "", b: "HEAD" }).success,
+    ).toBe(false);
+  });
+
   it("round-trips the git.log command and result (#626)", () => {
     roundTrip(RunnerCommand, { name: "git.log", cwd: "/repo" });
     roundTrip(RunnerCommand, {

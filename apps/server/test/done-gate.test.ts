@@ -144,6 +144,8 @@ describe("DoneGateLoop (#578)", () => {
   let issueRow: GithubIssue;
   let prRows: Map<number, GithubPr>;
   let logs: string[];
+  /** `fromRef` of every `git.diff` the gate asked for. */
+  let diffs: string[];
 
   const HEAD = "abc1234def5678";
   const PR: NonNullable<Session["pr"]> = {
@@ -159,8 +161,10 @@ describe("DoneGateLoop (#578)", () => {
     providers: () => [],
     mcpProxyUrl: () => null,
     waitForConnection: async () => true,
-    request: async (command: { name: string }) => {
+    request: async (command: { name: string; fromRef?: string }) => {
+      if (command.name === "git.mergeBase") return { sha: "fork000" };
       if (command.name === "git.diff") {
+        diffs.push(command.fromRef ?? "");
         return {
           diff: "",
           files: changedPaths.map((path) => ({
@@ -250,6 +254,7 @@ describe("DoneGateLoop (#578)", () => {
     sent = [];
     changedPaths = ["src/app.tsx"];
     logs = [];
+    diffs = [];
     prRows = new Map();
     issueRow = {
       projectId: env.githubProject.id,
@@ -301,11 +306,52 @@ describe("DoneGateLoop (#578)", () => {
       maxRounds: 3,
       missing: [],
     });
+    // The branch is diffed from its merge base with main, not from main's current tip.
+    expect(diffs).toEqual(["fork000"]);
     expect(sent).toEqual([]);
 
     opened(session.id);
     await flush();
     expect(cards(session.id)).toHaveLength(1);
+    expect(sent).toEqual([]);
+
+    // A title edit is not a new verdict.
+    env.store.append([
+      {
+        type: "pr.updated",
+        sessionId: session.id,
+        payload: { pr: prOf(session.id, { title: "Renamed" }), changes: ["title"] },
+      },
+    ]);
+    await flush();
+    expect(cards(session.id)).toHaveLength(1);
+  });
+
+  it("gates a draft PR only once it is marked ready", async () => {
+    const session = gateSession({ pr: { ...PR, state: "draft" } });
+    const draft = prOf(session.id, { state: "draft" });
+    prRows.set(draft.number, draft);
+    env.store.append([{ type: "pr.opened", sessionId: session.id, payload: { pr: draft } }]);
+    await flush();
+    expect(cards(session.id)).toEqual([]);
+
+    const ready = prOf(session.id, { state: "open" });
+    prRows.set(ready.number, ready);
+    env.store.append([
+      { type: "pr.updated", sessionId: session.id, payload: { pr: ready, changes: ["state"] } },
+    ]);
+    const card = await waitUntil(() => cards(session.id)[0]);
+    expect(card.data).toMatchObject({ outcome: "passed", headSha: HEAD });
+  });
+
+  it("runs the pr.opened gate and a finish together without a duplicate or bypassed verdict", async () => {
+    const session = gateSession({ pr: PR, result: null });
+    opened(session.id);
+    expect(
+      await loop.finish(session.id, { outcome: "success", tests: "pnpm test passed" }),
+    ).toBeNull();
+    await flush();
+    expect(cards(session.id).map((c) => c.data.outcome)).toEqual(["passed"]);
     expect(sent).toEqual([]);
   });
 
@@ -415,6 +461,28 @@ describe("DoneGateLoop (#578)", () => {
     changedPaths = ["src/other.ts"];
     const off = await loop.finish(session.id, { outcome: "success", tests: "pnpm test passed" });
     expect(off).toContain("the diff touches none of the paths the issue names: src/app.tsx");
+  });
+
+  it("escalates a finish to the inbox after three failed rounds and stops adding rounds", async () => {
+    const session = gateSession({ pr: null, result: null });
+    const texts: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const text = await loop.finish(session.id, { outcome: "success", tests: "pnpm test passed" });
+      expect(text).toContain("no pull request is open yet");
+      texts.push(text ?? "");
+    }
+    expect(texts[2]).toContain("stopped after 3 failed rounds");
+    expect(texts[3]).toBe(texts[2]);
+    expect(cards(session.id).map((c) => c.data.outcome)).toEqual([
+      "failed",
+      "failed",
+      "cap_reached",
+    ]);
+    const inbox = env.inbox
+      .list()
+      .filter((item) => item.title.startsWith("Done gate failed after 3 rounds"));
+    expect(inbox).toHaveLength(1);
+    expect(inbox[0]?.pr).toBeNull();
   });
 
   it("does not gate a finish that reports the work blocked", async () => {

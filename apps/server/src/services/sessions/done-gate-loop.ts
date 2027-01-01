@@ -8,6 +8,7 @@ import {
   doneGateCardMessage,
   doneGateItemId,
   doneGateMessage,
+  type GitHubPrRef,
   type GithubIssue,
   type GithubPr,
   type InboxItem,
@@ -73,8 +74,8 @@ interface GateCard {
  * or `cap_reached` card is never gated again, and a session with a `cap_reached` card is done.
  */
 export class DoneGateLoop {
-  /** Sessions being gated now, so two triggers cannot judge the same session at once. */
-  private readonly running = new Set<string>();
+  /** One verdict per session at a time: a later trigger runs after the one in flight. */
+  private readonly queues = new Map<string, Promise<void>>();
   private unsubscribe: (() => void) | undefined;
   private stopped = false;
 
@@ -90,73 +91,95 @@ export class DoneGateLoop {
     this.unsubscribe?.();
   }
 
+  /** Run `task` after whatever gate work the session already has, so verdicts never interleave. */
+  private serialize<T>(sessionId: string, task: () => Promise<T>): Promise<T> {
+    const previous = this.queues.get(sessionId) ?? Promise.resolve();
+    const run = previous.then(task, task);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.queues.set(sessionId, tail);
+    void tail.then(() => {
+      if (this.queues.get(sessionId) === tail) this.queues.delete(sessionId);
+    });
+    return run;
+  }
+
   private onEvents(events: RawEventEnvelope[]): void {
     for (const e of events) {
       if (e.type !== "pr.opened" && e.type !== "pr.updated") continue;
       const payload = e.payload as { pr?: GithubPr; changes?: string[] };
       const pr = payload.pr;
       if (!pr?.sessionId || pr.state !== "open") continue;
-      if (e.type === "pr.updated" && !payload.changes?.includes("headSha")) continue;
+      // A new head commit, or a draft marked ready: the session's work is up for the gate now.
+      const changed = payload.changes ?? [];
+      if (e.type === "pr.updated" && !changed.includes("headSha") && !changed.includes("state")) {
+        continue;
+      }
       setImmediate(() => void this.gatePr(pr));
     }
   }
 
   /** The `pr.opened` trigger (#578): gate the eligible session, record the verdict, send it back. */
-  private async gatePr(pr: GithubPr): Promise<void> {
+  private gatePr(pr: GithubPr): Promise<void> {
     const sessionId = pr.sessionId;
-    if (this.stopped || !sessionId || this.running.has(sessionId)) return;
-    this.running.add(sessionId);
-    try {
-      const session = this.deps.repo.find(sessionId)?.session;
-      if (!session) return;
-      const project = session.projectId ? this.deps.project(session.projectId) : undefined;
-      if (!doneGateApplies(session, project?.path)) return;
-      const cards = this.cards(session);
-      // The gate is done with this session once it hit its cap, and with a commit it already
-      // passed or failed: no verdict is recorded twice for the same head.
-      if (cards.some((c) => c.data.outcome === "cap_reached")) return;
-      const head = pr.headSha;
-      if (
-        head &&
-        cards.some(
-          (c) =>
-            c.data.headSha === head && (c.data.outcome === "passed" || c.data.outcome === "failed"),
-        )
-      ) {
-        return;
-      }
-      const evidence = await this.evidence(session, { pr });
-      if (!evidence) return;
-      const missing = missingDoneGateEvidence(evidence);
-      const failed = this.failedRounds(cards);
-      if (missing.length === 0) {
-        this.card(session, {
-          outcome: "passed",
-          headSha: head ?? null,
-          round: failed,
-          maxRounds: DONE_GATE_MAX_ROUNDS,
-          missing: [],
-        });
-        return;
-      }
-      const round = failed + 1;
-      const data: DoneGateData = {
-        outcome: round >= DONE_GATE_MAX_ROUNDS ? "cap_reached" : "failed",
-        headSha: head ?? null,
-        round,
-        maxRounds: DONE_GATE_MAX_ROUNDS,
-        missing,
-      };
-      this.card(session, data);
-      if (data.outcome === "cap_reached") {
-        if (session.pr) this.escalate(session, session.pr, data);
-      } else {
-        await this.sendBack(session.id, data);
-      }
-    } catch (error) {
+    if (this.stopped || !sessionId) return Promise.resolve();
+    return this.serialize(sessionId, () => this.runPr(pr, sessionId)).catch((error: unknown) => {
       this.deps.log?.(`done gate for ${sessionId}: ${errorMessage(error)}`);
-    } finally {
-      this.running.delete(sessionId);
+    });
+  }
+
+  private async runPr(pr: GithubPr, sessionId: string): Promise<void> {
+    const session = this.deps.repo.find(sessionId)?.session;
+    if (!session) return;
+    const project = session.projectId ? this.deps.project(session.projectId) : undefined;
+    if (!doneGateApplies(session, project?.path)) return;
+    const cards = this.cards(session);
+    // The gate is done with this session once it hit its cap, and with a commit it already
+    // passed or failed: no verdict is recorded twice for the same head.
+    if (cards.some((c) => c.data.outcome === "cap_reached")) return;
+    const head = pr.headSha;
+    if (
+      head &&
+      cards.some(
+        (c) =>
+          c.data.headSha === head && (c.data.outcome === "passed" || c.data.outcome === "failed"),
+      )
+    ) {
+      return;
+    }
+    const evidence = await this.evidence(session, { pr });
+    if (!evidence) return;
+    const missing = missingDoneGateEvidence(evidence);
+    const failed = this.failedRounds(cards);
+    if (missing.length === 0) {
+      this.card(session, {
+        outcome: "passed",
+        headSha: head ?? null,
+        round: failed,
+        maxRounds: DONE_GATE_MAX_ROUNDS,
+        missing: [],
+      });
+      return;
+    }
+    const round = failed + 1;
+    const data: DoneGateData = {
+      outcome: round >= DONE_GATE_MAX_ROUNDS ? "cap_reached" : "failed",
+      headSha: head ?? null,
+      round,
+      maxRounds: DONE_GATE_MAX_ROUNDS,
+      missing,
+    };
+    this.card(session, data);
+    if (data.outcome === "cap_reached") {
+      this.escalate(
+        session,
+        { number: pr.number, url: pr.url, state: pr.state, title: pr.title },
+        data,
+      );
+    } else {
+      await this.sendBack(session.id, data);
     }
   }
 
@@ -164,60 +187,66 @@ export class DoneGateLoop {
    * The `finish` tool's done claim (#577). Returns null when the claim stands (or the gate does
    * not apply); otherwise records the verdict and returns what CodeDen tells the agent.
    */
-  async finish(
+  finish(
     sessionId: string,
     result: Pick<SessionResult, "outcome" | "tests">,
   ): Promise<string | null> {
-    if (this.stopped || this.running.has(sessionId)) return null;
+    if (this.stopped) return Promise.resolve(null);
     // A session saying it could not do the work is not claiming it is done.
-    if (result.outcome === "blocked" || result.outcome === "failed") return null;
+    if (result.outcome === "blocked" || result.outcome === "failed") return Promise.resolve(null);
+    // Waits for a gate already judging this session, so neither verdict bypasses the other.
+    return this.serialize(sessionId, () => this.runFinish(sessionId, result)).catch(
+      (error: unknown) => {
+        this.deps.log?.(`done gate for ${sessionId}: ${errorMessage(error)}`);
+        return null;
+      },
+    );
+  }
+
+  private async runFinish(
+    sessionId: string,
+    result: Pick<SessionResult, "outcome" | "tests">,
+  ): Promise<string | null> {
     const session = this.deps.repo.find(sessionId)?.session;
     if (!session) return null;
     const project = session.projectId ? this.deps.project(session.projectId) : undefined;
     if (!doneGateApplies(session, project?.path)) return null;
-    this.running.add(sessionId);
-    try {
-      const stored =
-        session.projectId && session.pr
-          ? this.deps.pr(session.projectId, session.pr.number)
-          : undefined;
-      const evidence = await this.evidence(session, {
-        pr: stored ?? session.pr,
-        tests: result.tests,
-      });
-      if (!evidence) return null;
-      const missing = missingDoneGateEvidence(evidence);
-      const cards = this.cards(session);
-      const headSha = stored?.headSha ?? null;
-      if (missing.length === 0) {
-        this.card(session, {
-          outcome: "passed",
-          headSha,
-          round: this.failedRounds(cards),
-          maxRounds: DONE_GATE_MAX_ROUNDS,
-          missing: [],
-        });
-        return null;
-      }
-      const round = this.failedRounds(cards) + 1;
-      const data: DoneGateData = {
-        outcome: round >= DONE_GATE_MAX_ROUNDS ? "cap_reached" : "failed",
+    const stored =
+      session.projectId && session.pr
+        ? this.deps.pr(session.projectId, session.pr.number)
+        : undefined;
+    const evidence = await this.evidence(session, {
+      pr: stored ?? session.pr,
+      tests: result.tests,
+    });
+    if (!evidence) return null;
+    const missing = missingDoneGateEvidence(evidence);
+    const cards = this.cards(session);
+    const headSha = stored?.headSha ?? null;
+    if (missing.length === 0) {
+      this.card(session, {
+        outcome: "passed",
         headSha,
-        round,
+        round: this.failedRounds(cards),
         maxRounds: DONE_GATE_MAX_ROUNDS,
-        missing,
-      };
-      this.card(session, data);
-      if (data.outcome === "cap_reached" && session.pr) {
-        this.escalate(session, session.pr, data);
-      }
-      return doneGateMessage(data);
-    } catch (error) {
-      this.deps.log?.(`done gate for ${sessionId}: ${errorMessage(error)}`);
+        missing: [],
+      });
       return null;
-    } finally {
-      this.running.delete(sessionId);
     }
+    // Already capped: the session is told no more, and no further card or inbox item is made.
+    const capped = cards.find((c) => c.data.outcome === "cap_reached");
+    if (capped) return doneGateMessage(capped.data);
+    const round = this.failedRounds(cards) + 1;
+    const data: DoneGateData = {
+      outcome: round >= DONE_GATE_MAX_ROUNDS ? "cap_reached" : "failed",
+      headSha,
+      round,
+      maxRounds: DONE_GATE_MAX_ROUNDS,
+      missing,
+    };
+    this.card(session, data);
+    if (data.outcome === "cap_reached") this.escalate(session, session.pr ?? null, data);
+    return doneGateMessage(data);
   }
 
   /** The session's evidence; null when the branch diff cannot be read (the gate abstains). */
@@ -237,7 +266,11 @@ export class DoneGateLoop {
     };
   }
 
-  /** Paths the session's branch changes against `base`; null when no comparison could be made. */
+  /**
+   * Paths the session's branch changes since it left `base`: the diff from the branch's merge
+   * base with the base branch to `HEAD`, so files that only moved on the base branch
+   * afterwards are not counted. Null when no comparison could be made.
+   */
   private async branchPaths(session: Session, base: string): Promise<string[] | null> {
     let cwd: string;
     try {
@@ -245,18 +278,28 @@ export class DoneGateLoop {
     } catch {
       return null;
     }
+    const runner = this.deps.runnerOf(session.id);
     const refs =
       base.startsWith("origin/") || base.startsWith("refs/") ? [base] : [base, `origin/${base}`];
     for (const fromRef of refs) {
       try {
-        const res = await this.deps
-          .runnerOf(session.id)
-          .request({ name: "git.diff", cwd, fromRef, toRef: "HEAD" }, 60_000);
+        const fork = await runner.request(
+          { name: "git.mergeBase", cwd, a: fromRef, b: "HEAD" },
+          60_000,
+        );
+        if (!fork.sha) continue;
+        const res = await runner.request(
+          { name: "git.diff", cwd, fromRef: fork.sha, toRef: "HEAD" },
+          60_000,
+        );
         return (res.files ?? statsFromPatch(res.diff)).map((f) => f.path);
-      } catch {
-        // A base branch the worktree doesn't have locally: try the remote-tracking ref.
+      } catch (error) {
+        this.deps.log?.(
+          `done gate for ${session.id}: diff against ${fromRef}: ${errorMessage(error)}`,
+        );
       }
     }
+    this.deps.log?.(`done gate for ${session.id}: no ${base} branch to compare the work with`);
     return null;
   }
 
@@ -338,10 +381,10 @@ export class DoneGateLoop {
   }
 
   /** Cap reached: one inbox item for the person, instead of another round. */
-  private escalate(session: Session, pr: NonNullable<Session["pr"]>, data: DoneGateData): void {
+  private escalate(session: Session, pr: GitHubPrRef | null, data: DoneGateData): void {
     const now = new Date().toISOString();
     const item: InboxItem = {
-      id: `inbox:done-gate:${session.id}:${pr.number}:${data.headSha?.slice(0, 12) ?? "none"}`,
+      id: `inbox:done-gate:${session.id}:${pr?.number ?? 0}:${data.headSha?.slice(0, 12) ?? "none"}`,
       kind: "message",
       status: "open",
       priority: "high",
@@ -354,7 +397,7 @@ export class DoneGateLoop {
       itemId: null,
       requestId: null,
       issue: session.issue,
-      pr: { number: pr.number, url: pr.url, state: pr.state, title: pr.title },
+      pr: pr ? { number: pr.number, url: pr.url, state: pr.state, title: pr.title } : null,
       automationRunId: null,
       createdAt: now,
       updatedAt: now,
