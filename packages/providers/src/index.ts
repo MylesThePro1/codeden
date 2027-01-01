@@ -42,7 +42,6 @@ export * from "./registry";
 export * from "./replay";
 export { agentEnv } from "./util/agent-env";
 export { type AgentProcess, AgentProcesses, wordsOf } from "./util/agent-process";
-export { retryTransientFs } from "./util/retry-fs";
 export {
   type DatabaseFailure,
   type DatabaseFailureKind,
@@ -75,6 +74,7 @@ export { npmFailure, type RunNpmOptions, runNpm } from "./util/npm-run";
 export { AUTOMATIC_SEND_ENV } from "./util/pacer";
 export { onPath, powershell, system32, systemPowershell, systemTool } from "./util/powershell";
 export type { PtyModule } from "./util/pty";
+export { retryTransientFs } from "./util/retry-fs";
 export {
   defaultShell,
   quoteForShell,
