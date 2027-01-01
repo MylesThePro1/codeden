@@ -21,6 +21,7 @@ import type { AgentProcesses } from "../util/agent-process";
 import type { ResolvedCommand } from "../util/exec";
 import { ensureLocated, type LocateOptions, quickLocate } from "../util/locate";
 import type { UtilityModel } from "../utility";
+import { cleanSettings } from "./clean";
 import { CLAUDE_MIN_VERSION, detectClaude } from "./detect";
 import { forkClaudeConversation } from "./fork";
 import { listClaudeModels, toModelInfos } from "./models";
@@ -61,6 +62,8 @@ const capabilities: ProviderCapabilities = {
   hookRuns: true,
   // `--append-system-prompt` is sent on every start and resume and survives compaction.
   systemPrompt: true,
+  // A `--settings` override turns off settings hooks and plugins (`cleanSettings`).
+  cleanSessions: true,
   // A fresh query resumes the conversation with this session's choices re-applied (#99).
   resumable: true,
   // The utility model makes a minimal tool-less request to a named model (#80).
@@ -103,7 +106,7 @@ export interface ClaudeAdapterOptions {
    * uses it only when the SDK is ready without an install (`claudeSdkReady()`).
    */
   loadSdk?: () => Promise<
-    Pick<ClaudeSdkModule, "query" | "forkSession" | "getSessionMessages"> &
+    Pick<ClaudeSdkModule, "query" | "forkSession" | "getSessionMessages" | "resolveSettings"> &
       Partial<Pick<ClaudeSdkModule, "getSubagentMessages">>
   >;
 }
@@ -192,10 +195,15 @@ export class ClaudeAdapter implements ProviderAdapter {
     await this.located();
     const executable = this.executable();
     if (!executable) throw new Error("Claude Code is not installed (no `claude` on PATH)");
-    const { query, getSubagentMessages } = await (this.options.loadSdk ?? loadClaudeSdk)();
+    const { query, getSubagentMessages, resolveSettings } = await (
+      this.options.loadSdk ?? loadClaudeSdk
+    )();
+    // Before the fork: if this fails, no copied conversation is left behind.
+    const clean = opts.cleanSession ? await cleanSettings(resolveSettings, opts.cwd) : undefined;
     return new ClaudeSession(await withFork(this, opts), {
       executable,
       query,
+      ...(clean ? { cleanSettings: clean } : {}),
       ...(processes ? { processes } : {}),
       ...(ctx?.preTool ? { preTool: ctx.preTool } : {}),
       ...(getSubagentMessages ? { getSubagentMessages } : {}),

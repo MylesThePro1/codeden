@@ -7,6 +7,7 @@ import type {
   Options,
   SDKUserMessage,
   McpServerConfig as SdkMcpServerConfig,
+  Settings,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
   CODEDEN_VERSION,
@@ -98,6 +99,8 @@ export interface QueryOptionsInput {
    * required when it has any.
    */
   mcpConfigFile?: string;
+  /** What turns off hooks and plugins in a clean session (`cleanSettings`). */
+  cleanSettings?: Settings;
 }
 
 /**
@@ -121,13 +124,17 @@ export function buildQueryOptions(input: QueryOptionsInput): Options {
   // plan is approved, which the CLI only accepts when it was launched allowing it.
   const bypass = permissionModeFor(session.autonomy, false) === "bypassPermissions";
   const effort = claudeEffort(session.effort);
+  const settings: Settings = {
+    ...input.cleanSettings,
+    ...(session.speed ? { fastMode: session.speed === "fast" } : {}),
+  };
   return {
     ...executableOptions(input.executable),
     cwd: session.cwd,
     additionalDirectories: session.additionalDirectories,
     ...(explicitModel(session.model) ? { model: explicitModel(session.model) } : {}),
     ...(effort ? { effort } : {}),
-    ...(session.speed ? { settings: { fastMode: session.speed === "fast" } } : {}),
+    ...(Object.keys(settings).length > 0 ? { settings } : {}),
     permissionMode,
     ...(bypass ? { allowDangerouslySkipPermissions: true } : {}),
     includePartialMessages: true,
