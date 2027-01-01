@@ -108,6 +108,8 @@ export interface LauncherDeps extends RunnerDeps {
   toolServers?: (session: Session) => SessionOptions["toolServers"];
   /** The token saver settings (`Settings.tokenSaver`, #602); absent means off. */
   tokenSaver?: () => TokenSaverSettings;
+  /** Projects whose sessions start clean (`Settings.cleanSessions`); absent means none. */
+  cleanSessions?: () => Record<string, boolean>;
   /**
    * Whether agent CLIs may use a repository's own agent config
    * (`Settings.providers.repositoryAgentConfig`); absent means no.
@@ -1309,6 +1311,7 @@ export class SessionLauncher {
           }
         : {}),
       ...(project?.agentCiEnv === false ? { ciEnv: false } : {}),
+      ...(project && this.deps.cleanSessions?.()[project.id] ? { cleanSession: true } : {}),
       ...(this.deps.repositoryAgentConfig?.() ? { allowRepositoryAgentConfig: true } : {}),
     });
   }

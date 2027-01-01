@@ -10,6 +10,7 @@ import {
   SettingsSection,
   useSettings,
 } from "@/components/settings/settings-ui";
+import { ProjectCleanSessionsRow } from "@/components/settings/clean-sessions";
 import { ProjectTokenSaverRow } from "@/components/settings/token-saver";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
@@ -151,6 +152,7 @@ export function ProjectSettings({ project }: { project: Project }) {
         />
       </SettingRow>
       <ProjectTokenSaverRow project={project} />
+      <ProjectCleanSessionsRow project={project} />
     </SettingsSection>
   );
 }

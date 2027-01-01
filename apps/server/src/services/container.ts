@@ -608,6 +608,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     git: gitBroker,
     sandboxes,
     tokenSaver: () => opts.settings.get().tokenSaver,
+    cleanSessions: () => opts.settings.get().cleanSessions,
     limit: () => opts.settings.get().limits.maxActiveSessions,
     repositoryAgentConfig: () => opts.settings.get().providers.repositoryAgentConfig,
     projectMemory: (projectId) => memory.memoryNote(projectId),

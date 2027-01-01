@@ -147,6 +147,11 @@ export const ProviderCapabilities = z.object({
    */
   projectModels: z.boolean().optional(),
   /**
+   * Sessions can start without the user's hooks and plugins (`SessionOptions.cleanSession`). False
+   * or absent: the provider ignores the option.
+   */
+  cleanSessions: z.boolean().optional(),
+  /**
    * An idle session can release its resident process and resume the same conversation from its
    * resume token on the next send (`ProviderSession.suspend`, #99): the runner suspends it after
    * `SessionOptions.idleSuspendMs` idle, never during a turn, an open approval or question, a
@@ -514,6 +519,12 @@ export const SessionOptions = z.object({
    * (the session's project turned it off, `Project.agentCiEnv`, §4.2). Absent means true.
    */
   ciEnv: z.boolean().optional(),
+  /**
+   * Start without the hooks in the provider's settings files and without its plugins (the
+   * session's project turned on `Settings.cleanSessions`), where `capabilities.cleanSessions`.
+   * Instruction files, permission rules and CodeDen's own permission checks stay in force.
+   */
+  cleanSession: z.boolean().optional(),
   /**
    * How long this session may sit idle (no turn running) before the runner suspends its process
    * (#99, `capabilities.resumable`): `ProviderSession.suspend` releases it and the next send

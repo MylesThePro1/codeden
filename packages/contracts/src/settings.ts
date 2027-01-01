@@ -656,6 +656,12 @@ export const Settings = z.object({
     .prefault({}),
   /** The token saver note in agent system prompts (#602); see `TokenSaverSettings`. */
   tokenSaver: TokenSaverSettings.prefault({}),
+  /**
+   * "Clean agent sessions" by project id: true starts the project's sessions without the user's
+   * hooks and plugins (`SessionOptions.cleanSession`). Absent means off. Applies to sessions
+   * started or resumed after a change.
+   */
+  cleanSessions: z.record(z.string(), z.boolean()).default({}),
   /** The bundled workflow skills (plan, test first, debug, verify, review). */
   workflowSkills: z.object({ enabled: z.boolean().default(true) }).prefault({}),
   /** The pre-compaction memory flush (#84); off until the owner turns it on. */
