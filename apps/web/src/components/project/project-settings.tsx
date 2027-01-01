@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ModelListEditor } from "@/components/common/model-list-editor";
 import { PickerFooterChoice } from "@/components/composer/model-picker/footer";
 import { ModelPicker } from "@/components/composer/model-picker/model-picker";
+import { ProjectCleanSessionsRow } from "@/components/settings/clean-sessions";
 import {
   RowSwitch,
   Segmented,
@@ -10,7 +11,6 @@ import {
   SettingsSection,
   useSettings,
 } from "@/components/settings/settings-ui";
-import { ProjectCleanSessionsRow } from "@/components/settings/clean-sessions";
 import { ProjectTokenSaverRow } from "@/components/settings/token-saver";
 import { AUTONOMY, AUTONOMY_LEVELS } from "@/components/thread/autonomy";
 import { useUnrestrictedConfirm } from "@/components/thread/unrestricted-confirm";
