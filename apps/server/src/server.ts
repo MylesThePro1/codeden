@@ -394,6 +394,7 @@ async function startOwnedServer(
   services.limited.start();
   services.checksLoop.start();
   services.circlesGuard.start();
+  services.heldPathGuard.start();
   services.hooksLoop.start();
   services.goalLoop.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
@@ -605,6 +606,7 @@ async function startOwnedServer(
       services.limited.stop();
       services.checksLoop.stop();
       services.circlesGuard.stop();
+      services.heldPathGuard.stop();
       services.hooksLoop.stop();
       services.goalLoop.stop();
       services.autoCompact.stop();

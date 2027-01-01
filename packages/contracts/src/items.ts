@@ -419,6 +419,12 @@ export const PROVIDER_SUSPENDED_NOTICE = "provider_suspended";
  */
 export const CIRCLES_NOTICE = "circles";
 
+/**
+ * `NoticeItem.code` of the held-path advisory notice (#586): a turn edited a path another
+ * live session already holds, shown once per path per session and naming the other session.
+ */
+export const HELD_PATH_NOTICE = "held_path";
+
 /** The suspension notice's text, shown in the first turn after a resume (#99). */
 export const PROVIDER_SUSPENDED_MESSAGE = "Suspended while idle; resumed on your next message.";
 
