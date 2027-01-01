@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEvent, SessionOptions } from "@codeden/contracts";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProviderSession } from "../src/adapter";
 import { FreebuffAdapter } from "../src/freebuff/adapter";
 import { FREEBUFF_CLI_TIMINGS, FreebuffCli } from "../src/freebuff/cli";
@@ -462,3 +462,32 @@ async function open(from: FreebuffAdapter, extra: Partial<SessionOptions> = {}) 
     end: () => events.find((e) => /^turn\.(completed|failed|interrupted)$/.test(e.type)),
   };
 }
+
+describe("square-cornered model rows", () => {
+  const screen = [
+    "↑↓ choose model · Enter select · Esc cancel",
+    "┌──────────────────────────┐",
+    "│ May use data for AI training │",
+    "└──────────────────────────┘",
+    "┌──────────────────────────┐",
+    "│  DeepSeek V4.1 Flash • Balanced · Steady speed · Images│",
+    "│2x│",
+    "└──────────────────────────┘",
+    "┌──────────────────────────┐",
+    "│› DeepSeek V4.1 Flash Efficient · Cheapest · Images │",
+    "│ Free │",
+    "└──────────────────────────┘",
+    "╭──────────────────────────╮",
+    "│ Deploy a GPU          Ad │",
+    "╰──────────────────────────╯",
+  ].join("\n");
+
+  it("reads the models and skips notices and ads", () => {
+    const models = parseMenuScreen(screen).models;
+    expect(models.map((m) => modelIdForName(m.name))).toEqual([
+      "deepseek-v4-1-flash",
+      "deepseek-v4-1-flash-efficient",
+    ]);
+    expect(models[1]?.selected).toBe(true);
+  });
+});

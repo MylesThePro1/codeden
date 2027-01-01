@@ -113,14 +113,15 @@ export function parseMenuScreen(text: string): MenuScreen {
 
   const models: MenuModel[] = [];
   const byName = new Map<string, MenuModel>();
-  let card: { lines: string[]; started: boolean } | undefined;
+  let card: { lines: string[]; square: boolean } | undefined;
   for (const line of lines) {
-    if (/^╭/.test(line)) {
-      card = { lines: [], started: true };
+    // Newer CLIs draw model rows with square corners; ads and the message box stay round.
+    if (/^[╭┌]/.test(line)) {
+      card = { lines: [], square: line.startsWith("┌") };
       continue;
     }
-    if (/^╰/.test(line)) {
-      if (card?.started) addCard(card.lines, models, byName);
+    if (/^[╰└]/.test(line)) {
+      if (card) addCard(card.lines, models, byName, card.square);
       card = undefined;
       continue;
     }
@@ -129,12 +130,19 @@ export function parseMenuScreen(text: string): MenuScreen {
   return { models, open, toggle, balance };
 }
 
-function addCard(lines: string[], models: MenuModel[], byName: Map<string, MenuModel>): void {
+function addCard(
+  lines: string[],
+  models: MenuModel[],
+  byName: Map<string, MenuModel>,
+  square: boolean,
+): void {
   const named = lines.map(nameOf).find(Boolean);
   // A box that is not a model row: an ad (its title ends "Ad"), the message box, a banner.
-  if (!named || /\bAd$/.test(named.name)) return;
+  if (!named || /\bAd$/.test(named.name) || /\sAd\s*$/.test(lines[0] ?? "")) return;
   if (/^Enter a coding task/.test(named.name)) return;
   const { cost, chips } = readChips(lines.slice(1));
+  // A square box with no hour cost is a notice ("May use data for AI training"), not a model.
+  if (square && cost === undefined) return;
   const seen = byName.get(named.name);
   if (seen) {
     seen.cost = cost ?? seen.cost;
