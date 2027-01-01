@@ -4,6 +4,18 @@ CodeDen includes code derived from the pull request "feat(voice): on-demand read
 native local Kokoro TTS" (leonvanzyl/codeden#731), contributed by c0d3x27 and licensed under
 the MIT License this repository ships in LICENSE.
 
+CodeDen also includes small fixes ported from other forks of leonvanzyl/codeden, each licensed
+under the same MIT License and credited in its commit message and in docs/fork-intake.md:
+
+- harperaa/codeharden (Allen Harper): usage CSV formula hardening, linear-time path and
+  covered-click patterns, invalid push remote error mapping, desktop badge timing.
+- kingpeti/VisualDen (Peter Szabo): locked/damaged settings and runner-ledger handling, and
+  byte-wise guided-setup key search.
+- croakingtoad/codeden (Marty Martin): GitHub retry-after clamping and factory queue tie-break.
+- ta1kun/codeden: clean agent sessions (upstream leonvanzyl/codeden#783).
+- ryanthabot/codeden: share_to_chat base64 size cap and git push --exec/--receive-pack risk
+  classification.
+
 Local Kokoro support downloads third-party files only when the user asks for them:
 Kokoro 82M model and voice data (Apache-2.0, hexgrad/Kokoro-82M), sherpa-onnx (Apache-2.0)
 and ONNX Runtime (MIT).
