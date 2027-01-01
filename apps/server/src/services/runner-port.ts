@@ -150,8 +150,11 @@ export function toServiceError(error: unknown): ServiceError {
   if (code === "runner_unavailable" || code === "draining") {
     return new ServiceError(503, code, message);
   }
-  // An answer that doesn't fit its question (a form's number field): the card shows why.
-  if (code === "invalid_answer") return new ServiceError(400, code, message);
+  // An answer or git argument that doesn't fit its question (a form's number field, a remote
+  // starting with -): the card shows why.
+  if (code === "invalid_answer" || code === "invalid_argument" || code === "invalid_remote") {
+    return new ServiceError(400, code, message);
+  }
   if (
     code === "unknown_session" ||
     code === "unsupported" ||
