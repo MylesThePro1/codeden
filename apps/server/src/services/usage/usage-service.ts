@@ -21,7 +21,7 @@ import { rateLimitWindows, usageLedger } from "../../db/schema-usage";
 import type { EventStore } from "../../events/store";
 import { writeJsonFile } from "../../json-file";
 import { loadUserJsonFile } from "../../user-json-file";
-import { badRequest } from "../errors";
+import { badRequest, errorMessage } from "../errors";
 import { FILE_RESET_NOTICES, reportFileReset } from "../file-reset-notice";
 import {
   addDays,
@@ -35,7 +35,7 @@ import {
   totalsOf,
 } from "./aggregate";
 import { periodStart, toWindow } from "./alerts";
-import { backfillEstimatedTokens, backfillUsageLedger } from "./backfill";
+import { backfillEstimatedTokensCooperatively, backfillUsageLedger } from "./backfill";
 import { BudgetWatch } from "./budget-watch";
 import {
   CLAUDE_LIMITS_FILE,
@@ -81,6 +81,7 @@ export class UsageService {
   /** The day it last was. */
   private latestDay = "";
   private localTimer: NodeJS.Timeout | undefined;
+  private stopped = false;
 
   constructor(private readonly opts: UsageServiceOptions) {
     this.shares = new DayShares(opts.db);
@@ -101,10 +102,12 @@ export class UsageService {
 
   /** Backfill turns from before the ledger, then watch usage for budgets and limits. */
   start(): void {
+    this.stopped = false;
     const added = backfillUsageLedger(this.opts.db);
     if (added > 0) this.opts.log?.(`usage: backfilled ${added} turns into the ledger`);
-    const estimated = backfillEstimatedTokens(this.opts.db);
-    if (estimated > 0) this.opts.log?.(`usage: estimated tokens for ${estimated} turns`);
+    // Estimating tokens reads whole turns: chunked in the background so a huge old turn never
+    // holds startup or a request behind it (#640).
+    void this.estimatePastTurns();
     const local = backfillLocalUsage(this.opts.db);
     if (local > 0) this.opts.log?.(`usage: filled ${local} turns from the tools' own records`);
     ensureClaudeStatuslineScript(this.home());
@@ -115,8 +118,23 @@ export class UsageService {
   }
 
   stop(): void {
+    this.stopped = true;
     clearTimeout(this.localTimer);
     this.watch.stop();
+  }
+
+  private async estimatePastTurns(): Promise<void> {
+    try {
+      const estimated = await backfillEstimatedTokensCooperatively(this.opts.db, {
+        stopped: () => this.stopped,
+      });
+      if (!this.stopped && estimated > 0) {
+        this.opts.log?.(`usage: estimated tokens for ${estimated} turns`);
+      }
+    } catch (error) {
+      if (!this.stopped)
+        this.opts.log?.(`usage: estimating tokens stopped: ${errorMessage(error)}`);
+    }
   }
 
   // ---------------------------------------------------------------- settings

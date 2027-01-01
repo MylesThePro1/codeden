@@ -67,6 +67,8 @@ import { LocalFactoryPort } from "./local-work/factory-port";
 import { LocalMove } from "./local-work/move";
 import { LocalWork } from "./local-work/service";
 import { commitVisionWith } from "./local-work/vision";
+import { RequestPace } from "./maintenance/request-pace";
+import { SessionArchive, type SessionArchiveOptions } from "./maintenance/session-archive";
 import { MemoryService, runnerMemoryOneShot } from "./memory/memory-service";
 import { ModelProviderService } from "./model-providers/model-provider-service";
 import { GithubServicePort } from "./orchestration/github-port";
@@ -121,6 +123,7 @@ import { QuestionBroker } from "./sessions/questions";
 import { QueueService } from "./sessions/queue";
 import { SessionRecovery } from "./sessions/recovery";
 import { SessionRepo } from "./sessions/repo";
+import { SessionNotes } from "./sessions/session-notes";
 import { SessionService } from "./sessions/session-service";
 import { StartRetry } from "./sessions/start-retry";
 import { StartSlots } from "./sessions/start-slots";
@@ -219,6 +222,13 @@ export interface ServicesOptions {
   updates?: { fetch?: typeof fetch; intervalMs?: number };
   /** Worktree cleanup clock and sweep timings (tests). */
   worktreeCleanup?: Pick<WorktreeCleanupDeps, "now" | "intervalMs" | "initialDelayMs">;
+  /** Tracks HTTP requests so background upkeep waits for a quiet gap (#640). */
+  requestPace?: RequestPace;
+  /** Cold archive retention and pass timings (tests). */
+  sessionArchive?: Pick<
+    SessionArchiveOptions,
+    "retentionMs" | "batchSize" | "intervalMs" | "initialDelayMs" | "now"
+  >;
   /** Unwatched approvals: how long they wait for the user (tests shorten it). */
   unwatchedApprovals?: Pick<UnwatchedApprovalsDeps, "waitMs" | "now">;
   /** Shorter retry waits (tests). */
@@ -358,6 +368,10 @@ export interface AppServices {
   previews: FactoryPreviews;
   /** Session archive and worktree cleanup (§9). */
   worktreeCleanup: WorktreeCleanup;
+  /** Request-idle tracker for background upkeep (#640). */
+  requestPace: RequestPace;
+  /** Cold archive/restore of old archived sessions' transcripts (#640). */
+  sessionArchive: SessionArchive;
   /** Denies approvals nobody is there to answer, so unattended work never waits forever. */
   unwatchedApprovals: UnwatchedApprovals;
   /** Images made with a provider's own tools: stored as artifacts and shown inline. */
@@ -392,6 +406,8 @@ export interface AppServices {
   loops: SessionLoops;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
   backgrounds: BackgroundCommands;
+  /** Runner notes to a session's agent (#638): a transcript notice and a `codeden` wake. */
+  notes: SessionNotes;
   /** Cross-provider `delegate_task` children: grouped results, schema checks, stall signals (#88). */
   delegate: DelegateService;
   /** Hides CodeDen's conversations from providers' own apps (Settings → Providers). */
@@ -413,6 +429,7 @@ export function createServices(opts: ServicesOptions): AppServices {
   // One pool of start slots for the whole server (per runner inside): starts hold one, and
   // utility jobs yield to them while the machine is busy (#5).
   const startSlots = new StartSlots(opts.parallelStarts, crowdedMeter());
+  const requestPace = opts.requestPace ?? new RequestPace();
   const homeSlots = () => startSlots.busy(opts.runner.runnerId() ?? "home");
   const utility =
     opts.utility ??
@@ -805,6 +822,12 @@ export function createServices(opts: ServicesOptions): AppServices {
     log: opts.log,
   });
   sessions.setBackgrounds(backgrounds);
+  const notes = new SessionNotes({
+    store: opts.store,
+    repo: sessionRepo,
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
+    log: opts.log,
+  });
   const delegate = new DelegateService({
     db: opts.db,
     store: opts.store,
@@ -1118,6 +1141,12 @@ export function createServices(opts: ServicesOptions): AppServices {
     ...opts.worktreeCleanup,
     log: opts.log,
   });
+  const sessionArchive = new SessionArchive(opts.db, {
+    archivesDir: opts.paths.archives,
+    pace: requestPace,
+    ...opts.sessionArchive,
+    log: opts.log,
+  });
   const previews = new FactoryPreviews(
     projects,
     new Checkout(opts.paths.home, exec),
@@ -1402,6 +1431,8 @@ export function createServices(opts: ServicesOptions): AppServices {
     denSwitches: new DenSwitches(factory),
     previews,
     worktreeCleanup,
+    requestPace,
+    sessionArchive,
     unwatchedApprovals,
     generatedImages: new GeneratedImages({
       db: opts.db,
@@ -1472,6 +1503,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     goalLoop,
     loops,
     backgrounds,
+    notes,
     delegate,
     autoRetry: new AutoRetry({
       db: opts.db,

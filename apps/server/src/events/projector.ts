@@ -221,6 +221,8 @@ export function applyProjection(tx: Tx, e: EventEnvelope): NewEvent[] {
     case "pty.exited":
     // A background command's end (§7.1): the service acts on the stored event; nothing projects.
     case "background.completed":
+    // A note from a runner (#638): the notes service turns it into a notice and a wake.
+    case "session.note":
       return [];
     default: {
       const mutations = reduceAgentEvent(new DbProjectionReader(tx), e.sessionId, e.payload, e.ts);

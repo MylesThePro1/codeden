@@ -81,6 +81,8 @@ export function homePaths(home: string) {
     artifacts: join(home, "artifacts"),
     /** Attachments uploaded in the app, waiting for the message that sends them. */
     uploads: join(home, "uploads"),
+    /** Cold transcripts of old archived sessions (gzip NDJSON, #640). */
+    archives: join(home, "archives"),
     logs: join(home, "logs"),
     /** The orchestrator's working directory (§8.1). */
     orchestrator: join(home, "orchestrator"),
@@ -99,7 +101,14 @@ export type HomePaths = ReturnType<typeof homePaths>;
 /** Create the data directory layout if missing. */
 export function ensureHome(home: string): HomePaths {
   const paths = homePaths(home);
-  for (const dir of [paths.home, paths.runnerDir, paths.worktrees, paths.artifacts, paths.logs]) {
+  for (const dir of [
+    paths.home,
+    paths.runnerDir,
+    paths.worktrees,
+    paths.artifacts,
+    paths.archives,
+    paths.logs,
+  ]) {
     mkdirSync(dir, { recursive: true });
   }
   // An env-configured workspaces folder is created here too; a linked one is

@@ -1,13 +1,15 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { AgentEvent } from "@codeden/contracts";
+import { type AgentEvent, OUTSIDE_SEARCH_NOTICE } from "@codeden/contracts";
 import { AgentProcesses, type ProviderSession } from "@codeden/providers";
 import { CommandError } from "./errors";
 import { endAgent, GRACE_MS } from "./process/agent-process";
 import { AgentTree, CLEAR, type Remains } from "./process/agent-tree";
 import type { Scope, ToolServer } from "./process/belongs";
 import { endOwn, type Round } from "./process/end";
+import type { ProcessRow } from "./process/inside";
 import { createJob, type Job, usageOf } from "./process/job";
-import { isRunaway } from "./process/runaways";
+import { isRunaway, outsideSearch } from "./process/runaways";
+import { processTable } from "./process/table";
 import { killProcess } from "./process/tree";
 
 export const notRunning = (sessionId: string) =>
@@ -48,6 +50,10 @@ interface SessionAgentOptions {
   stopIdleBuildDaemons?: (owned: ReadonlyMap<number, number>) => Promise<void>;
   /** Process-table rounds (tests). */
   round?: Round;
+  /** The system process table, for command lines (tests). */
+  table?: (() => Promise<ProcessRow[]>) | undefined;
+  /** Tell the agent about something the runner did to it (#638). */
+  note?: ((note: { code: string; level: "info" | "warning"; text: string }) => void) | undefined;
 }
 
 /**
@@ -210,8 +216,11 @@ export class SessionAgent {
     return this.tree.ownedBuildDaemons;
   }
 
-  /** Ends what clearly ran away under the agent, what it left long ago and idle build daemons. */
-  async tidy(now = Date.now()): Promise<void> {
+  /**
+   * Ends what clearly ran away under the agent, searches whose root is outside its workspace
+   * (#638, telling it so), what it left long ago and idle build daemons.
+   */
+  async tidy(now = Date.now(), sharedTable?: () => Promise<ProcessRow[]>): Promise<void> {
     if (this.ending) return;
     const all = this.processes.all();
     const running = this.processes.running().map((own) => own.pid);
@@ -229,9 +238,32 @@ export class SessionAgent {
     }
     if (!this.job) return;
     const own = new Set(running.flatMap((pid) => usageOf(pid)?.name ?? []));
+    let rows: ProcessRow[];
+    try {
+      rows = await (sharedTable ?? this.opts.table ?? processTable)();
+    } catch {
+      rows = [];
+    }
+    const byPid = new Map(rows.map((row) => [row.pid, row]));
     for (const pid of this.job.pids()) {
       const usage = usageOf(pid);
-      if (!usage || !isRunaway(usage, own, now)) continue;
+      if (!usage) continue;
+      const row = byPid.get(pid);
+      // Never reports the command line: it can hold secrets (see `processTable`).
+      const outside = outsideSearch(usage, row?.commandLine, row?.cwd ?? this.cwd, this.cwd, now);
+      if (outside) {
+        this.opts.log?.(
+          `${this.sessionId}: ended ${usage.name} (${pid}), searching ${outside.root} outside the workspace for ${outside.minutes} min`,
+        );
+        this.opts.note?.({
+          code: OUTSIDE_SEARCH_NOTICE,
+          level: "warning",
+          text: `Stopped a long-running search with \`${usage.name}\` (pid ${pid}, ${outside.minutes} min): its starting path is outside your workspace (\`${outside.root.replaceAll("`", "'")}\`). Keep searches inside your workspace; if you need something outside it, ask the user with \`ask_user\`.`,
+        });
+        killProcess(pid);
+        continue;
+      }
+      if (!isRunaway(usage, own, now)) continue;
       const minutes = Math.round((now - usage.startedAt) / 60_000);
       this.opts.log?.(`${this.sessionId}: ended ${usage.name} (${pid}), stuck for ${minutes} min`);
       killProcess(pid);

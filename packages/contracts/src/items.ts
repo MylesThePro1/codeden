@@ -413,6 +413,13 @@ export const AGENT_ALLOW_LIST_NOTICE = "agent_allow_list";
 export const PROVIDER_SUSPENDED_NOTICE = "provider_suspended";
 
 /**
+ * `NoticeItem.code` of the note a session gets when the runner stopped a long-running search
+ * whose root was outside its workspace (#638). The runner reports a `session.note`; the server
+ * adds this notice to the session's last root turn and wakes the agent with the same text.
+ */
+export const OUTSIDE_SEARCH_NOTICE = "outside_search";
+
+/**
  * `NoticeItem.code` of the circles guard's card: the harness detected the session going in
  * circles — the same failing command rerun without a passing attempt, or one file edited over
  * and over without settling — and stopped and redirected the turn (docs/harness-roadmap.md).

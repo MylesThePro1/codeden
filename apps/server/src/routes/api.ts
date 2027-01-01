@@ -126,9 +126,11 @@ export function createApi(ctx: ApiContext) {
       .get("/snapshot", (c) => c.json(buildSnapshot(ctx)))
       .get("/activity", (c) => c.json(buildActivity(s)))
       // A session's transcript: whole, or its latest root turns a page at a time (`?turns=`).
-      .get("/sessions/:id/snapshot", queryOf(SessionSnapshotQuery), (c) =>
-        c.json(sessionSnapshot(s, c.req.param("id"), c.req.valid("query"))),
-      )
+      .get("/sessions/:id/snapshot", queryOf(SessionSnapshotQuery), async (c) => {
+        // An old archived session may be in cold storage (#640): bring it back before reading.
+        await s.sessionArchive.restore(c.req.param("id"));
+        return c.json(sessionSnapshot(s, c.req.param("id"), c.req.valid("query")));
+      })
       .route("/projects", projectRoutes(s))
       .route("/execution", executionRoutes(s))
       .route("/projects", projectGithubRoutes(s))

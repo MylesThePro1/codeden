@@ -283,6 +283,7 @@ export class SessionHost {
       })),
       changed: () => this.saveAgents(),
       stopIdleBuildDaemons: (owned) => this.endBuildDaemons(agent, owned),
+      note: (note) => this.emit({ kind: "session.note", sessionId, ...note }),
       // The same session's next agent too, which may have been started while this one was ended.
       spared: () => [...(spared?.() ?? []), ...pidsOf(this.agents().filter((a) => a !== agent))],
     });
@@ -291,7 +292,12 @@ export class SessionHost {
 
   /** Ends what ran away under any agent here (`SessionAgent.tidy`). */
   async tidyAgents(): Promise<void> {
-    for (const agent of this.agents()) await agent.tidy();
+    const agents = this.agents();
+    if (agents.length === 0) return;
+    // One process table for every agent of the sweep: reading it costs a PowerShell run on Windows.
+    let rows: ReturnType<typeof processTable> | undefined;
+    const table = () => (rows ??= processTable().catch(() => []));
+    for (const agent of agents) await agent.tidy(Date.now(), table);
   }
 
   private saveAgents(): void {

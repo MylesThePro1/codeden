@@ -1,3 +1,4 @@
+import { performance } from "node:perf_hooks";
 import type { StatementSync } from "node:sqlite";
 import type { Item } from "@codeden/contracts";
 import { eq } from "drizzle-orm";
@@ -5,6 +6,8 @@ import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { itemSearchBackfill } from "../../db/schema-search";
 import type { Tx } from "../../events/projection-db";
+import { ITEMS_SCAN_CHUNK, yieldToEventLoop } from "../maintenance/cooperative";
+import type { RequestPace } from "../maintenance/request-pace";
 import { indexItem } from "./index-writer";
 import { indexedText } from "./item-text";
 
@@ -15,12 +18,20 @@ import { indexedText } from "./item-text";
 export const BACKFILL_BATCH = 500;
 /** How often a running backfill logs its progress. */
 const PROGRESS_EVERY_MS = 5_000;
+/** A batch slower than this shrinks the next one so requests aren't left waiting (#640). */
+const BATCH_BUDGET_MS = 25;
+/** The smallest adaptive batch (or the configured size, when that is smaller). */
+const MIN_BATCH = 25;
+/** The first batch after startup starts small and grows while batches stay fast. */
+const INITIAL_BATCH = 125;
 
 export interface SearchBackfillOptions {
   log?: (message: string) => void;
   batchSize?: number;
   /** Clock for the progress log (tests). */
   now?: () => number;
+  /** Waits for a quiet gap between batches so HTTP requests are served first (#640). */
+  pace?: RequestPace;
 }
 
 interface StoredItem {
@@ -73,12 +84,12 @@ export class SearchBackfill {
   }
 
   /** Index the next batch in one transaction. Returns how many items it read; 0 when done. */
-  step(): number {
+  step(limit = this.opts.batchSize ?? BACKFILL_BATCH): number {
     const s = this.statements();
     // The whole batch transaction retries on contention (it is idempotent from the resume point).
     return retryOnDatabaseBusy(() =>
       this.db.transaction((tx) => {
-        const batch = s.read.all(resumePoint(tx), this.opts.batchSize ?? BACKFILL_BATCH);
+        const batch = s.read.all(resumePoint(tx), limit);
         const last = batch.at(-1) as StoredItem | undefined;
         if (!last) return 0;
         for (const row of batch) this.index(tx, s, row as unknown as StoredItem);
@@ -95,25 +106,67 @@ export class SearchBackfill {
   async run(): Promise<void> {
     const log = this.opts.log ?? (() => {});
     const now = this.opts.now ?? Date.now;
-    const total = this.pending();
-    if (total === 0) return;
+    // Let the startup path return before counting and indexing (#640).
+    await yieldToEventLoop();
+    if (this.stopped) return;
+    const total = await this.countPending();
+    if (this.stopped || total === 0) return;
     log(`search: indexing ${total} transcript items in the background`);
     const started = now();
     let lastLog = started;
     let read = 0;
+    const configured = this.opts.batchSize ?? BACKFILL_BATCH;
+    const floor = Math.min(MIN_BATCH, configured);
+    let batchSize = Math.min(configured, INITIAL_BATCH);
     while (!this.stopped) {
-      const n = this.step();
+      // Let an HTTP request in progress finish before taking the event loop for a batch.
+      await this.opts.pace?.waitForQuiet();
+      if (this.stopped) return;
+      const at = performance.now();
+      const n = this.step(batchSize);
+      const elapsed = performance.now() - at;
       if (n === 0) {
         log(`search: indexed ${read} transcript items in ${seconds(now() - started)}`);
         return;
       }
       read += n;
+      // FTS5 merges and huge rows can make a batch much slower than usual: shrink the next one so
+      // health checks and other requests don't wait behind it; grow back while batches are quick.
+      if (elapsed > BATCH_BUDGET_MS) {
+        batchSize = Math.max(
+          floor,
+          Math.min(batchSize, Math.floor((batchSize * BATCH_BUDGET_MS) / elapsed)),
+        );
+      } else if (elapsed < BATCH_BUDGET_MS / 3 && batchSize < configured) {
+        batchSize = Math.min(configured, Math.ceil(batchSize * 1.5));
+      }
       if (now() - lastLog >= PROGRESS_EVERY_MS) {
         lastLog = now();
         log(`search: indexed ${Math.min(read, total)} of ${total} transcript items`);
       }
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await yieldToEventLoop();
     }
+  }
+
+  /**
+   * `pending()` without holding the event loop: a huge items table is counted in rowid ranges
+   * between yields (#640).
+   */
+  private async countPending(): Promise<number> {
+    const c = this.db.$client;
+    const maxRow =
+      (c.prepare("SELECT max(rowid) AS m FROM items").get() as { m: number | null }).m ?? 0;
+    const from = resumePoint(this.db);
+    if (maxRow <= from) return 0;
+    const count = c.prepare("SELECT count(*) AS n FROM items WHERE rowid > ? AND rowid <= ?");
+    let total = 0;
+    for (let after = from; after < maxRow; after += ITEMS_SCAN_CHUNK) {
+      if (this.stopped) return total;
+      const upto = Math.min(after + ITEMS_SCAN_CHUNK, maxRow);
+      total += (count.get(after, upto) as { n: number }).n;
+      await yieldToEventLoop();
+    }
+    return total;
   }
 
   /**
