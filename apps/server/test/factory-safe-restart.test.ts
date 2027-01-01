@@ -85,9 +85,10 @@ it("keeps a paused loop paused when resuming after a restart cut the drain short
     ...loop,
     state: "paused",
     pausedReason: "rate limited",
-    resumeAfterRestart: true,
     drain: { startedAt: new Date().toISOString(), itemIds: [], deadline: null },
   });
+  // The kill-switch fields are written through noteSwitch, as the switch itself does.
+  env.factory.data.noteSwitch(env.project.id, { resumeAfterRestart: true });
 
   await env.factory.resumeAfterRestarts();
 
@@ -110,8 +111,7 @@ it("manual resume and stop now clear the restart mark", async () => {
   expect((await env.factory.status(env.project.id)).resumeAfterRestart).toBe(false);
 
   // Mark again, then Stop now cancels it.
-  const loop = env.factory.data.loopOrNew(env.project.id);
-  env.factory.data.saveLoop({ ...loop, resumeAfterRestart: true });
+  env.factory.data.noteSwitch(env.project.id, { resumeAfterRestart: true });
   await env.factory.setKillSwitch(env.project.id, true);
   expect((await env.factory.status(env.project.id)).resumeAfterRestart).toBe(false);
 });

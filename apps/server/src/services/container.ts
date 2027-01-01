@@ -111,7 +111,7 @@ import { SessionLauncher } from "./sessions/launcher";
 import { SessionLifecycle, type SessionPresence } from "./sessions/lifecycle";
 import { createResumeGate, SessionLimited } from "./sessions/limited";
 import { SessionLoops } from "./sessions/loop";
-import { MachinePressureMonitor } from "./sessions/machine-pressure";
+import { type MachinePressureDeps, MachinePressureMonitor } from "./sessions/machine-pressure";
 import { McpOutputs } from "./sessions/mcp-outputs";
 import { Outbox } from "./sessions/outbox";
 import { PrFeedbackService } from "./sessions/pr-feedback";
@@ -228,6 +228,11 @@ export interface ServicesOptions {
   parallelStarts?: number;
   /** Shared turn limit seams (tests): the machine reading and how often it is retried. */
   turnLimit?: Pick<SharedTurnLimitDeps, "machine" | "retryMs">;
+  /** Machine pressure seams (tests): the reading and sampling timings; the host sampler otherwise. */
+  machinePressure?: Pick<
+    MachinePressureDeps,
+    "probe" | "intervalMs" | "recoveryMs" | "probeTimeoutMs" | "now"
+  >;
   /** Cross-provider delegation from a session (#88): cap and stall thresholds (defaults in contracts). */
   delegate?: Pick<
     DelegateServiceDeps,
@@ -653,14 +658,17 @@ export function createServices(opts: ServicesOptions): AppServices {
   // One sampler for the System panel and admission pressure for turns and heavy builds.
   const systemUsage = new SystemUsageSampler();
   const machinePressure = new MachinePressureMonitor({
-    probe: async () => {
-      const usage = await systemUsage.sample();
-      return {
-        cpuPercent: usage.cpu.percent,
-        availableBytes: Math.max(0, usage.memory.totalBytes - usage.memory.usedBytes),
-        totalBytes: usage.memory.totalBytes,
-      };
-    },
+    ...opts.machinePressure,
+    probe:
+      opts.machinePressure?.probe ??
+      (async () => {
+        const usage = await systemUsage.sample();
+        return {
+          cpuPercent: usage.cpu.percent,
+          availableBytes: Math.max(0, usage.memory.totalBytes - usage.memory.usedBytes),
+          totalBytes: usage.memory.totalBytes,
+        };
+      }),
     log: opts.log,
   });
   // Detection only: the GPU probe never installs a driver or a runtime.

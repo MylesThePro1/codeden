@@ -484,8 +484,10 @@ export class FactoryService {
       { type: "project.updated", sessionId: null, payload: { project: next } },
     ]);
     const saved = this.serialize(projectId, "set mode", () => {
+      // The restart mark is a kill-switch field: noteSwitch clears it, as the switch wrote it.
+      if (!entering) this.data.noteSwitch(projectId, { resumeAfterRestart: false });
       const loop = this.data.loopOrNew(projectId, this.ctx.now());
-      this.data.saveLoop({
+      return this.data.saveLoop({
         ...loop,
         tuning: { ...loop.tuning, ...req.tuning },
         ...(entering && !wasFactory
@@ -500,7 +502,6 @@ export class FactoryService {
           ? {
               state: "idle" as const,
               drain: null,
-              resumeAfterRestart: false,
               scout: { ...loop.scout, round: null },
             }
           : {}),
@@ -573,13 +574,14 @@ export class FactoryService {
       const loop = this.data.loopOrNew(projectId, this.ctx.now());
       // Work whose revert merged goes back to its builder, also when CI never said green.
       revertsOnResume(this.ctx, projectId);
+      // The restart mark is a kill-switch field: noteSwitch clears it, as the switch wrote it.
+      this.data.noteSwitch(projectId, { resumeAfterRestart: false });
       return this.data.saveLoop({
         ...loop,
         state: "idle",
         pausedReason: null,
         consecutiveFailures: 0,
         drain: null,
-        resumeAfterRestart: false,
       });
     });
     const paused = this.deps.inbox.find(`inbox:factory-paused:${projectId}`);

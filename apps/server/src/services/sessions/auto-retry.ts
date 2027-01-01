@@ -172,11 +172,12 @@ export class AutoRetry {
     this.stopped = false;
     this.unsubscribe = this.deps.store.subscribe((events) => this.onEvents(events));
     // Failures from before a restart: continue them or give up, as if they had just happened.
+    // Read the sessions now: one created after start is not a pre-restart session, and its
+    // failure is evaluated by the ordinary event path (which lets the model switcher recover it).
+    const restarted = this.deps.repo.list({ role: "agent", status: ["idle"] }).map((s) => s.id);
     setImmediate(() => {
       if (this.stopped) return;
-      for (const session of this.deps.repo.list({ role: "agent", status: ["idle"] })) {
-        this.evaluate(session.id, true);
-      }
+      for (const sessionId of restarted) this.evaluate(sessionId, true);
     });
   }
 
