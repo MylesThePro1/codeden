@@ -52,6 +52,8 @@ const GIT_EXEC: Record<string, RegExp> = {
   rebase: /^(?:-x|--exec)$/,
   difftool: /^(?:-x|--extcmd)$/,
   "filter-branch": /^--(?:tree|index|msg|env|commit|parent|tag-name)-filter$/,
+  // The receive-pack side of a push: a program git runs on this machine for a local remote.
+  push: /^(?:--exec|--receive-pack)$/,
 };
 
 function gitScripts(cmd: SimpleCommand, args: string[]): InlineScript[] {
