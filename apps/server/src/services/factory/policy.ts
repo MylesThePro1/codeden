@@ -68,11 +68,16 @@ function dueRank(dueAt: string | null | undefined, nowMs: number): number {
  * then by priority (the scout's, a failed check's), then age. People's issues carry no priority,
  * so ranking by priority alone would put every scout finding ahead of every issue a person filed.
  * A due date never promotes an item above its source tier, and this only reorders who takes the
- * next free slot: no work runs in parallel because of it.
+ * next free slot: no work runs in parallel because of it. Items created in the same instant fall
+ * back to the issue number (items without one after those with one), then the id, so the order
+ * never depends on the order the store returned them in (croakingtoad/coden CDEN-285).
  */
+export type QueueOrderItem = Pick<FactoryItem, "source" | "score" | "createdAt" | "dueAt"> &
+  Partial<Pick<FactoryItem, "id" | "issue">>;
+
 export function queueOrder(
-  a: Pick<FactoryItem, "source" | "score" | "createdAt" | "dueAt">,
-  b: Pick<FactoryItem, "source" | "score" | "createdAt" | "dueAt">,
+  a: QueueOrderItem,
+  b: QueueOrderItem,
   now: Date | number = Date.now(),
 ): number {
   const nowMs = now instanceof Date ? now.getTime() : now;
@@ -80,8 +85,26 @@ export function queueOrder(
     QUEUE_TIER[a.source] - QUEUE_TIER[b.source] ||
     dueRank(a.dueAt, nowMs) - dueRank(b.dueAt, nowMs) ||
     (b.score ?? 0.5) - (a.score ?? 0.5) ||
-    a.createdAt.localeCompare(b.createdAt)
+    a.createdAt.localeCompare(b.createdAt) ||
+    issueNumberOrder(a, b) ||
+    idOrder(a.id ?? "", b.id ?? "")
   );
+}
+
+/**
+ * By issue number; an item with no issue yet goes after one that has one. Only comparing when
+ * both have a number would not be a total order (mixed with the id step it can cycle), and the
+ * sort's result would again depend on the input order.
+ */
+function issueNumberOrder(a: QueueOrderItem, b: QueueOrderItem): number {
+  const an = a.issue?.number ?? Number.MAX_SAFE_INTEGER;
+  const bn = b.issue?.number ?? Number.MAX_SAFE_INTEGER;
+  return an - bn;
+}
+
+/** Plain code-unit order: the same on every machine, unlike `localeCompare`. */
+function idOrder(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** Free session slots under `maxConcurrentSessions`. */
