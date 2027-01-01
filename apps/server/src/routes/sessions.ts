@@ -41,6 +41,18 @@ import { jsonBody, queryOf } from "./validate";
 export function sessionRoutes(s: AppServices, installToken: string) {
   return (
     new Hono()
+      // Old archived sessions live in cold storage until read or unarchived (#640). Restores are
+      // serialized with the archiver and return immediately for sessions without an archive.
+      .use("/:id", async (c, next) => {
+        const id = c.req.param("id");
+        if (id) await s.sessionArchive.restore(id);
+        await next();
+      })
+      .use("/:id/*", async (c, next) => {
+        const id = c.req.param("id");
+        if (id) await s.sessionArchive.restore(id);
+        await next();
+      })
       .get("/", queryOf(ListSessionsQuery), (c) => c.json(s.sessionRepo.list(c.req.valid("query"))))
       .post("/", jsonBody(StartSessionRequest), async (c) => {
         const req = c.req.valid("json");

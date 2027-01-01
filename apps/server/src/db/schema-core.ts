@@ -56,7 +56,12 @@ export const events = sqliteTable(
     payload: json<unknown>("payload").notNull(),
     ts: text("ts").notNull(),
   },
-  (t) => [index("events_session_seq").on(t.sessionId, t.seq), index("events_type").on(t.type)],
+  (t) => [
+    index("events_session_seq").on(t.sessionId, t.seq),
+    index("events_type").on(t.type),
+    // Replaying one event type in seq order (the startup step-span fill, #640).
+    index("events_type_seq").on(t.type, t.seq),
+  ],
 );
 
 export const projects = sqliteTable(
@@ -180,6 +185,10 @@ export const sessions = sqliteTable(
     index("sessions_project").on(t.projectId),
     index("sessions_status").on(t.status),
     index("sessions_work_key").on(t.projectId, t.workKey),
+    // Recent archived sessions in the snapshot, and cold-archive candidates (#640).
+    index("sessions_archived").on(t.archivedAt, t.id),
+    // A project's archived list and counts, newest archived first (#640).
+    index("sessions_project_archived").on(t.projectId, t.role, t.archivedAt, t.id),
   ],
 );
 
@@ -325,20 +334,29 @@ export const automationRuns = sqliteTable(
   ],
 );
 
-export const artifacts = sqliteTable("artifacts", {
-  id: text("id").primaryKey(),
-  kind: text("kind").notNull(),
-  name: text("name").notNull(),
-  mediaType: text("media_type").notNull(),
-  path: text("path").notNull(),
-  sizeBytes: integer("size_bytes").notNull(),
-  sha256: text("sha256"),
-  projectId: text("project_id"),
-  sessionId: text("session_id"),
-  threadId: text("thread_id"),
-  itemId: text("item_id"),
-  createdAt: text("created_at").notNull(),
-});
+export const artifacts = sqliteTable(
+  "artifacts",
+  {
+    id: text("id").primaryKey(),
+    kind: text("kind").notNull(),
+    name: text("name").notNull(),
+    mediaType: text("media_type").notNull(),
+    path: text("path").notNull(),
+    sizeBytes: integer("size_bytes").notNull(),
+    sha256: text("sha256"),
+    projectId: text("project_id"),
+    sessionId: text("session_id"),
+    threadId: text("thread_id"),
+    itemId: text("item_id"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    // Artifact lists (project, session, or all) page newest first on the request path (#640).
+    index("artifacts_session_created").on(t.sessionId, t.createdAt),
+    index("artifacts_project_created").on(t.projectId, t.createdAt),
+    index("artifacts_created").on(t.createdAt),
+  ],
+);
 
 /** Highest runner event seq durably stored, per runner id (drives `resume` and acks). */
 export const runnerState = sqliteTable("runner_state", {

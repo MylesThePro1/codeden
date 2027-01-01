@@ -44,6 +44,7 @@ import { isRemoteRequest, loopbackOrigins, securityMiddleware } from "./security
 import { type AppServices, createServices, type ServicesOptions } from "./services/container";
 import { type Exec, runTool } from "./services/exec";
 import { FILE_RESET_NOTICES, reportFileReset } from "./services/file-reset-notice";
+import { RequestPace } from "./services/maintenance/request-pace";
 import { routerRuntime } from "./services/routers/router-service";
 import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore, type SecretStore } from "./services/secrets";
@@ -156,6 +157,8 @@ export interface StartServerOptions {
   updates?: ServicesOptions["updates"];
   /** Worktree cleanup clock and sweep timings (tests). */
   worktreeCleanup?: ServicesOptions["worktreeCleanup"];
+  /** Cold archive retention and pass timings (tests). */
+  sessionArchive?: ServicesOptions["sessionArchive"];
   /** Automatic retry waits (tests). */
   autoRetry?: ServicesOptions["autoRetry"];
   /** Shared turn limit seams (tests): the machine reading and how often it is retried. */
@@ -230,6 +233,7 @@ async function startOwnedServer(
   owner: DatabaseSync,
 ): Promise<RunningServer> {
   const log = opts.log ?? (() => {});
+  const requestPace = new RequestPace();
   const database = openDatabase(paths.db, opts.migrationsDir);
   const store = new EventStore(database.db);
   const settings = new SettingsStore(paths.settings);
@@ -339,6 +343,8 @@ async function startOwnedServer(
     selfUpdate: opts.selfUpdate,
     updates: opts.updates,
     worktreeCleanup: opts.worktreeCleanup,
+    requestPace,
+    sessionArchive: opts.sessionArchive,
     autoRetry: opts.autoRetry,
     turnLimit: opts.turnLimit,
     machinePressure: opts.machinePressure,
@@ -381,6 +387,7 @@ async function startOwnedServer(
   services.previews.start();
   services.tutorial.start();
   services.worktreeCleanup.start();
+  services.sessionArchive.start();
   services.unwatchedApprovals.start();
   // Also shows the images of tool calls stored while the server stopped mid-copy.
   void services.generatedImages.start();
@@ -416,6 +423,16 @@ async function startOwnedServer(
 
   let baseOrigins = new Set<string>();
   const app = new Hono();
+  // Background upkeep (search backfill, cold archiving) waits for a quiet gap between batches so
+  // health checks and other requests are answered first (#640).
+  app.use(async (_c, next) => {
+    const end = services.requestPace.begin();
+    try {
+      await next();
+    } finally {
+      end();
+    }
+  });
   const wss = new WebSocketServer({ noServer: true });
   // The HTTP server never listens itself: `HttpListener` hands it connections, so network
   // access can move between 127.0.0.1 and 0.0.0.0 without touching open connections.
@@ -531,7 +548,7 @@ async function startOwnedServer(
   writeJsonFile(paths.serverLock, lock);
   log(`server listening on ${url}`);
   // Index transcript items the search index hasn't seen yet, a batch at a time (§6).
-  const searchBackfill = new SearchBackfill(database.db, { log });
+  const searchBackfill = new SearchBackfill(database.db, { log, pace: services.requestPace });
   searchBackfill.start();
   if (network.enabled) {
     log(
@@ -618,6 +635,7 @@ async function startOwnedServer(
       services.chatBridge.stop();
       services.updates.stop();
       await searchBackfill.stop();
+      await services.sessionArchive.stop();
       await services.localStt.stop();
       await services.localTts.stop();
       await redetectorStopped;
