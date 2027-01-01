@@ -96,6 +96,13 @@ const ANY_KEY = new RegExp(KEYS);
 const holdsKey = (text: string) => ANY_KEY.test(text);
 
 /**
+ * Git looks for keys byte by byte. In a UTF-8 locale, a byte that is no UTF-8 can hide a key on its
+ * line: right before the key on Linux, anywhere before it on macOS. Ported from
+ * kingpeti/VisualDen #322.
+ */
+const BYTES = { env: { LC_ALL: "C" } };
+
+/**
  * Refuse a tree about to be committed, or just committed, while a file in it holds a key, or nobody
  * could tell; with `only`, look at just those files. `--text`: a project's own `.gitattributes` can call any file binary, and a file git
  * takes for binary holds a key as well as another.
@@ -113,6 +120,7 @@ export async function refuseKeys(
   const result = await runGit(exec, dir, [...search, ...how, "--", ...(only ?? [])], {
     maxOutput: LIST_MAX,
     timeoutMs: 120_000,
+    ...BYTES,
   });
   // Git says 1 when nothing matches.
   if (result.code !== 0 && result.code !== 1) {
@@ -148,8 +156,8 @@ export async function readOutgoing(
   const [files, versions, withKeys, saying] = await Promise.all([
     gitPaths(exec, dir, ["ls-tree", "-r", "-z", "--name-only", commit]),
     blobsOnTheWay(exec, dir, log, commit),
-    gitPaths(exec, dir, [...log, "--text", "--name-only", `-G${KEYS}`, commit]),
-    gitPaths(exec, dir, messages),
+    gitPaths(exec, dir, [...log, "--text", "--name-only", `-G${KEYS}`, commit], BYTES),
+    gitPaths(exec, dir, messages, BYTES),
   ]);
   const outgoing = new Set(files);
   const ever = new Set([...files, ...versions.map((version) => version.path)]);
