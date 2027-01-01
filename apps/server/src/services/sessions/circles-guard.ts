@@ -4,6 +4,7 @@ import {
   CIRCLES_NOTICE,
   type Item,
   type ItemOf,
+  type ProjectConfigFile,
   type RawEventEnvelope,
   type Session,
   type UserInput,
@@ -11,6 +12,9 @@ import {
 import type { EventStore } from "../../events/store";
 import { errorMessage } from "../errors";
 import {
+  CHURN_EDITS,
+  CIRCLE_FAILURES,
+  type CircleThresholds,
   circlesMessage,
   extractPaths,
   MAX_CONSECUTIVE_NUDGES,
@@ -49,6 +53,8 @@ export interface CirclesGuardDeps {
   issueBody?: (projectId: string, number: number) => string | null;
   /** Read-only lookup of an automation run by id. */
   run?: (id: string) => { scope?: { paths?: string[] } } | undefined;
+  /** The project's `.codeden/project.json`, read live for the session's project. */
+  projectConfig?: (projectId: string) => ProjectConfigFile | null;
   log?: (message: string) => void;
 }
 
@@ -138,10 +144,20 @@ export class CirclesGuard {
     return session;
   }
 
+  private thresholdsFor(session: Session): CircleThresholds {
+    const circles = session.projectId
+      ? this.deps.projectConfig?.(session.projectId)?.circles
+      : undefined;
+    return {
+      failures: circles?.failures ?? CIRCLE_FAILURES,
+      churnEdits: circles?.churnEdits ?? CHURN_EDITS,
+    };
+  }
+
   private onTurnStarted(sessionId: string, event: AgentEventOf<"turn.started">): void {
     const session = this.tracked(sessionId);
     if (!session || session.rootThreadId !== event.threadId) return;
-    const tracker = new TurnTracker();
+    const tracker = new TurnTracker(this.thresholdsFor(session));
     tracker.expected = this.expectedPaths(session);
     this.turns.set(sessionId, {
       threadId: event.threadId,

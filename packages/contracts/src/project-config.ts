@@ -324,6 +324,9 @@ export function minecraftJavaArgv(config: MinecraftSmokeConfig): string[] {
   return Array.isArray(config.java) ? config.java : [config.java];
 }
 
+/** Default thresholds for the circles guard when a project sets none (#569). */
+export const CIRCLES_DEFAULTS = { failures: 3, churnEdits: 6 } as const;
+
 /**
  * `.codeden/project.json` at a repository root (§9). Read by the runner after a worktree
  * is created: `setup` commands run in the new worktree (output streamed as
@@ -423,6 +426,17 @@ export const ProjectConfigFile = z.object({
    * per-PR re-test behavior.
    */
   batchedRetests: z.boolean().default(false),
+  /**
+   * The circles guard's thresholds for this project's sessions (#569): a command failing
+   * `failures` times in a row, or one file edited `churnEdits` times in a turn, fires its
+   * verdict. Read live from the project's own folder, never a session's worktree.
+   */
+  circles: z
+    .object({
+      failures: z.int().min(1).default(CIRCLES_DEFAULTS.failures),
+      churnEdits: z.int().min(1).default(CIRCLES_DEFAULTS.churnEdits),
+    })
+    .default({ ...CIRCLES_DEFAULTS }),
 });
 export type ProjectConfigFile = z.infer<typeof ProjectConfigFile>;
 
@@ -486,6 +500,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`cleanup\`: what CodeDen may clean up in a worktree before removing it: \`{ "teardown": ["docker compose down"], "disposable": [".venv/**", "**/__pycache__/**"] }\`. \`teardown\` commands run in the worktree (each bounded to ${CLEANUP_TEARDOWN_TIMEOUT_SEC} s, at most ${MAX_PROJECT_TEARDOWN}) and their output is recorded; \`disposable\` globs (at most ${MAX_PROJECT_DISPOSABLE}, relative to the worktree root) mark ignored files that are safe to delete with it. They never match tracked files and never reach outside the worktree. Known build and cache folders (\`node_modules\`, \`dist\`, \`.venv\`, \`__pycache__\`, \`.pytest_cache\`, \`target\`, \`.gradle\` and the like) need no glob.
 - \`appTest\`: a saved browser smoke test the panel and the agent run: \`{ "name": "home", "url": "http://localhost:5173", "steps": [{ "kind": "goto", "url": "http://localhost:5173" }, { "kind": "assertText", "text": "Welcome" }, { "kind": "screenshot", "name": "home" }] }\`. Step kinds: \`goto\`, \`click\` (ref or text), \`fill\` (ref or label, text), \`assertText\`, \`assertSelector\`, \`assertStatusBelow\`, \`assertNoConsoleErrors\`, \`screenshot\`.
 - \`batchedRetests\`: \`true\` turns on batched merge-queue re-tests for the project's factory: ready pull requests with the same re-test reason are stacked and re-tested in one CI run on the stack head, then merged in stack order when green; a red stack falls back to per-PR re-tests from the first red one, and revert pull requests are never batched (off by default). Read from the project's own folder, never a session's worktree. Off keeps the current per-PR re-test behavior.
+- \`circles\`: the circles guard's thresholds: \`{ "failures": 3, "churnEdits": 6 }\` by default — the same command failing \`failures\` times in a row stops the turn, and one file edited \`churnEdits\` times in a turn cards it as churn. Read live from the project's own folder, never a session's worktree.
 Example: \`{ "setup": ["pnpm install"], "checks": ["pnpm typecheck", "pnpm test"] }\`
 Other keys are ignored. A value of the wrong type (\`checks\` as a string, say) makes CodeDen ignore the whole file, so none of its setup commands or checks run.`;
 
