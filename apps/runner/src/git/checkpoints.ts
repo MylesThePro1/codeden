@@ -84,17 +84,55 @@ async function unreadableReserved(top: string, env: Record<string, string>): Pro
 }
 
 /**
- * Write the full working tree (tracked + untracked, minus ignored files) as a tree object
- * using a temporary index seeded from a copy of the real one (for its stat cache). The
- * user's index, HEAD and branch are never modified.
+ * Write the full working tree (tracked + untracked, minus ignored files unless named in
+ * `includeIgnored`) as a tree object using a temporary index seeded from a copy of the real
+ * one (for its stat cache). The user's index, HEAD and branch are never modified.
  */
 export async function snapshotTree(cwd: string): Promise<string> {
   return (await snapshotWorkingTree(cwd)).tree;
 }
 
-/** `snapshotTree`, with the untracked files it had to leave out (`unreadableReserved`). */
+/**
+ * Force-add the named ignored entries into the temporary index, one by one if Git refuses
+ * the batch. Entries it still can't read (a reserved name) come back as skipped, so the
+ * caller reports them instead of silently dropping them.
+ */
+async function addIgnored(
+  top: string,
+  env: Record<string, string>,
+  entries: readonly string[],
+): Promise<string[]> {
+  const add = (paths: readonly string[]) =>
+    git(top, ["add", "-f", "--", ...paths], {
+      env: { ...env, GIT_LITERAL_PATHSPECS: "1" },
+      timeoutMs: 10 * 60_000,
+    });
+  try {
+    await add(entries);
+    return [];
+  } catch (error) {
+    if (!(error instanceof CommandError) || error.code !== "git_failed") throw error;
+    const skipped: string[] = [];
+    for (const entry of entries) {
+      try {
+        await add([entry]);
+      } catch (single) {
+        if (!(single instanceof CommandError) || single.code !== "git_failed") throw single;
+        skipped.push(entry);
+      }
+    }
+    return skipped;
+  }
+}
+
+/**
+ * `snapshotTree`, with any untracked files it had to leave out (`unreadableReserved`).
+ * Ignored entries listed in `includeIgnored` (tool state that may exist only here) are saved
+ * into the tree too, and reported in `skipped` when Git cannot read them.
+ */
 export async function snapshotWorkingTree(
   cwd: string,
+  options: { includeIgnored?: readonly string[] } = {},
 ): Promise<{ tree: string; skipped: string[] }> {
   const top = await topLevel(cwd);
   const realIndex = await gitText(top, [
@@ -121,6 +159,8 @@ export async function snapshotWorkingTree(
       if (skipped.length === 0) throw error;
       await add(skipped);
     }
+    const ignored = options.includeIgnored ?? [];
+    if (ignored.length > 0) skipped = [...skipped, ...(await addIgnored(top, env, ignored))];
     return { tree: await gitText(top, ["write-tree"], { env }), skipped };
   } finally {
     await rm(tmp, { force: true });

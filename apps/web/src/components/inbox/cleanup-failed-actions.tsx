@@ -12,7 +12,7 @@ import { useSession } from "@/lib/queries";
  * class, from the session's persisted cleanup state (`blocker`) -- Save & release for tracked
  * changes, Push & release for unpushed commits, Close tools & retry for an open terminal or
  * browser, Prune/Repair & retry for a missing or unverified checkout, Release anyway for
- * ignored files or a live lock -- plus Cancel to stop the bounded automatic retries. The state
+ * ignored files or a live lock -- plus Cancel to stop the automatic retries. The state
  * line reads that same persisted state, never a promise the server doesn't keep. A container
  * kept for unpushed work has no such state; its item body already says what to do.
  */
@@ -81,9 +81,10 @@ export function CleanupFailedActions({
   const pending = busy || removeAgain.isPending || cancel.isPending || resolve.isPending;
   const blocker = cleanup?.blocker;
   const permanent = cleanup?.permanent === true || item.permanent === true;
-  // Nothing automatic is left to wait for: the only useful action is a release.
-  const exhausted =
-    !cleanup?.cancelled && (permanent || (!!cleanup && !cleanup.nextRetryAt && attempts >= 3));
+  // Only a permanent refusal has nothing automatic left to wait for (#637): transient
+  // failures keep retrying with backoff until a long threshold, so the release is the action.
+  const exhausted = !cleanup?.cancelled && permanent;
+  const tries = attempts > 0 ? `${attempts} attempt${attempts === 1 ? "" : "s"} failed. ` : "";
   const state = cleanup?.cancelled
     ? "Removal cancelled — CodeDen won't retry automatically. Retry now tries again."
     : cleanup?.kept
@@ -91,9 +92,9 @@ export function CleanupFailedActions({
       : permanent
         ? "This won't clear by retrying. Release anyway removes the worktree as it is; the branch and its commits stay."
         : cleanup?.nextRetryAt
-          ? `Retrying automatically: attempt ${attempts} failed. Next try ${until(cleanup.nextRetryAt)}.`
+          ? `Retrying automatically: ${tries}Next try ${until(cleanup.nextRetryAt)}.`
           : cleanup
-            ? `Failed after ${attempts} attempt${attempts === 1 ? "" : "s"} — automatic retries have stopped. Release anyway removes the worktree; the branch stays.`
+            ? `${tries}No automatic retry is scheduled. Release anyway removes the worktree; the branch stays.`
             : null;
   const release = () => {
     // The item body names exactly what goes: this deletes the worktree as it is.

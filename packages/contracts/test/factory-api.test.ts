@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  AlreadyDoneEvidence,
   ClaimPathsRequest,
   DRAIN_LIMIT_MAX_MIN,
   drainText,
   EventEnvelope,
   FactoryAllowLargeChangeRequest,
   FactoryAlreadyOnBaseReport,
+  FactoryAnalysisReport,
   FactoryDecisionRequest,
   FactoryDigest,
   FactoryFileFollowUpRequest,
@@ -14,6 +16,7 @@ import {
   FactoryLimits,
   FactoryLoop,
   FactoryOverview,
+  FactoryReproductionReport,
   FactoryScreenshots,
   FactoryStatus,
   FactoryTuning,
@@ -47,6 +50,7 @@ import { ts } from "./fixtures";
 
 const item: FactoryItem = {
   parentItemId: null,
+  alreadyDone: null,
   builderLabelRule: null,
   splitProposal: null,
   id: "i1",
@@ -268,6 +272,42 @@ describe("factory API contracts (§10.1)", () => {
       },
     };
     expect(FactoryItem.parse(JSON.parse(JSON.stringify(already)))).toEqual(already);
+    const done = {
+      ...item,
+      stage: "rejected" as const,
+      alreadyDone: {
+        summary: "Already on main",
+        commit: "abc1234",
+        testPath: "test/save.test.ts",
+        reportedAt: ts,
+        commentedAt: null,
+        closedAt: null,
+      },
+    };
+    expect(FactoryItem.parse(JSON.parse(JSON.stringify(done)))).toEqual(done);
+    // Evidence round-trips through the reports and is only accepted when well formed (#635).
+    const evidence = { commit: "abc1234", testPath: "test/save.test.ts" };
+    expect(AlreadyDoneEvidence.parse(JSON.parse(JSON.stringify(evidence)))).toEqual(evidence);
+    const bug = FactoryReproductionReport.parse({
+      reproduced: false,
+      summary: "Fixed",
+      ...evidence,
+    });
+    expect(FactoryReproductionReport.parse(JSON.parse(JSON.stringify(bug)))).toEqual(bug);
+    const feature = FactoryAnalysisReport.parse({
+      decision: "already_done",
+      summary: "Already there",
+      ...evidence,
+    });
+    expect(FactoryAnalysisReport.parse(JSON.parse(JSON.stringify(feature)))).toEqual(feature);
+    for (const bad of [
+      { commit: "main", testPath: "test/a.ts" },
+      { commit: "abc1234", testPath: "/abs/a.ts" },
+      { commit: "abc1234", testPath: "../outside.test.ts" },
+      { commit: "ABC1234", testPath: "test/a.ts" },
+    ]) {
+      expect(AlreadyDoneEvidence.safeParse(bad).success).toBe(false);
+    }
     const report = FactoryAlreadyOnBaseReport.parse({ summary: "Already on main" });
     expect(FactoryAlreadyOnBaseReport.parse(JSON.parse(JSON.stringify(report)))).toEqual(report);
     expect(FactoryItem.safeParse({ ...item, failureKind: "flaky" }).success).toBe(false);

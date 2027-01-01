@@ -10,7 +10,7 @@ import type {
   WorkspaceBlockerCode,
 } from "@codeden/contracts";
 import { CommandError } from "../errors";
-import { snapshotTree, snapshotWorkingTree } from "../git/checkpoints";
+import { snapshotWorkingTree } from "../git/checkpoints";
 import { git, gitText, splitNul } from "../git/exec";
 import { currentBranch, defaultBranch } from "../git/ops";
 import { classifyIgnored } from "./ignored";
@@ -67,15 +67,18 @@ export interface Hazard {
   code: WorkspaceBlockerCode;
   message: string;
 }
+interface Hazards {
+  found: Hazard | null;
+  /** Ignored entries that may exist only here (unknown, not declared disposable). */
+  ignored: string[];
+}
 
 /**
  * Unknown ignored files may be the only copy: allow regenerable build/cache output, a project's
- * disposable globs, and anything a project's teardown commands are declared to clean up.
+ * disposable globs, and anything a project's teardown commands are declared to clean up. Even
+ * when teardown allows them, `ignored` names them so a save can put them in the recovery point.
  */
-async function hazard(
-  cwd: string,
-  cleanup: ProjectCleanup = EMPTY_CLEANUP,
-): Promise<Hazard | null> {
+async function hazards(cwd: string, cleanup: ProjectCleanup = EMPTY_CLEANUP): Promise<Hazards> {
   const meta = await gitText(cwd, ["rev-parse", "--absolute-git-dir"]);
   for (const f of [
     "index.lock",
@@ -89,21 +92,33 @@ async function hazard(
     "info/sparse-checkout",
   ]) {
     if (existsSync(join(meta, f)))
-      return { code: "git_state", message: "Git operation or sparse checkout needs attention" };
+      return {
+        found: { code: "git_state", message: "Git operation or sparse checkout needs attention" },
+        ignored: [],
+      };
   }
   if (existsSync(join(cwd, ".gitmodules")) || (await gitText(cwd, ["ls-files", "--unmerged"])))
-    return { code: "submodules", message: "Submodules or unresolved files need inspection" };
+    return {
+      found: { code: "submodules", message: "Submodules or unresolved files need inspection" },
+      ignored: [],
+    };
   const flags = (await git(cwd, ["ls-files", "-v", "-z"])).stdout.toString().split("\0");
   if (flags.some((f) => /^[a-zS] /.test(f)))
-    return { code: "index_flags", message: "Index flags may hide local changes" };
+    return {
+      found: { code: "index_flags", message: "Index flags may hide local changes" },
+      ignored: [],
+    };
   const ignored = await classifyIgnored(cwd, cleanup.disposable);
   if (ignored.unknown.length > 0 && cleanup.teardown.length === 0) {
     return {
-      code: "ignored_files",
-      message: `Ignored files that may exist only here: ${names(ignored.unknown)}`,
+      found: {
+        code: "ignored_files",
+        message: `Ignored files that may exist only here: ${names(ignored.unknown)}`,
+      },
+      ignored: ignored.unknown,
     };
   }
-  return null;
+  return { found: null, ignored: ignored.unknown };
 }
 
 /** The worktree's tracked changes, by path (renames name the new path). */
@@ -348,24 +363,31 @@ export async function inspectWorkspace(
       };
     releaseReason = verdict.reason ?? verdict.blocker?.message;
   }
-  const hazardFound = await hazard(path, cleanup);
-  // A release bypasses only the ignored-files refusal: hidden Git state, submodules and
-  // index flags still need inspection first.
-  if (hazardFound && (!release || hazardFound.code !== "ignored_files"))
-    return blocked(hazardFound.message, hazardFound.code);
-  if (hazardFound)
-    releaseReason = releaseReason
-      ? `${releaseReason}; ${hazardFound.message}`
-      : hazardFound.message;
+  const found = await hazards(path, cleanup);
+  const hazardFound = found.found;
+  // Ignored files that may exist only here are saved into the recovery point when there is
+  // one to hold them (reserve "save" with a recorded branch): the release then deletes a
+  // checkout whose tool state is recoverable. Hidden Git state, submodules and index flags
+  // still need inspection first.
+  const ignoredSaved = hazardFound?.code === "ignored_files" && cmd.reserve === "save" && !!branch;
+  if (hazardFound && !ignoredSaved) return blocked(hazardFound.message, hazardFound.code);
+  const noteFor = (ignored: readonly string[]) =>
+    release
+      ? (hazardFound?.message ?? `Ignored files saved to the recovery point: ${names(ignored)}`)
+      : `Ignored files saved to the recovery point: ${names(ignored)}`;
+  if (hazardFound || (cmd.reserve === "save" && !!branch && found.ignored.length > 0)) {
+    const note = noteFor(found.ignored);
+    releaseReason = releaseReason ? `${releaseReason}; ${note}` : note;
+  }
   const inspected: Result = { ...result, ...(releaseReason ? { releaseReason } : {}) };
   if (!cmd.reserve) return inspected;
   if (inspected.changes && cmd.reserve !== "save") return inspected;
   // No recorded branch means no recovery point to restore changes from: refuse to save
   // nothing, and pin the head (its commits stay reachable) when there is nothing to save.
   if (!branch) {
-    if (inspected.changes)
+    if (inspected.changes || found.ignored.length > 0)
       return blocked(
-        "Branch changed or detached: uncommitted changes exist, but the session recorded no branch to save them on. Commit or stash them, or keep the worktree.",
+        "Branch changed or detached: uncommitted changes or ignored files exist, but the session recorded no branch to save them on. Commit or stash them, or keep the worktree.",
         "branch_changed",
       );
     await pin(repo, id, head);
@@ -378,9 +400,11 @@ export async function inspectWorkspace(
     ...(inspected.branch === branch ? {} : { checkedOut: inspected.branch }),
   };
   await pin(repo, id, recovery.head);
-  if (inspected.changes) {
+  const includeIgnored =
+    cmd.reserve === "save" && found.ignored.length > 0 ? found.ignored : undefined;
+  if (inspected.changes || includeIgnored) {
     recovery.index = await gitText(path, ["write-tree"]);
-    const saved = await snapshotWorkingTree(path);
+    const saved = await snapshotWorkingTree(path, includeIgnored ? { includeIgnored } : {});
     recovery.tree = saved.tree;
     if (saved.skipped.length > 0) {
       const note = `left out of the recovery point, as Git can't read a file with a Windows reserved name: ${names(saved.skipped)}`;
@@ -399,20 +423,23 @@ export async function checkExpected(
   path: string,
   r: RecoveryPoint,
   cleanup: ProjectCleanup = EMPTY_CLEANUP,
-  release = false,
 ) {
   if (
     (await currentBranch(path)) !== (r.checkedOut === undefined ? r.branch : r.checkedOut) ||
     (await gitText(path, ["rev-parse", "HEAD"])) !== r.head
   )
     throw changed("The checkout changed during release");
-  // A release already recorded and pinned the ignored files it deletes; any other hidden
-  // state still refuses, as it does without a release.
-  const hazardFound = await hazard(path, cleanup);
-  if (hazardFound && !(release && hazardFound.code === "ignored_files"))
-    throw refuse(hazardFound.message);
+  const found = await hazards(path, cleanup);
+  // Unknown ignored files may go only when the saved tree holds them: the comparison below
+  // then proves they are exactly what was saved, never new or changed work.
+  if (found.found && (found.found.code !== "ignored_files" || !r.tree))
+    throw refuse(found.found.message);
   if (r.tree) {
-    if ((await gitText(path, ["write-tree"])) !== r.index || (await snapshotTree(path)) !== r.tree)
+    const saved = await snapshotWorkingTree(
+      path,
+      found.ignored.length > 0 ? { includeIgnored: found.ignored } : {},
+    );
+    if ((await gitText(path, ["write-tree"])) !== r.index || saved.tree !== r.tree)
       throw changed("Changes were made while saving");
   } else if (await files(path)) throw changed("New uncommitted changes");
 }

@@ -80,6 +80,30 @@ export const Investigation = z.object({
 });
 export type Investigation = z.infer<typeof Investigation>;
 
+/**
+ * What proves a change is already on the base branch (#635): the commit that made it and a test
+ * (relative to the repository root) that passes now. It is only accepted when both are present
+ * and well formed; anything less certain still asks a person.
+ */
+export const AlreadyDoneEvidence = z.object({
+  commit: z
+    .string()
+    .trim()
+    .regex(/^[a-f0-9]{7,64}$/, "a commit SHA (7 to 64 lowercase hex characters)")
+    .describe("The commit on the base branch that already made this change"),
+  testPath: z
+    .string()
+    .trim()
+    .min(1)
+    .max(500)
+    .refine(
+      (p) => !p.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(p) && !p.split(/[\\/]/).includes(".."),
+      "a path relative to the repository root",
+    )
+    .describe("The test that proves it passes now, relative to the repository root"),
+});
+export type AlreadyDoneEvidence = z.infer<typeof AlreadyDoneEvidence>;
+
 /** `factory_report_reproduction`: the bug pipeline's Reproduce step. */
 export const FactoryReproductionReport = z.object({
   reproduced: z.boolean(),
@@ -98,7 +122,16 @@ export const FactoryReproductionReport = z.object({
     .string()
     .max(500)
     .optional()
-    .describe("The failing test or probe you wrote, relative to the repository root"),
+    .describe(
+      "The test or probe you wrote, relative to the repository root (when already fixed: the test that passes now)",
+    ),
+  commit: z
+    .string()
+    .max(100)
+    .optional()
+    .describe(
+      "For `reproduced: false` when the bug is already fixed on the base branch: the commit that fixed it",
+    ),
 });
 export type FactoryReproductionReport = z.infer<typeof FactoryReproductionReport>;
 
@@ -118,6 +151,20 @@ export const FactoryAnalysisReport = z
       .max(12)
       .optional()
       .describe("For `implement`: testable acceptance criteria"),
+    commit: z
+      .string()
+      .max(100)
+      .optional()
+      .describe(
+        "For `already_done`: the commit on the base branch that already contains the change",
+      ),
+    testPath: z
+      .string()
+      .max(500)
+      .optional()
+      .describe(
+        "For `already_done`: the test that proves it, relative to the repository root and passing now",
+      ),
   })
   .refine((r) => r.decision !== "implement" || (r.spec && r.acceptanceCriteria), {
     message: "`implement` needs a spec and acceptance criteria",
@@ -149,6 +196,21 @@ export const AlreadyOnBase = z.object({
   closedAt: Timestamp.nullable().default(null),
 });
 export type AlreadyOnBase = z.infer<typeof AlreadyOnBase>;
+
+/**
+ * An analysis or reproduction that found the work already on the base branch, with verified
+ * evidence (#635): the comment and close of the issue are retried by the loop until GitHub
+ * accepts them, without repeating the comment.
+ */
+export const AlreadyDone = z.object({
+  summary: z.string().max(2_000),
+  commit: AlreadyDoneEvidence.shape.commit,
+  testPath: AlreadyDoneEvidence.shape.testPath,
+  reportedAt: Timestamp,
+  commentedAt: Timestamp.nullable().default(null),
+  closedAt: Timestamp.nullable().default(null),
+});
+export type AlreadyDone = z.infer<typeof AlreadyDone>;
 
 /**
  * Where a feature's spec is in its approval (`FactoryTuning.specApproval`, software factory only):

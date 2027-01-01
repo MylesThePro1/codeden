@@ -60,9 +60,9 @@ export interface WorktreeCleanupDeps extends RunnerDeps {
   retryDelaysMs?: readonly number[];
   /**
    * Backoff between automatic (sweep) removal runs of a failing removal (default:
-   * exponential from `SWEEP_RETRY_BASE_MS`, with jitter). An explicit schedule here replaces
-   * the exponential default (tests). A run that fails past the last attempt — or past
-   * `REMOVAL_MAX_RUNS` runs — is not retried automatically again (#128).
+   * exponential from `SWEEP_RETRY_BASE_MS`, with jitter, capped). An explicit schedule here
+   * replaces the exponential default (tests) and its last entry repeats. Transient failures
+   * keep retrying; only after the long threshold is one reported in the inbox (#637).
    */
   sweepRetryDelaysMs?: readonly number[];
   /** First backoff of the exponential default (default `SWEEP_RETRY_BASE_MS`). */
@@ -102,16 +102,13 @@ const REMOVE_TIMEOUT_MS = 5 * 60_000;
  */
 export const RETRY_DELAYS_MS: readonly number[] = [2_000, 6_000];
 /**
- * Automatic removal runs before a failing removal stops for good (#128): after this many
- * failed runs since the last manual retry the sweep leaves the worktree alone and the
- * `cleanup_failed` item says so, instead of retrying every sweep forever.
+ * How long transient removal failures (a busy or in-use worktree, a machine that timed out)
+ * retry automatically before the inbox is told (#637): the wait doubles with a cap, so the
+ * worktree is never parked for a person to notice until the failure has lasted a day.
  */
-export const REMOVAL_MAX_RUNS = 3;
-/**
- * Runs that ran out of time before the automatic ones stop. A timeout says the machine is busy,
- * not that the removal can't work, so it has its own, longer bound and leaves the attempts be.
- */
-const REMOVAL_MAX_TIMEOUTS = 8;
+export const CLEANUP_NOTIFY_AFTER_MS = 24 * 60 * 60_000;
+/** The longest wait between automatic runs of a removal that keeps failing. */
+export const SWEEP_RETRY_CAP_MS = 6 * 60 * 60_000;
 /** The longest wait between runs that ran out of time. */
 const TIMEOUT_RETRY_CAP_MS = 60 * 60_000;
 /** First wait before retrying a failed removal; it doubles per run (jittered, #175). */
@@ -187,13 +184,6 @@ function blockerOf(error: unknown): WorktreeRemovalBlocker | undefined {
   }
 }
 
-/** Whether the automatic runs of a failing removal are used up. */
-function exhausted(cleanup?: { attempts: number; timeouts?: number }): boolean {
-  return (
-    (cleanup?.attempts ?? 0) >= REMOVAL_MAX_RUNS || (cleanup?.timeouts ?? 0) >= REMOVAL_MAX_TIMEOUTS
-  );
-}
-
 /** What the owner can do about each blocker, in one action. */
 const BLOCKER_ACTION: Record<WorktreeRemovalBlocker, string> = {
   ignored_files:
@@ -208,11 +198,10 @@ const BLOCKER_ACTION: Record<WorktreeRemovalBlocker, string> = {
   git_state: "Inspect the Git state (an unfinished merge or sparse checkout) before retrying.",
 };
 /**
- * Runner refusals a retry can't clear by itself: the inspection found ignored files nobody
- * declared disposable, a moved branch with unpushed commits or tracked changes, hidden git
- * state; or the checkout is locked or no longer a worktree. One run records the real reason,
- * the sweep stops, and the inbox asks for a fix, a release or a cancel (#128's bound, spent
- * once instead of three times on the same deterministic failure).
+ * Runner refusals a retry can't clear by itself: a moved branch with unpushed commits or
+ * tracked changes, hidden git state, a lock or a folder that is no longer a worktree. One run
+ * records the real reason, automatic retries stop, and the inbox asks for a fix, a release or
+ * a cancel. Unknown ignored files are not here: a save puts them in the recovery point.
  */
 const PERMANENT = new Set([
   "workspace_protected",
@@ -236,17 +225,11 @@ export function cleanupDue(session: Session, now: Date, settings: Settings["work
   if (session.role !== "agent" || !session.projectId) return false;
   if (!session.worktreePath || session.worktreeRemovedAt) return false;
   if (IN_USE.has(session.status) || session.workspace?.pinned) return false;
-  // A failing removal is retried only at its scheduled times, up to the bound, and never
-  // after the user cancelled it or the worktree was deliberately kept (#128); a manual retry
-  // (archive/storage) resets this state.
+  // A failing removal is retried only at its scheduled times, and never after the user
+  // cancelled it or the worktree was deliberately kept (#128); a manual retry
+  // (archive/storage) resets this state. Transient failures keep retrying with backoff.
   const failing = session.workspace?.cleanup;
-  if (
-    failing?.cancelled ||
-    failing?.kept ||
-    failing?.permanent ||
-    (failing?.attempts ?? 0) >= REMOVAL_MAX_RUNS
-  )
-    return false;
+  if (failing?.cancelled || failing?.kept || failing?.permanent) return false;
   if (failing?.nextRetryAt && now.getTime() < Date.parse(failing.nextRetryAt)) return false;
   if (session.archivedAt) return true;
   // An open or draft PR keeps its worktree: the work isn't finished, and the branch still
@@ -400,9 +383,10 @@ export class WorktreeCleanup {
   }
 
   /**
-   * Stop the session if needed, hide it from the sidebar and remove its worktree. A worktree
-   * with uncommitted changes is kept unless `force`. Calling it again on an archived session
-   * retries a failed removal; a forced archive that failed is finished by the sweep.
+   * Stop the session if needed, hide it from the sidebar and remove its worktree. Uncommitted
+   * and ignored tool-state files are saved to a recovery point first; a runner that can't save
+   * them keeps the worktree unless `force`. Calling it again on an archived session retries a
+   * failed removal; a forced archive that failed is finished by the sweep.
    */
   async archive(id: string, opts: { force?: boolean } = {}): Promise<ArchiveSessionResponse> {
     const current = this.deps.repo.get(id);
@@ -508,6 +492,7 @@ export class WorktreeCleanup {
     const lastError = before.workspace?.cleanup?.lastError;
     const permanent = before.workspace?.cleanup?.permanent;
     const blocker = before.workspace?.cleanup?.blocker;
+    const firstFailedAt = before.workspace?.cleanup?.firstFailedAt;
     this.writeQuietly(`cancel removal retries for ${id}`, () =>
       this.deps.repo.workspaceUpdate([id], (s) => ({
         ...s,
@@ -515,6 +500,7 @@ export class WorktreeCleanup {
           ...s.workspace,
           cleanup: {
             attempts,
+            ...(firstFailedAt ? { firstFailedAt } : {}),
             ...(lastError ? { lastError } : {}),
             ...(permanent ? { permanent } : {}),
             ...(blocker ? { blocker } : {}),
@@ -539,7 +525,7 @@ export class WorktreeCleanup {
     return this.deps.repo.get(id);
   }
 
-  /** Drop the bounded-retry state (manual retry, unarchive, or a removal that is gone). */
+  /** Drop the retry state (manual retry, unarchive, or a removal that is gone). */
   private clearCleanupState(id: string): void {
     this.writeQuietly(`clear removal state for ${id}`, () =>
       this.deps.repo.workspaceUpdate([id], (s) => ({
@@ -585,14 +571,15 @@ export class WorktreeCleanup {
    * (`retryDelaysMs`), and only a failure that outlasts it is reported (`cleanup_failed`). The
    * runner also cleans up a folder an earlier removal left half-deleted.
    *
-   * Automatic runs are bounded (#128): a failed run persists its attempt count and next due
-   * time (`workspace.cleanup`), the sweep honours both, and after `REMOVAL_MAX_RUNS` failed
-   * runs — or a user cancel — no automatic run happens again. `manual` (archive again,
-   * storage release) bypasses that state, resets the count, and tries immediately.
+   * Transient failures (#128, #637) persist their attempt count, when the failure sequence
+   * started and the next due time (`workspace.cleanup`), and the sweep honours both while
+   * retrying with capped backoff for as long as it takes; the inbox is only told after the
+   * long threshold (or at once for a permanent refusal or a cancelled/kept worktree). `manual`
+   * (archive again, storage release) bypasses that state, resets it, and tries immediately.
    */
   async removeWorktree(
     id: string,
-    opts: { force: boolean; save?: boolean; manual?: boolean },
+    opts: { force: boolean; manual?: boolean },
   ): Promise<WorktreeCleanupOutcome> {
     const session = this.deps.repo.get(id);
     if (!session.worktreePath || session.worktreeRemovedAt) return outcome("none");
@@ -603,8 +590,6 @@ export class WorktreeCleanup {
       if (failing?.kept) return outcome("failed", failing.kept);
       if (failing?.permanent)
         return outcome("failed", failing.lastError ?? "Worktree removal failed");
-      if (exhausted(failing))
-        return outcome("failed", failing?.lastError ?? "Worktree removal failed");
       if (failing?.nextRetryAt && this.now().getTime() < Date.parse(failing.nextRetryAt))
         return outcome("failed", failing.lastError ?? "Worktree removal failed");
     }
@@ -642,10 +627,7 @@ export class WorktreeCleanup {
     });
   }
 
-  private async removeReserved(
-    id: string,
-    opts: { force: boolean; save?: boolean; manual?: boolean },
-  ) {
+  private async removeReserved(id: string, opts: { force: boolean; manual?: boolean }) {
     const delays = this.deps.retryDelaysMs ?? RETRY_DELAYS_MS;
     const controller = new AbortController();
     this.removalAbort.set(id, controller);
@@ -664,21 +646,20 @@ export class WorktreeCleanup {
         }
         const message = errorMessage(error);
         this.deps.log?.(`worktree cleanup: could not remove ${session.worktreePath}: ${message}`);
-        // A deterministic refusal (a moved branch with unpushed work, ignored files nobody
-        // declared disposable, a lock) spends one run, not the whole bound: the same retry
-        // would fail the same way and only grow the history.
+        // A deterministic refusal (a moved branch with unpushed work, a lock, hidden git
+        // state) spends one run: the same retry would fail the same way forever. Transient
+        // failures (busy or in-use worktrees, timeouts) keep retrying with capped backoff.
         const permanent = PERMANENT.has(runnerErrorCode(error) ?? "");
         const blocker = blockerOf(error);
         const ranOut = blocker === "timeout";
         const attempts = (before?.attempts ?? 0) + (ranOut ? 0 : 1);
         const timeouts = (before?.timeouts ?? 0) + (ranOut ? 1 : 0);
+        const now = this.now();
         const wait = ranOut
-          ? Math.min(TIMEOUT_RETRY_CAP_MS, this.retryDelay(timeouts))
-          : this.retryDelay(attempts);
-        const nextRetryAt =
-          !permanent && !exhausted({ attempts, timeouts })
-            ? new Date(this.now().getTime() + wait).toISOString()
-            : undefined;
+          ? this.retryDelay(timeouts, TIMEOUT_RETRY_CAP_MS)
+          : this.retryDelay(attempts, SWEEP_RETRY_CAP_MS);
+        const nextRetryAt = permanent ? undefined : new Date(now.getTime() + wait).toISOString();
+        const firstFailedAt = before?.firstFailedAt ?? now.toISOString();
         this.writeQuietly(`record failed removal for ${id}`, () =>
           this.deps.repo.workspaceUpdate([id], (s) => ({
             ...s,
@@ -687,6 +668,7 @@ export class WorktreeCleanup {
               cleanup: {
                 attempts,
                 ...(timeouts > 0 ? { timeouts } : {}),
+                firstFailedAt,
                 ...(nextRetryAt ? { nextRetryAt } : {}),
                 lastError: message,
                 ...(permanent ? { permanent: true } : {}),
@@ -695,14 +677,22 @@ export class WorktreeCleanup {
             },
           })),
         );
-        this.reportFailure(session, message, {
-          attempts,
-          ...(ranOut ? { timeouts } : {}),
-          nextRetryAt,
-          permanent,
-          manual: opts.manual,
-          blocker,
-        });
+        // Quiet while a transient failure is still young: retrying with backoff is not
+        // something a person has to see. A permanent refusal, a manual retry's result, or a
+        // failure that has outlived the long threshold is worth an inbox item.
+        const notify =
+          permanent ||
+          opts.manual === true ||
+          now.getTime() - Date.parse(firstFailedAt) >= CLEANUP_NOTIFY_AFTER_MS;
+        if (notify)
+          this.reportFailure(session, message, {
+            attempts,
+            ...(ranOut ? { timeouts } : {}),
+            nextRetryAt,
+            permanent,
+            manual: opts.manual,
+            blocker,
+          });
         return result.outcome;
       }
     } finally {
@@ -713,7 +703,7 @@ export class WorktreeCleanup {
   /** One attempt at `removeWorktree`; a runner error comes back as `failure`, unreported. */
   private async tryRemove(
     id: string,
-    opts: { force: boolean; save?: boolean },
+    opts: { force: boolean },
     signal?: AbortSignal,
   ): Promise<{
     outcome: WorktreeCleanupOutcome;
@@ -797,7 +787,9 @@ export class WorktreeCleanup {
           },
         };
       }
-      // Release anyway (force) still saves the head and any changes before deleting: the
+      // Every removal saves first: uncommitted changes and ignored tool-state files go into
+      // a recovery point, so a dirty checkout is released automatically instead of kept for a
+      // person (#637). Release anyway (force) also unlocks and closes what holds it; the
       // branch is never deleted, and even a detached head stays recoverable.
       const release = opts.force;
       const check = await runner.request(
@@ -808,16 +800,16 @@ export class WorktreeCleanup {
           path,
           branch: session.branch,
           users,
-          reserve: release || opts.save ? "save" : "clean",
+          reserve: "save",
           ...(release ? { release: true } : {}),
         },
         REMOVE_TIMEOUT_MS,
         { signal },
       );
       if (check.blocker) {
-        // The runner refused (ignored files it can't vouch for, a moved branch with unpushed
-        // work, a locked or redirected checkout...): a visible failure with the #128 bound,
-        // retry and cancel. Its code makes it permanent, so it is not retried three times.
+        // The runner refused (a moved branch with unpushed work, hidden git state, a locked
+        // or redirected checkout, a runner too old to save ignored tool state...): a visible
+        // failure that stops automatic retries until the owner acts.
         return {
           outcome: outcome("failed", check.blocker),
           failure: {
@@ -830,7 +822,8 @@ export class WorktreeCleanup {
           },
         };
       }
-      if (!opts.force && !check.recovery && !check.missing)
+      // Changes the runner could not save into a recovery point are the only ones kept.
+      if (!opts.force && !check.recovery && check.changes)
         return done(
           outcome("kept_changes", "The worktree has uncommitted changes, so it was kept"),
         );
@@ -924,25 +917,26 @@ export class WorktreeCleanup {
   }
 
   /** The jittered wait before the next automatic run, after `attempts` failed runs (#175). */
-  private retryDelay(attempts: number): number {
+  private retryDelay(attempts: number, capMs: number): number {
     const schedule = this.deps.sweepRetryDelaysMs;
-    const base =
+    const base = Math.min(
+      capMs,
       schedule?.[attempts - 1] ??
-      schedule?.at(-1) ??
-      (this.deps.sweepRetryBaseMs ?? SWEEP_RETRY_BASE_MS) * 2 ** (attempts - 1);
+        schedule?.at(-1) ??
+        (this.deps.sweepRetryBaseMs ?? SWEEP_RETRY_BASE_MS) * 2 ** Math.min(attempts - 1, 30),
+    );
     const random = this.deps.random?.() ?? Math.random();
     return Math.max(0, Math.round(base * (1 + SWEEP_RETRY_JITTER * (2 * random - 1))));
   }
 
   /**
    * Push an automatic removal out while its runner is saturated with starts (#114): no
-   * attempt is spent, the bounded state keeps its count, and the inbox's next-retry time
-   * stays honest.
+   * attempt is spent, the state keeps its count, and the next-retry time stays honest.
    */
   private deferSaturated(id: string): void {
     const now = this.now();
     const cleanup = this.deps.repo.get(id).workspace?.cleanup;
-    if (cleanup?.cancelled || cleanup?.permanent || exhausted(cleanup)) return;
+    if (cleanup?.cancelled || cleanup?.permanent) return;
     if (cleanup?.nextRetryAt && Date.parse(cleanup.nextRetryAt) > now.getTime()) return;
     const nextRetryAt = new Date(
       now.getTime() + (this.deps.saturationDeferMs ?? SATURATION_DEFER_MS),
@@ -1248,11 +1242,12 @@ export class WorktreeCleanup {
   }
 
   /**
-   * Put a failed removal in the inbox (`cleanup_failed`) with its real, bounded state
-   * (#128): the error, which attempt this was, and when (or whether) CodeDen tries again.
-   * One item per session: updated as attempts progress, reopened after an earlier one was
-   * resolved, and left alone once dismissed — unless the failure came from a manual retry
-   * the user just asked for, which reopens it so the new result is visible.
+   * Put a failed removal in the inbox (`cleanup_failed`) with its real state (#128, #637):
+   * the error, how many attempts failed, and when (or whether) CodeDen tries again. Transient
+   * failures only reach here after the long threshold. One item per session: updated as
+   * attempts progress, reopened after an earlier one was resolved, and left alone once
+   * dismissed — unless the failure came from a manual retry the user just asked for, which
+   * reopens it so the new result is visible.
    */
   private reportFailure(
     session: Session,
@@ -1270,13 +1265,13 @@ export class WorktreeCleanup {
     const action = state.blocker ? BLOCKER_ACTION[state.blocker] : undefined;
     const runs = state.timeouts ?? state.attempts;
     const failed = state.timeouts
-      ? "The computer was too busy to finish in time."
-      : `Attempt ${state.attempts} of ${REMOVAL_MAX_RUNS} failed.`;
+      ? `The computer was too busy to finish in time (${runs} timed-out attempt${runs === 1 ? "" : "s"}).`
+      : `${runs} removal attempt${runs === 1 ? "" : "s"} failed.`;
     const schedule = state.permanent
       ? `Retrying won't clear this. ${action ?? "Fix what the message names (or move the files out), then Retry now. Release anyway deletes the worktree as it is, and Cancel stops automatic retries."}`
       : state.nextRetryAt
         ? `CodeDen will try again at ${state.nextRetryAt} unless you cancel it below.${action ? ` ${action}` : ""}`
-        : `Automatic retries have stopped after ${runs} attempt${runs === 1 ? "" : "s"}.${action ? ` ${action}` : ""}`;
+        : `No automatic retry is scheduled.${action ? ` ${action}` : ""}`;
     this.putCleanupItem(
       session,
       {

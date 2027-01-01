@@ -537,6 +537,7 @@ const ITEM_DEFAULTS = {
   failureKind: null,
   rebuiltFrom: null,
   alreadyOnBase: null,
+  alreadyDone: null,
   stepSince: null,
   mergePath: null,
   mergeBatch: null,

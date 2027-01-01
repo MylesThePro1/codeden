@@ -43,8 +43,8 @@ describe("worktree cleanup (§9)", () => {
     writeFileSync(file, "edit");
     writeFileSync(join(path, "extra.txt"), "extra");
     const storage = services().worktreeCleanup.storage;
-    expect((await storage.act({ sessionId: id, action: "release" })).ok).toBe(false);
-    const result = await storage.act({ sessionId: id, action: "save" });
+    // A plain release saves uncommitted work automatically (#637); no separate save step.
+    const result = await storage.act({ sessionId: id, action: "release" });
     expect(result.ok, result.message).toBe(true);
     expect(existsSync(path)).toBe(false);
     execFileSync("git", ["-C", h.repo, "branch", "-D", s.branch as string]);
@@ -85,7 +85,7 @@ describe("worktree cleanup (§9)", () => {
     expect(existsSync(worktree)).toBe(true);
   });
 
-  it("keeps a worktree with uncommitted changes unless forced, then saves them before releasing it", async () => {
+  it("saves uncommitted changes to a recovery point and releases the worktree automatically (#637)", async () => {
     const archived = await h.startFakeSession();
     const idle = await h.startFakeSession();
     const archivedTree = (await h.detail(archived)).session.worktreePath as string;
@@ -93,26 +93,27 @@ describe("worktree cleanup (§9)", () => {
     writeFileSync(join(archivedTree, "notes.txt"), "not committed\n");
     writeFileSync(join(idleTree, "notes.txt"), "not committed\n");
 
-    const kept = await archive(archived);
-    expect(kept.worktree.status).toBe("kept_changes");
-    expect(kept.session.archivedAt).toBeTruthy();
-    expect(kept.session.worktreeRemovedAt).toBeFalsy();
-    expect(existsSync(join(archivedTree, "notes.txt"))).toBe(true);
-    // The sweep retries archived sessions, but never discards changes the user didn't.
-    expect(await services().worktreeCleanup.sweep()).not.toContain(archived);
-    expect(existsSync(join(archivedTree, "notes.txt"))).toBe(true);
-
-    // A forced release saves the changes in the session's recovery point first (#442), so
-    // nothing is reported as discarded.
-    const forced = await archive(archived, { force: true });
-    expect(forced.worktree).toEqual({ status: "removed", message: null });
-    expect(forced.session.worktreeRemovedAt).toBeTruthy();
+    // No inbox choice: archiving saves the uncommitted file and removes the worktree.
+    const released = await archive(archived);
+    expect(released.worktree).toEqual({ status: "removed", message: null });
+    expect(released.session.archivedAt).toBeTruthy();
+    expect(released.session.worktreeRemovedAt).toBeTruthy();
     expect(existsSync(archivedTree)).toBe(false);
-    expect(branches()).toContain(forced.session.branch as string);
+    expect(branches()).toContain(released.session.branch as string);
+    expect(released.session.workspace?.recovery?.tree).toBeTruthy();
+    expect(released.session.workspace?.cleanup).toBeUndefined();
 
+    // The saved work is restorable, not merely referenced: the file comes back.
+    const storage = services().worktreeCleanup.storage;
+    expect((await storage.act({ sessionId: archived, action: "restore" })).ok).toBe(true);
+    expect(readFileSync(join(archivedTree, "notes.txt"), "utf8")).toBe("not committed\n");
+    await archive(archived);
+
+    // The sweep does the same for a dirty idle worktree: saves it first, then releases it.
     clock = Date.now() + 8 * DAY;
-    expect(await services().worktreeCleanup.sweep()).not.toContain(idle);
-    expect(existsSync(join(idleTree, "notes.txt"))).toBe(true);
+    expect(await services().worktreeCleanup.sweep()).toContain(idle);
+    expect(existsSync(idleTree)).toBe(false);
+    expect(services().sessionRepo.get(idle).workspace?.recovery?.tree).toBeTruthy();
     clock = Date.now();
   });
 
@@ -136,7 +137,7 @@ describe("worktree cleanup (§9)", () => {
     expect(branches()).toContain(before.branch as string);
   });
 
-  it("releases ignored build output and copies of the main checkout's files, and names any other ignored file (#752)", async () => {
+  it("releases ignored build output and copies, and saves any other ignored file to the recovery point (#637)", async () => {
     const id = await h.startFakeSession();
     const path = (await h.detail(id)).session.worktreePath as string;
     writeFileSync(join(h.repo, ".env.local"), "TOKEN=from-main\n");
@@ -145,15 +146,21 @@ describe("worktree cleanup (§9)", () => {
     writeFileSync(join(path, "tsconfig.tsbuildinfo"), "{}");
     writeFileSync(join(path, ".env.production"), "TOKEN=only-here\n");
 
-    expect((await archive(id)).worktree).toEqual({
-      status: "failed",
-      message: "Ignored files that may exist only here: .env.production",
-    });
-    expect(existsSync(join(path, ".env.production"))).toBe(true);
-
-    rmSync(join(path, ".env.production"));
-    expect((await archive(id)).worktree).toEqual({ status: "removed", message: null });
+    // Tool state nobody declared disposable is saved, not refused for a person to sort out.
+    const released = await archive(id);
+    expect(released.worktree.status).toBe("removed");
+    expect(released.worktree.message).toContain(
+      "Ignored files saved to the recovery point: .env.production",
+    );
+    expect(released.session.worktreeRemovedAt).toBeTruthy();
     expect(existsSync(path)).toBe(false);
+    expect(released.session.workspace?.recovery?.tree).toBeTruthy();
+
+    // Restoring brings the saved ignored file back.
+    const storage = services().worktreeCleanup.storage;
+    expect((await storage.act({ sessionId: id, action: "restore" })).ok).toBe(true);
+    expect(readFileSync(join(path, ".env.production"), "utf8")).toBe("TOKEN=only-here\n");
+    await archive(id);
     rmSync(join(h.repo, ".env.local"));
   });
 
