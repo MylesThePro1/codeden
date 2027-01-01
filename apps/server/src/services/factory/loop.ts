@@ -6,6 +6,7 @@ import {
   type Project,
 } from "@codeden/contracts";
 import { errorMessage } from "../errors";
+import { closeAlreadyDoneIssues } from "./already-done";
 import { blockedBy, issueIndex, watchBacklog } from "./backlog";
 import { budgetPaused } from "./budget-reset";
 import { startBuilder } from "./builder-start";
@@ -135,6 +136,11 @@ export async function runTick(
   // PRs a rebuild or an integrator replaced are closed, whatever their item's stage by now.
   await closeReplacedPrs(ctx, project).catch((error: unknown) =>
     ctx.log?.(`factory: closing replaced PRs: ${errorMessage(error)}`),
+  );
+  // Issues whose work analysis or reproduction found already on the base branch are commented
+  // on and closed as completed once GitHub accepts it, which also unblocks their dependents.
+  await closeAlreadyDoneIssues(ctx, project).catch((error: unknown) =>
+    ctx.log?.(`factory: closing already-done issues: ${errorMessage(error)}`),
   );
   // PRs opened before their spec was approved: adopted after it, or closed once the work stopped.
   await closeEarlyPrs(ctx, project).catch((error: unknown) =>

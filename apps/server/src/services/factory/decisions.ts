@@ -161,6 +161,7 @@ export function retry(
     // From the first step: a fresh analysis, and a fresh approval of its spec when that is on.
     investigation: null,
     specApproval: null,
+    alreadyDone: null,
     attempts: 0,
     // A retry is a call to spend more: the per-item cap counts afresh (its cost still shows all).
     itemBudgetSince: ctx.now().toISOString(),

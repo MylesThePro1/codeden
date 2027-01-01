@@ -200,12 +200,13 @@ function reproduceStep(plain: boolean): string {
     "**Reproduce** (step 1): don't assume the report is right.",
     "- Write an automated test (preferred) or a small probe script that shows the bug, and run it. It must fail for the reason the issue describes.",
     "- Don't fix anything yet and don't open a pull request.",
+    "- If the bug is already fixed on the base branch, don't write a failing test: find the commit that fixed it and a test that passes now, run that test, and report `reproduced: false` with the `commit`, the `testPath` of that passing test and its output as `evidence`. With that evidence CodeDen comments on and closes the issue and unblocks dependents; without it the issue still needs a person.",
     plain
       ? `- Report it by ending your reply with this json block, filled in:\n${plainBlock(
           "factory_report_reproduction",
           '{"reproduced": true, "summary": "…", "steps": "…", "evidence": "the failing output", "testPath": "the test you wrote"}',
-        )}\n(\`reproduced: false\` with what you tried and what information is missing, instead.)`
-      : "- Call `factory_report_reproduction`: `reproduced: true` with the steps, the failing output and the test's path; or `reproduced: false` with what you tried and what information is missing.",
+        )}\n(\`reproduced: false\` with what you tried and what information is missing, or with \`commit\`, \`testPath\` and \`evidence\` when the bug is already fixed, instead.)`
+      : "- Call `factory_report_reproduction`: `reproduced: true` with the steps, the failing output and the test's path; or `reproduced: false` with what you tried and what information is missing (and `commit`, `testPath` and `evidence` when it is already fixed).",
     "CodeDen then gives you the next step.",
   ].join("\n");
 }
@@ -229,12 +230,13 @@ function analyzeStep(item: FactoryItem, plain: boolean): string {
     "- Check whether it already exists or can already be done; write and run a small probe if that settles it.",
     "- Check that it fits the vision (and its out-of-scope list), the architecture, backward compatibility, and which docs would change.",
     "- Don't implement anything yet and don't open a pull request.",
+    "- For `already_done`, only claim it when you can prove it: give the `commit` on the base branch that contains the change and the `testPath` of a test that passes now (mention its passing output in `summary`). With that evidence CodeDen comments on and closes the issue and unblocks dependents; without it the issue still needs a person.",
     plain
       ? `- Report it by ending your reply with this json block, filled in:\n${plainBlock(
           "factory_submit_analysis",
           '{"decision": "implement", "summary": "…", "spec": "the spec you will build", "acceptanceCriteria": ["testable criterion"]}',
-        )}\n(\`decision\` is \`already_done\`, \`needs_info\` or \`out_of_scope\` with the reason in \`summary\`, and no spec, when the request shouldn't be built.)`
-      : "- Call `factory_submit_analysis`: `implement` with a short spec and testable acceptance criteria; or `already_done`, `needs_info` or `out_of_scope` with the reason.",
+        )}\n(\`decision\` is \`already_done\`, \`needs_info\` or \`out_of_scope\` with the reason in \`summary\`, and no spec, when the request shouldn't be built; for \`already_done\` add \`commit\` and \`testPath\` as evidence.)`
+      : "- Call `factory_submit_analysis`: `implement` with a short spec and testable acceptance criteria; or `already_done` (with `commit` and `testPath` evidence), `needs_info` or `out_of_scope` with the reason.",
     "CodeDen then gives you the next step.",
   ].join("\n");
 }
@@ -483,14 +485,14 @@ export const PLAIN_BUILDER_NUDGE =
   "You ended your turn without an open pull request. If the work is done, commit it, push the branch and open the pull request with `gh pr create`; if you are blocked, end your turn with a short report of why.";
 
 export const REPRODUCE_NUDGE =
-  "You ended your turn without reporting the reproduction. Call `factory_report_reproduction` now: `reproduced: true` with the steps and the failing test, or `reproduced: false` with what you tried.";
+  "You ended your turn without reporting the reproduction. Call `factory_report_reproduction` now: `reproduced: true` with the steps and the failing test, or `reproduced: false` with what you tried (and `commit`, `testPath` and `evidence` when already fixed).";
 
 /** The same nudge for a plain reply (the json block the brief showed). */
 export const PLAIN_REPRODUCE_NUDGE =
   "You ended your turn without reporting the reproduction. End your reply now with the json block from your brief: `factory_report_reproduction` with `reproduced`, `summary`, `steps`, `evidence` and `testPath`.";
 
 export const ANALYZE_NUDGE =
-  "You ended your turn without your analysis. Call `factory_submit_analysis` now: `implement` with a spec and acceptance criteria, or `already_done`, `needs_info` or `out_of_scope` with the reason.";
+  "You ended your turn without your analysis. Call `factory_submit_analysis` now: `implement` with a spec and acceptance criteria, or `already_done` (with `commit` and `testPath` evidence), `needs_info` or `out_of_scope` with the reason.";
 
 /** The same nudge for a plain reply (the json block the brief showed). */
 export const PLAIN_ANALYZE_NUDGE =

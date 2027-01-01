@@ -153,7 +153,7 @@ export interface FactoryGithub {
    * input, so only a trusted applier's label may steer routing or a split.
    */
   labelApplications(projectId: string, number: number): Promise<GithubLabelApplication[]>;
-  /** Close an issue as completed (a split parent whose children all merged). */
+  /** Close an issue as completed (a split parent whose children all merged, or work already done). */
   closeIssue(projectId: string, number: number): Promise<void>;
   /** Open issues (projection), for intake. */
   openIssues(projectId: string): GithubIssue[];

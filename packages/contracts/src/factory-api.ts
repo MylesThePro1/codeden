@@ -21,6 +21,7 @@ import {
   LESSONS_PER_VERDICT,
 } from "./factory-lessons";
 import {
+  AlreadyDone,
   AlreadyOnBase,
   Classification,
   DiscoveryArea,
@@ -385,6 +386,12 @@ export const FactoryItem = z.object({
    * closed on a later tick until GitHub accepts it.
    */
   alreadyOnBase: AlreadyOnBase.nullable().default(null),
+  /**
+   * The first analysis or reproduction found the work already on the base branch with verified
+   * evidence (#635): the item settles, the issue is commented on and closed as completed, and
+   * its dependents unblock. Safe to retry: a failed comment or close is tried on a later tick.
+   */
+  alreadyDone: AlreadyDone.nullable().default(null),
   /** Last thing the loop noted about it (waiting on a conflict, merge budget, ...). */
   note: z.string().nullable(),
   mergeSha: z.string().nullable(),

@@ -6,6 +6,7 @@ import type {
   Session,
 } from "@codeden/contracts";
 import { badRequest, errorMessage } from "../errors";
+import { settleAlreadyDone, verifiedEvidence } from "./already-done";
 import { type FactoryContext, raiseInbox } from "./context";
 import { fixStep, implementStep } from "./prompts";
 import { SPEC_AWAITS_APPROVAL } from "./prompts-spec";
@@ -102,6 +103,21 @@ export async function reportReproduction(
     at: ctx.now().toISOString(),
   };
   if (!report.reproduced) {
+    const evidence = verifiedEvidence(report.commit, report.testPath);
+    if (evidence) {
+      await settleAlreadyDone(
+        ctx,
+        item,
+        investigation,
+        report.summary,
+        evidence,
+        `Already fixed on the base branch: ${report.summary}`,
+      );
+      return {
+        recorded: true,
+        next: "Recorded: already fixed on the base branch with verified evidence. The issue is commented on and closed, and its dependents unblock. Call `finish` now with outcome `success`.",
+      };
+    }
     await stopAfterInvestigation(
       ctx,
       item,
@@ -167,15 +183,31 @@ export async function submitAnalysis(
       next: `Already recorded. Carry on:\n\n${implementStep(item, plain)}`,
     };
   }
+  const evidence =
+    report.decision === "already_done" ? verifiedEvidence(report.commit, report.testPath) : null;
   const investigation: Investigation = {
     kind: "analysis",
     outcome: report.decision,
     summary: report.summary,
     details: report.spec?.trim().slice(0, 12_000) || null,
-    testPath: null,
+    testPath: evidence?.testPath ?? null,
     at: ctx.now().toISOString(),
   };
   if (report.decision !== "implement") {
+    if (evidence) {
+      await settleAlreadyDone(
+        ctx,
+        item,
+        investigation,
+        report.summary,
+        evidence,
+        `Already done on the base branch: ${report.summary}`,
+      );
+      return {
+        recorded: true,
+        next: "Recorded: already done on the base branch with verified evidence. The issue is commented on and closed, and its dependents unblock. Call `finish` now with outcome `success`.",
+      };
+    }
     const label = STOP_REASON[report.decision];
     await stopAfterInvestigation(
       ctx,
