@@ -11,7 +11,14 @@ import {
   workflowSkillsNote,
 } from "../src/services/agent-config/workflow-skills";
 
-const NAMES = ["debug-root-cause", "finish-the-job", "plan-first", "review-own-diff", "test-first", "verify-done"];
+const NAMES = [
+  "debug-root-cause",
+  "finish-the-job",
+  "plan-first",
+  "review-own-diff",
+  "test-first",
+  "verify-done",
+];
 
 let root: string;
 let project: string;
