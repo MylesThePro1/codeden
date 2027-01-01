@@ -114,7 +114,7 @@ export class HeldPathGuard {
       level: "warning",
       code: HELD_PATH_NOTICE,
       message: heldPathMessage(path, holder),
-      data: { path, holderSessionId: holder.id } as any,
+      data: { path, holderSessionId: holder.id },
     };
     try {
       this.deps.store.append([
