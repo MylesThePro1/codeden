@@ -155,6 +155,8 @@ export function applyEstimatedUsage(
   const estimate = estimateStoredTurn(tx, turn.sessionId, turn.turnId);
   if (!estimate) return;
   if (!row) applyTurnLedger(tx, turn);
+  // The provider may have reported the turn's real model after it started.
+  const who = attribution(tx, turn.sessionId, turn.turnId);
   tx.update(usageLedger)
     .set({
       inputTokens: estimate.inputTokens,
@@ -163,6 +165,7 @@ export function applyEstimatedUsage(
       tokensEstimated: true,
       reportedCostUsd: null,
       uncosted: null,
+      ...(who ? { provider: who.provider, model: who.model } : {}),
       updatedAt: turn.ts,
     })
     .where(and(eq(usageLedger.sessionId, turn.sessionId), eq(usageLedger.turnId, turn.turnId)))

@@ -10,7 +10,7 @@ import type {
   UsageSource,
   UsageTotals,
 } from "@codeden/contracts";
-import { modelKey } from "./free-prices";
+import { modelKey, reportedModel } from "./free-prices";
 import { costOf } from "./prices";
 import { atOnce, each, type Job } from "./slices";
 
@@ -137,7 +137,8 @@ export function isUnreported(row: {
 
 /** Price a ledger row and stamp the local day of its first report. */
 export function priceRow(row: LedgerRow, prices: ModelPrice[], timeZone: string): PricedRow {
-  const { uncosted, ...r } = row;
+  const { uncosted, ...rest } = row;
+  const r = { ...rest, model: reportedModel(rest.provider, rest.model) };
   return {
     ...r,
     ...costOf({ ...r, uncosted }, prices),

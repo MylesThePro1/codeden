@@ -53,11 +53,12 @@ export function reduceAgentEvent(
         // The MCP servers' live state, replaced whole (`capabilities.mcpStatus`).
         ...(event.mcpServers !== undefined ? { mcpServers: event.mcpServers } : {}),
       }));
-      // A provider may report its model only after the first turn started (Claude's default):
-      // that running turn is the one it ran on, never an older completed one.
+      // A provider may report its model only after the first turn started (Claude's default, or
+      // a provider that resolves its selected model at send time): that running turn is the one
+      // it ran on, never an older completed one.
       if (event.model !== undefined || event.effort !== undefined) {
         for (const turn of d.runningTurns(sessionId)) {
-          const model = !turn.model && event.model !== undefined ? event.model : turn.model;
+          const model = event.model !== undefined ? event.model : turn.model;
           const effort =
             turn.effort == null && event.effort !== undefined ? event.effort : turn.effort;
           if (model !== turn.model || effort !== turn.effort) d.putTurn({ ...turn, model, effort });

@@ -25,7 +25,12 @@ import {
   freebuffCliHome,
   freebuffCliVersion,
 } from "./cli";
-import { costDescription, type MenuModel, modelIdForName } from "./menu";
+import {
+  costDescription,
+  FREEBUFF_SELECTED_MODEL_ID,
+  type MenuModel,
+  modelIdForName,
+} from "./menu";
 import {
   FREEBUFF_TIMINGS,
   type FreebuffAutomatic,
@@ -33,8 +38,7 @@ import {
   type FreebuffTimings,
 } from "./session";
 
-/** The model id that means "whatever Freebuff has selected in its own menu". */
-export const FREEBUFF_SELECTED_MODEL_ID = "freebuff";
+export { FREEBUFF_SELECTED_MODEL_ID } from "./menu";
 
 /** A stable folder the listing run works in, so the menu read registers one project. */
 function listingDir(): string {
@@ -91,6 +95,8 @@ export class FreebuffAdapter implements ProviderAdapter {
   private readonly pacer: Pacer;
   /** The menu's rows as the CLI last showed them. */
   private menu: MenuModel[] = [];
+  /** The row Freebuff's menu had focused when it was last read. */
+  private selected: string | undefined;
   private menuAt = 0;
   private checked = false;
   private reading: Promise<void> | undefined;
@@ -198,6 +204,7 @@ export class FreebuffAdapter implements ProviderAdapter {
     try {
       if (!(await cli.waitReady(abort.signal))) return;
       const models = await cli.readMenu(abort.signal);
+      if (cli.selectedAtOpen) this.selected = modelIdForName(cli.selectedAtOpen);
       if (models && models.length > 0) {
         this.menu = models;
         this.menuAt = Date.now();
@@ -208,6 +215,11 @@ export class FreebuffAdapter implements ProviderAdapter {
       abort.abort();
       cli.stop();
     }
+  }
+
+  /** The model Freebuff's menu showed as selected in its last read, if one was read. */
+  selectedModel(): string | undefined {
+    return this.selected;
   }
 
   onModelsChanged(listener: () => void): () => void {
@@ -221,7 +233,7 @@ export class FreebuffAdapter implements ProviderAdapter {
     const root = this.options.root ?? join(homedir(), ".config", "freebuff-desktop");
     const timings = { ...FREEBUFF_TIMINGS, ...this.options.timings };
     const automatic = opts.env?.[AUTOMATIC_SEND_ENV] === "1" ? this.automatic() : undefined;
-    return new FreebuffSession(opts, root, timings, automatic);
+    return new FreebuffSession(opts, root, timings, automatic, () => this.selected);
   }
 
   private automatic(): FreebuffAutomatic {

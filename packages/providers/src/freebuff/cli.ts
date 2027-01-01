@@ -73,6 +73,8 @@ export class FreebuffCli {
   private readonly pty: PtyProcess;
   private raw = "";
   private over = false;
+  /** The row the menu had focused when it was last opened, before any arrow was pressed. */
+  private openedOn: string | undefined;
 
   constructor(
     module: PtyModule,
@@ -150,10 +152,12 @@ export class FreebuffCli {
    * menu never opened or showed nothing.
    */
   async readMenu(signal: AbortSignal): Promise<MenuModel[] | null> {
+    this.openedOn = undefined;
     const from = this.mark();
     if (!(await this.openMenu(signal))) return null;
     const menu = await this.demandMenu(from, signal);
     if (!menu) return null;
+    this.openedOn = menu.models.find((m) => m.selected)?.name;
     const ordered = menu.models;
     let focus = Math.max(
       0,
@@ -183,6 +187,11 @@ export class FreebuffCli {
       quiet = found || picked ? 0 : quiet + 1;
     }
     return ordered.length > 0 ? ordered : null;
+  }
+
+  /** The model the menu showed as selected when `readMenu` last opened it, by its menu name. */
+  get selectedAtOpen(): string | undefined {
+    return this.openedOn;
   }
 
   /**

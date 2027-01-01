@@ -279,7 +279,8 @@ export interface Cost {
 export function costOf(row: CostRow, overrides: ModelPrice[] = []): Cost {
   if (row.uncosted?.length) return costOfParts(row, row.uncosted, overrides);
   const used = row.inputTokens + row.outputTokens + row.cacheReadTokens + row.cacheWriteTokens;
-  // Some services report $0 for a free model's work.
+  // Some services report $0 for a free model's work. A provider-named placeholder is not a
+  // model, so findFreePrice leaves it unpriced instead of guessing.
   const free = !row.reportedCostUsd && used > 0 ? findFreePrice(row.provider, row.model) : null;
   if (row.reportedCostUsd !== null && !free)
     return {

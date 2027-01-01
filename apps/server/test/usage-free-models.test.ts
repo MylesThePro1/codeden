@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Database, openDatabase } from "../src/db/client";
 import { EventStore } from "../src/events/store";
 import { capSpendOf } from "../src/services/factory/item-cost";
-import { filterRows, seriesOf } from "../src/services/usage/aggregate";
-import { findFreePrice, modelKey } from "../src/services/usage/free-prices";
+import { filterRows, priceRow, seriesOf } from "../src/services/usage/aggregate";
+import { findFreePrice, modelKey, UNKNOWN_MODEL } from "../src/services/usage/free-prices";
 import { costOf, findPrice } from "../src/services/usage/prices";
+import { buildReport } from "../src/services/usage/report";
 import { UsageService } from "../src/services/usage/usage-service";
 import { sampleSession } from "./helpers";
 
@@ -39,8 +40,14 @@ describe("the list price of a free model", () => {
     ["freecode", "Gemini Helium", "Gemini Helium"],
     ["deepai", "deepai/mistral-5-nano", "Mistral 5 Nano"],
     ["antigravity", "gemini-helium", "Gemini Helium"],
+    ["freebuff", "deepseek-v4-1-flash", "DeepSeek V4.1 Flash"],
   ])("%s %s is %s", (provider, model, label) => {
     expect(findFreePrice(provider, model)?.label).toBe(label);
+  });
+
+  it("gives no price to a provider's own name recorded as the model", () => {
+    expect(findFreePrice("freebuff", "freebuff")).toBeNull();
+    expect(findFreePrice("deepai", "deepai")).toBeNull();
   });
 
   it("is an average, without a name, for one nobody lists", () => {
@@ -63,6 +70,7 @@ describe("the same model through several services", () => {
     ["opencode/muse-ember-1.1-free", "muse-ember-1.1"],
     ["DeepSeek V4.1 Flash", "deepseek-v4.1-flash"],
     ["freepi/deepseek-v4.1-flash", "deepseek-v4.1-flash"],
+    ["deepseek-v4-1-flash", "deepseek-v4.1-flash"],
     ["nvidia/nvidia/nemotron-3.5-lightning-30b-a3b", "nemotron-3.5-lightning"],
     ["claude-opus-5-6", "claude-opus-5-6"],
     ["groq/qwen-3-32b", "qwen-3-32b"],
@@ -150,6 +158,92 @@ describe("the same model through several services", () => {
       cacheReadTokens: 200,
       cacheWriteTokens: 50,
     });
+  });
+});
+
+describe("a model recorded as its provider's own name", () => {
+  const ledgerRow = (provider: string, model: string) => ({
+    sessionId: "s",
+    turnId: "t",
+    projectId: null,
+    provider,
+    model,
+    role: "agent" as const,
+    source: "user" as const,
+    automationId: null,
+    kind: "work" as const,
+    inputTokens: M,
+    outputTokens: M,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    reasoningTokens: 0,
+    reportedCostUsd: null,
+    tokensEstimated: true,
+    ts: "2026-12-25T10:00:00.000Z",
+  });
+  const finish = <T>(job: Generator<unknown, T>): T => {
+    let step = job.next();
+    while (!step.done) step = job.next();
+    return step.value;
+  };
+
+  it("is shown as unknown model and left unpriced rather than guessed", () => {
+    const priced = priceRow(ledgerRow("freebuff", "freebuff"), [], "UTC");
+    expect(priced).toMatchObject({
+      model: UNKNOWN_MODEL,
+      costUsd: 0,
+      costSource: "unpriced",
+      notionalUsd: 0,
+      unpriced: true,
+    });
+    const names = {
+      project: () => null,
+      automation: () => null,
+      session: () => null,
+      merged: () => false,
+    };
+    const report = finish(
+      buildReport([priced], { from: "2026-12-25", to: "2026-12-25" }, "UTC", names, {}),
+    );
+    expect(report.series.model).toContainEqual(
+      expect.objectContaining({ key: "unknown-model", label: UNKNOWN_MODEL, costUsd: 0 }),
+    );
+    expect(report.topSessions[0]?.model).toBe(UNKNOWN_MODEL);
+  });
+
+  it("uses the real model's price once the provider reports it for the turn", () => {
+    const database = openDatabase(":memory:");
+    try {
+      const store = new EventStore(database.db);
+      const session = { ...sampleSession, provider: "freebuff", model: "freebuff" };
+      store.append([{ type: "session.created", sessionId: "s1", payload: { session } }]);
+      const usage = new UsageService({
+        db: database.db,
+        store,
+        settingsFile: join(tmpdir(), `codeden-freebuff-usage-${Math.random()}.json`),
+      });
+      store.append([
+        agentEventToNewEvent("s1", { type: "thread.started", thread: { id: "t" } }),
+        agentEventToNewEvent("s1", { type: "turn.started", threadId: "t", turnId: "u1" }),
+        agentEventToNewEvent("s1", { type: "session.updated", model: "deepseek-v4-1-flash" }),
+        agentEventToNewEvent("s1", {
+          type: "usage.updated",
+          threadId: "t",
+          turnId: "u1",
+          usage: { inputTokens: M, outputTokens: M },
+        }),
+      ]);
+      const row = usage.turnsOf(new Set(["s1"]))[0];
+      expect(row).toMatchObject({
+        model: "deepseek-v4-1-flash",
+        costSource: "estimated",
+        unpriced: false,
+      });
+      expect(row?.costUsd ?? 0).toBeGreaterThan(0);
+      expect(row?.notionalUsd).toBe(row?.costUsd);
+    } finally {
+      database.close();
+    }
   });
 });
 

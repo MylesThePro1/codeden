@@ -6,6 +6,7 @@ import { AsyncQueue } from "../async-queue";
 import { type Pacer, pause } from "../util/pacer";
 import type { FreebuffCli } from "./cli";
 import { FreebuffCliChat } from "./cli-chat";
+import { FREEBUFF_SELECTED_MODEL_ID } from "./menu";
 import { type FreebuffLook, FreebuffTranscript } from "./transcript";
 
 export interface FreebuffTimings {
@@ -61,12 +62,16 @@ export class FreebuffSession implements ProviderSession {
   /** The Freebuff chat this one continues in, once known. */
   private chat: string | undefined;
   private turn: Turn | undefined;
+  /** The real model last reported for this session, when one was resolved. */
+  private reportedModel: string | undefined;
 
   constructor(
     private readonly opts: SessionOptions,
     private readonly root: string,
     private readonly timings: FreebuffTimings,
     private readonly automatic?: FreebuffAutomatic,
+    /** The model Freebuff's own /model menu had selected when it was last read. */
+    private readonly selectedModel?: () => string | undefined,
   ) {
     this.threadId = `${opts.sessionId}:thread-root`;
     const byCli = opts.resumeToken?.startsWith(CLI_CHAT) === true;
@@ -111,6 +116,17 @@ export class FreebuffSession implements ProviderSession {
     this.events.close();
   }
 
+  /**
+   * Report the model Freebuff actually runs, in place of the `freebuff` placeholder, so usage is
+   * recorded and priced against that model. Unknown stays unreported: it is never guessed.
+   */
+  private announceModel(model: string | undefined): void {
+    if (!model || model === FREEBUFF_SELECTED_MODEL_ID) return;
+    if (model === this.opts.model || model === this.reportedModel) return;
+    this.reportedModel = model;
+    this.events.push({ type: "session.updated", model });
+  }
+
   private item(turn: Turn, item: Item, done = true): void {
     this.events.push({
       type: done ? "item.completed" : "item.started",
@@ -130,8 +146,9 @@ export class FreebuffSession implements ProviderSession {
     this.item(turn, { id: randomUUID(), kind: "user_message", status: "completed", input });
     const task = `CodeDen task ${randomUUID().slice(0, 8)}`;
     if (this.automatic) return await this.runCli(turn, this.message(input, task), task);
+    this.announceModel(this.selectedModel?.());
     const chosen = this.opts.model;
-    if (chosen && chosen !== "freebuff")
+    if (chosen && chosen !== FREEBUFF_SELECTED_MODEL_ID)
       this.notice(
         turn,
         "warning",
@@ -179,7 +196,7 @@ export class FreebuffSession implements ProviderSession {
             `Freebuff's CLI wasn't ready. It says: ${cli.lastLines()}`,
           );
         const chosen = this.opts.model;
-        if (chosen && chosen !== "freebuff") {
+        if (chosen && chosen !== FREEBUFF_SELECTED_MODEL_ID) {
           const picked = await cli.chooseModel(chosen, signal);
           if (!picked.ok) {
             const offered = picked.menu.models.map((m) => m.name).join(", ") || "nothing";
@@ -195,6 +212,9 @@ export class FreebuffSession implements ProviderSession {
             );
           }
         }
+        this.announceModel(
+          chosen && chosen !== FREEBUFF_SELECTED_MODEL_ID ? chosen : this.selectedModel?.(),
+        );
         const sent = await cli.send(message, signal);
         if (signal.aborted) return { type: "turn.interrupted", ...at, reason: "user" };
         if (!sent)

@@ -14,6 +14,7 @@ import {
   sessionTotals,
   totals as totalsOf,
 } from "./aggregate";
+import { modelKey, UNKNOWN_MODEL } from "./free-prices";
 import { each, type Job } from "./slices";
 
 /** Names and links reports need, looked up by id. */
@@ -67,7 +68,7 @@ function labeller(dim: UsageDimension, names: ReportNames): (key: string) => str
     case "provider":
       return (k) => PROVIDER_LABELS[k] ?? k;
     case "model":
-      return (k) => k;
+      return (k) => (k === modelKey(UNKNOWN_MODEL) ? UNKNOWN_MODEL : k);
     case "project":
       return (k) => (k ? (names.project(k) ?? "Deleted project") : "No project");
     case "role":
