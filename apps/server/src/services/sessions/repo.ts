@@ -180,7 +180,7 @@ export type StoredStartMeta = SessionStartMeta & {
 export function folderKey(folder: string): string {
   return folder
     .replace(/\\/g, "/")
-    .replace(/\/+$/, "")
+    .replace(/(?<!\/)\/+$/, "")
     .replace(/[A-Z]/g, (c) => c.toLowerCase());
 }
 
