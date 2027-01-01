@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, lt, max, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { events } from "../../db/schema";
 import { dayOf, dayStart, isUnreported, type LedgerRow, type PricedRow } from "./aggregate";
+import { reportedModel } from "./free-prices";
 import { hasTokens, ledgerTokens, reportedCost } from "./ledger";
 import { type CostRow, costOf } from "./prices";
 
@@ -52,14 +53,15 @@ export class DayShares {
     if (timeZone !== this.timeZone) this.clear();
     this.timeZone = timeZone;
     const last = dayOf(updatedAt, timeZone);
-    const { uncosted, ...rest } = row;
+    const { uncosted, ...raw } = row;
+    const rest = { ...raw, model: reportedModel(raw.provider, raw.model) };
     const unreported = isUnreported(row);
     const total = { ...rest, ...costOf({ ...rest, uncosted }, prices) };
     const out: PricedRow[] = [];
     let before: Share = NOTHING;
     for (const { day, used } of this.dayEnds(row, last, timeZone)) {
       const { reportedCostUsd: _, uncosted: __, ...tokens } = used;
-      const { provider, model } = row;
+      const { provider, model } = rest;
       const at: Share = { ...tokens, ...costOf({ ...used, provider, model }, prices) };
       out.push({ ...rest, ...growth(at, before), unreported, day, shared: true });
       before = at;

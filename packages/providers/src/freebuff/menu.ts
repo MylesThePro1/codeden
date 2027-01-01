@@ -6,6 +6,9 @@
  * spending still happens at send time, in Freebuff's own admission flow.
  */
 
+/** The model id that means "whatever Freebuff has selected in its own menu". */
+export const FREEBUFF_SELECTED_MODEL_ID = "freebuff";
+
 /** One row of the menu, as its card showed it. */
 export interface MenuModel {
   /** The row's name, as the menu displays it (its `displayName`). */

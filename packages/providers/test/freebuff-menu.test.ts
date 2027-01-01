@@ -360,12 +360,18 @@ it("sends through the menu before the message when a model was chosen", async ()
   expect(s.said()).toEqual(["Done."]);
 });
 
-it("leaves the menu alone when the model is freebuff", async () => {
-  const screen = new FreebuffScreen(rows, 0);
-  const s = await open(adapter(screen), { model: "freebuff" });
+it("leaves the menu alone when the model is freebuff, and reports the model it had selected", async () => {
+  const screen = new FreebuffScreen(rows, 1);
+  const a = adapter(screen);
+  await a.refreshModels();
+  expect(a.selectedModel()).toBe("glm-5-3");
+  const s = await open(a, { model: "freebuff" });
   await s.session.send({ text: "hello", attachments: [] });
-  const sent = await typed(0);
-  expect(runs[0]?.typed.startsWith("\x1b[200~")).toBe(true);
+  const sent = await typed(1);
+  expect(runs[1]?.typed.startsWith("\x1b[200~")).toBe(true);
+  expect(s.all()).toContainEqual(
+    expect.objectContaining({ type: "session.updated", model: "glm-5-3" }),
+  );
   record(sent, [text("Done.")], true);
   await vi.waitFor(() => expect(s.end()?.type).toBe("turn.completed"));
 });
@@ -459,6 +465,7 @@ async function open(from: FreebuffAdapter, extra: Partial<SessionOptions> = {}) 
     session,
     said: () => items().flatMap((i) => (i.kind === "assistant_message" ? [i.text] : [])),
     notices: () => items().flatMap((i) => (i.kind === "notice" ? [i.message] : [])),
+    all: () => events,
     end: () => events.find((e) => /^turn\.(completed|failed|interrupted)$/.test(e.type)),
   };
 }

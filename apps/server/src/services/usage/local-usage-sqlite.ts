@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { UNKNOWN_MODEL } from "./free-prices";
 import { yieldNow } from "./local-usage-scan";
 import type { CodeDenLink, Turn } from "./local-usage-turns";
 
@@ -130,7 +131,7 @@ export function readDeepai(
         sessionId,
         projectId: null,
         provider: "deepai",
-        model: row.model ? String(row.model) : "deepai",
+        model: row.model ? String(row.model) : UNKNOWN_MODEL,
         ts: new Date(ts).toISOString(),
         // The provider's input count includes the cached part, which has its own count.
         input: Math.max(0, count(usage.inputTokens) - cached),
