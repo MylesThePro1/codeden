@@ -6,7 +6,7 @@ Snapshot: 2026-12-31 (27 open pull requests, 34 open issues). Upstream was read 
 
 ## Decisions Legend
 - **TAKE**: Port the change to the fork on a new branch (credit the author). Run biome, typechecks and tests, then merge.
-- **PORTED**: The change is already in the fork from an earlier round.
+- **PORTED**: The change is already in the fork (an earlier round or this refresh).
 - **ALREADY HAS**: The fork independently has the same behaviour (or its own equivalent).
 - **QUEUED**: Needs a careful manual port because the fork diverged.
 - **WATCH**: Review again when there is activity or when the fork adopts the area.
