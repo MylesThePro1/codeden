@@ -1,4 +1,5 @@
 import {
+  type ForgeKind,
   type GithubPrDetails,
   MERGE_FIX_STEP_LABELS,
   type MergeFixRun,
@@ -186,10 +187,19 @@ function MergeFixStatus({ pr }: { pr: GithubPrDetails }) {
 }
 
 /**
- * Merge (squash) when the PR is open and checks did not fail. A conflicting PR's click starts
- * its merge-fixer instead (#130); while a run is live the click is already recorded (no-op).
+ * Merge (squash) when the PR is open and checks did not fail. A conflicting GitHub PR's click
+ * starts its merge-fixer instead (#130); Azure has no fixer, so its conflicts disable the button
+ * with a pointer to Azure. While a run is live the click is already recorded (no-op).
  */
-function MergeButton({ pr }: { pr: GithubPrDetails }) {
+function MergeButton({
+  pr,
+  forge,
+  readOnly,
+}: {
+  pr: GithubPrDetails;
+  forge: ForgeKind;
+  readOnly: boolean;
+}) {
   const client = useClient();
   const queryClient = useQueryClient();
   const merge = useMutation({
@@ -206,16 +216,18 @@ function MergeButton({ pr }: { pr: GithubPrDetails }) {
     },
     onError: (e) => toast.error("Couldn't merge", { description: e.message }),
   });
-  if (pr.state !== "open") return null;
+  if (pr.state !== "open" || readOnly) return null;
   const conflicting = pr.mergeable === "conflicting";
   const live = pr.mergeFix ? mergeFixIsActive(pr.mergeFix) : false;
   // A conflicting pull request on GitHub starts its fixer; one kept here has none.
-  const fixes = conflicting && !pr.local;
+  const fixes = conflicting && !pr.local && forge === "github";
   const blocker = live
     ? "A fixer session is already fixing this pull request's conflicts"
     : fixes
       ? null
-      : mergeBlocker(pr);
+      : conflicting && forge === "azure_devops"
+        ? "Has merge conflicts — resolve them in Azure DevOps"
+        : mergeBlocker(pr);
   const why =
     blocker ??
     (fixes
@@ -380,11 +392,17 @@ export function PrDetailsView({
   prId,
   showSession = true,
   isFramed = false,
+  forge = "github",
+  readOnly = false,
 }: {
   prId: string;
   showSession?: boolean;
   /** What stands around it has its title and its buttons already. */
   isFramed?: boolean;
+  /** Which forge the PR lives on; wording and conflict handling follow it. */
+  forge?: ForgeKind;
+  /** No connection to the forge, so the merge control is not offered. */
+  readOnly?: boolean;
 }) {
   const files = useOpenFiles();
   const { data: pr, error, isLoading } = usePrDetails(prId);
@@ -424,7 +442,7 @@ export function PrDetailsView({
         <div className="flex flex-wrap items-center gap-2">
           {!isFramed && (
             <>
-              <MergeButton pr={pr} />
+              <MergeButton pr={pr} forge={forge} readOnly={readOnly} />
               <CloseButton pr={pr} />
               <UndoButton pr={pr} />
             </>
@@ -522,7 +540,7 @@ export function PrDetailsView({
         title={`Files changed · ${pr.changedFiles}`}
         action={<PrFilesToggle pr={pr} open={files.open} onChange={files.setOpen} />}
       >
-        <PrFiles pr={pr} open={files.open} onToggle={files.toggle} />
+        <PrFiles pr={pr} open={files.open} onToggle={files.toggle} forge={forge} />
       </Section>
 
       {pr.body.trim() && (
