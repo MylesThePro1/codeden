@@ -268,7 +268,7 @@ function harness(
 const MIN = 60_000;
 
 describe("worktree removal (#128)", () => {
-  it("stops retrying a removal that keeps failing, and says so honestly", async () => {
+  it("retries a transient failure with backoff and stays out of the inbox until the long threshold (#637)", async () => {
     const h = harness();
     h.repo.add(session());
     h.runner.handler = script(async () => {
@@ -277,23 +277,26 @@ describe("worktree removal (#128)", () => {
 
     await h.cleanup.removeWorktree("s1", { force: false });
     expect(h.runner.removeCalls).toBe(1);
-    // The sweep does not retry before the scheduled time, does when due, then stops for good.
+    // The sweep does not retry before the scheduled time, then retries when due.
     await h.cleanup.sweep();
     expect(h.runner.removeCalls).toBe(1);
-    h.clock.now += 5 * MIN;
-    await h.cleanup.sweep();
-    h.clock.now += 15 * MIN;
-    await h.cleanup.sweep();
+    let runs = 1;
+    for (let i = 0; i < 4; i++) {
+      h.clock.now = Date.parse(h.repo.get("s1").workspace?.cleanup?.nextRetryAt ?? "") + 1;
+      await h.cleanup.sweep();
+      runs++;
+      expect(h.repo.get("s1").workspace?.cleanup?.attempts).toBe(runs);
+      expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeDefined();
+      expect(h.inbox.items.size).toBe(0);
+    }
+    // Past the long threshold one item appears, saying honestly when the next try is.
     h.clock.now += 24 * 60 * MIN;
     await h.cleanup.sweep();
-    expect(h.runner.removeCalls).toBe(3);
-    const persisted = h.repo.get("s1").workspace?.cleanup;
-    expect(persisted?.attempts).toBe(3);
-    expect(persisted?.nextRetryAt).toBeUndefined();
     const item = [...h.inbox.items.values()][0];
     expect(item?.kind).toBe("cleanup_failed");
-    expect(item?.body).toContain("Automatic retries have stopped after 3 attempts");
-    expect(item?.attempts).toBe(3);
+    expect(item?.body).not.toContain("stopped");
+    expect(item?.body).toContain("CodeDen will try again");
+    expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeDefined();
   });
 
   it.each([
@@ -316,7 +319,7 @@ describe("worktree removal (#128)", () => {
       await h.cleanup.sweep();
       expect(h.runner.removeCalls).toBe(calls);
 
-      // Four busy runs, waiting longer each time, would have used up the three attempts.
+      // Busy runs wait longer each time.
       const waits: number[] = [];
       const due = () => Date.parse(h.repo.get("s1").workspace?.cleanup?.nextRetryAt ?? "");
       for (let run = 2; run <= 4; run++) {
@@ -327,16 +330,20 @@ describe("worktree removal (#128)", () => {
       expect(waits[1]).toBeGreaterThan(waits[0] ?? 0);
       expect(waits[2]).toBeGreaterThan(waits[1] ?? 0);
       expect(h.repo.get("s1").workspace?.cleanup).toMatchObject({ attempts: 0, timeouts: 4 });
-      expect([...h.inbox.items.values()][0]?.body).toContain("too busy to finish in time");
+      // A busy machine is retried quietly: no inbox item before the long threshold.
+      expect(h.inbox.items.size).toBe(0);
 
-      // Still bounded: a runner that never answers is not asked for ever.
-      for (let run = 0; run < 12; run++) {
-        h.clock.now += 2 * 60 * MIN;
+      // It keeps retrying with the wait capped, and the inbox is told after the long
+      // threshold instead of the retries stopping.
+      const before = h.runner.removeCalls;
+      for (let run = 0; run < 36; run++) {
+        h.clock.now = due();
         await h.cleanup.sweep();
       }
-      expect(h.runner.removeCalls).toBe(8 * calls);
-      expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeUndefined();
-      expect([...h.inbox.items.values()][0]?.body).toContain("stopped after 8 attempts");
+      expect(h.runner.removeCalls).toBeGreaterThan(before);
+      expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeDefined();
+      expect(h.repo.get("s1").workspace?.cleanup?.timeouts ?? 0).toBeGreaterThan(8);
+      expect([...h.inbox.items.values()][0]?.body).toContain("too busy to finish in time");
     },
   );
 
@@ -470,7 +477,7 @@ describe("worktree removal (#128)", () => {
       throw new RunnerError("remove_failed", "could not delete");
     });
 
-    const outcome = await h.cleanup.removeWorktree("s1", { force: false });
+    const outcome = await h.cleanup.removeWorktree("s1", { force: false, manual: true });
     expect(outcome.status).toBe("failed");
     expect([...h.inbox.items.values()][0]?.body).toContain("could not delete");
   });
@@ -511,7 +518,7 @@ describe("worktree removal (#128)", () => {
     expect(h.repo.get("s1").workspace?.cleanup?.nextRetryAt).toBeUndefined();
   });
 
-  it("Retry now (archive again) after exhaustion tries immediately and can succeed", async () => {
+  it("Retry now (archive again) tries immediately despite a scheduled backoff and can succeed", async () => {
     const h = harness();
     h.repo.add(session());
     h.runner.handler = script(async () => {
@@ -530,7 +537,7 @@ describe("worktree removal (#128)", () => {
     expect(retried.worktree.status).toBe("removed");
     expect(h.runner.removeCalls).toBe(callsWhenExhausted + 1);
     expect(h.repo.get("s1").workspace?.cleanup).toBeUndefined();
-    expect([...h.inbox.items.values()][0]?.status).toBe("resolved");
+    expect(h.inbox.items.size).toBe(0);
   });
 
   it("a blocked inspection is a visible, permanent failure, not a silent keep (#752)", async () => {
@@ -853,7 +860,7 @@ describe("worktree removal (#128)", () => {
     expect(h.runner.removeCalls).toBe(1);
   });
 
-  it("saves tracked changes to a recovery point when the owner asks, then releases", async () => {
+  it("saves uncommitted changes to a recovery point and releases automatically (#637)", async () => {
     const h = harness();
     const dir = worktreeDir();
     h.repo.add(session({ worktreePath: dir }));
@@ -863,26 +870,23 @@ describe("worktree removal (#128)", () => {
       tree: "b".repeat(40),
       index: "c".repeat(40),
     };
+    const reserves: Array<string | undefined> = [];
     h.runner.handler = script(removeFolder(dir), {
-      "workspace.inspect": async (command) =>
-        (command as { reserve?: string }).reserve === "save"
-          ? { ...inspectOk, changes: true, recovery }
-          : { ...inspectOk, changes: true, recovery: undefined },
+      "workspace.inspect": async (command) => {
+        reserves.push((command as { reserve?: string }).reserve);
+        return { ...inspectOk, changes: true, recovery };
+      },
     });
 
-    const kept = await h.cleanup.archive("s1");
-    expect(kept.worktree.status).toBe("kept_changes");
-    expect(h.repo.get("s1").workspace?.cleanup?.blocker).toBe("uncommitted_changes");
-    const item = [...h.inbox.items.values()][0];
-    expect(item?.kind).toBe("cleanup_failed");
-    expect(item?.body).toContain("Save & release");
-    expect(existsSync(dir)).toBe(true);
-
-    // Save & release: the inspection saves the tree first, so nothing is discarded.
-    const saved = await h.cleanup.storage.act({ sessionId: "s1", action: "save" });
-    expect(saved.ok).toBe(true);
+    const archived = await h.cleanup.archive("s1");
+    expect(archived.worktree.status).toBe("removed");
+    // The plain removal asks the runner to save first: no person is needed for dirty work.
+    expect(reserves).toEqual(["save"]);
     expect(h.repo.get("s1").worktreeRemovedAt).toBeTruthy();
+    expect(h.repo.get("s1").workspace?.recovery).toMatchObject(recovery);
     expect(existsSync(dir)).toBe(false);
+    expect(h.repo.get("s1").workspace?.cleanup).toBeUndefined();
+    expect(h.inbox.items.size).toBe(0);
   });
 
   it("keeps a saved recovery point when a retry finds the checkout missing (#439)", async () => {

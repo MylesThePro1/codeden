@@ -366,6 +366,60 @@ describe("ignored files before removal", () => {
     expect(readFileSync(join(wt.cwd, "README.md"), "utf8")).toBe("edited\n");
   });
 
+  it("saves ignored tool-state folders to the recovery point and releases the worktree (#637)", async () => {
+    const { repo, home, ctx } = setup(undefined, "cache/\n");
+    const wt = await prepareWorkspace(prepare("sess-tool-state", repo), ctx);
+    const branch = wt.branch as string;
+    write(wt.cwd, "cache/tool-state.json", '{"only":"copy"}');
+    write(wt.cwd, "cache/nested/state.bin", "state");
+
+    // A normal save (not "release anyway") accepts ignored tool state by putting it in the
+    // recovery point; no person has to choose it in the inbox.
+    const saved = await inspectWorkspace(
+      inspect(repo, wt.cwd, branch, { reserve: "save" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(saved.blocker).toBeNull();
+    expect(saved.releaseReason).toContain("Ignored files saved to the recovery point");
+    const tree = saved.recovery?.tree ?? "";
+    expect(tree).toBeTruthy();
+    expect(sh(repo, "ls-tree", "-r", "--name-only", tree).trim().split(/\r?\n/)).toContain(
+      "cache/tool-state.json",
+    );
+
+    // The plain removal then deletes only a checkout whose ignored files are recoverable.
+    await expect(
+      removeWorkspace(
+        remove(repo, wt.cwd, { expected: saved.recovery }),
+        home,
+        undefined,
+        [],
+        cleanup(),
+      ),
+    ).resolves.toMatchObject({ removed: true });
+    expect(existsSync(wt.cwd)).toBe(false);
+
+    // And restoring brings the tool state back.
+    await recoverCheckout(repo, wt.cwd, "sess", saved.recovery as never);
+    expect(readFileSync(join(wt.cwd, "cache/tool-state.json"), "utf8")).toBe('{"only":"copy"}');
+    expect(readFileSync(join(wt.cwd, "cache/nested/state.bin"), "utf8")).toBe("state");
+  });
+
+  it("refuses a plain save that would leave ignored tool state unrecoverable without a branch", async () => {
+    const { repo, home, ctx } = setup(undefined, "cache/\n");
+    const wt = await prepareWorkspace(prepare("sess-tool-nobranch", repo), ctx);
+    write(wt.cwd, "cache/tool-state.json", "x");
+    const blocked = await inspectWorkspace(
+      inspect(repo, wt.cwd, null, { reserve: "save" }),
+      home,
+      [],
+      cleanup(),
+    );
+    expect(blocked.blockerCode).toBe("ignored_files");
+  });
+
   it("refuses a disposable glob that points outside the worktree", async () => {
     const { repo, ctx } = setup({ cleanup: { disposable: ["../outside/**"] } });
     const wt = await prepareWorkspace(prepare("sess-outside", repo), ctx);

@@ -149,18 +149,21 @@ export const WorkspaceState = z.object({
    */
   removedReason: z.object({ at: Timestamp, reason: z.string() }).optional(),
   /**
-   * Bounded automatic worktree-removal retries (#128): how many removal runs have failed since
-   * the last manual retry, when the next automatic one is due (absent once retries stop), the
-   * last error, and whether the user cancelled automatic retries. `kept` is an explicit keep
-   * reason (uncommitted changes, another session using the folder): the worktree is
-   * deliberately left and is not retried automatically. Absent when no removal is failing;
-   * cleared on success and on a manual retry.
+   * Automatic worktree-removal retries (#128, #637): how many removal runs have failed since
+   * the last manual retry, when the first failure was (the inbox item waits for a long
+   * threshold while transient failures keep retrying with backoff), when the next automatic
+   * one is due, the last error, and whether the user cancelled automatic retries. `kept` is
+   * an explicit keep reason (another session using the folder, unsaved changes a runner could
+   * not save): the worktree is deliberately left and is not retried automatically. Absent when
+   * no removal is failing; cleared on success and on a manual retry.
    */
   cleanup: z
     .object({
       attempts: z.int().nonnegative(),
       /** Runs that ran out of time on a busy machine: backed off, and not in `attempts`. */
       timeouts: z.int().nonnegative().optional(),
+      /** When the current failure sequence started; absent from older state. */
+      firstFailedAt: z.iso.datetime().optional(),
       nextRetryAt: z.iso.datetime().optional(),
       lastError: z.string().optional(),
       cancelled: z.boolean().optional(),
@@ -192,7 +195,7 @@ export const WorkspaceState = z.object({
 export type WorkspaceState = z.infer<typeof WorkspaceState>;
 /**
  * Why an inspection refused a checkout. These are the refusals a retry cannot clear by itself:
- * the server stops the bounded retry sequence at once and asks for a fix or a release.
+ * the server stops automatic retries at once and asks for a fix or a release.
  */
 export const WorkspaceBlockerCode = z.enum([
   /** Ignored files that are neither known build output nor declared disposable. */

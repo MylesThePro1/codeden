@@ -103,11 +103,12 @@ describe("workspace lifecycle", () => {
       },
     };
     expect(WorkspaceState.parse(JSON.parse(JSON.stringify(state)))).toEqual(state);
-    // Bounded removal retries (#128): attempts, next due time, last error, user cancel.
+    // Removal retries (#128, #637): attempts, first failure, next due time, last error, cancel.
     const failing = {
       ...state,
       cleanup: {
         attempts: 2,
+        firstFailedAt: "2026-12-13T12:00:00.000Z",
         nextRetryAt: "2026-12-13T12:15:00.000Z",
         lastError: "Runner command workspace.remove timed out",
         blocker: "timeout",

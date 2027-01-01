@@ -891,8 +891,8 @@ export class StorageService {
     if (action === "finish") await this.deps.stopSession(id);
     const result = await this.cleanup.removeWorktree(id, {
       force: false,
-      save: action === "save",
-      // A storage-dashboard release is a manual retry: it resets the bounded state (#128).
+      // A storage-dashboard release (Save & release included) is a manual retry: it resets
+      // the retry state (#128) and saves uncommitted work automatically.
       manual: true,
     });
     return result.status === "removed"
