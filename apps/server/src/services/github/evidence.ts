@@ -25,6 +25,11 @@ export interface PublishedEvidence {
 
 const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]);
 
+/** Whether a file name renders as an inline image in an evidence comment. */
+export function isEvidenceImage(name: string): boolean {
+  return IMAGE_EXTENSIONS.has(extname(name).toLowerCase());
+}
+
 /** Keep names safe for a git path and a URL: `[A-Za-z0-9._-]`, at most 100 characters. */
 export function safeFileName(name: string): string {
   const ext = extname(name)
@@ -143,7 +148,7 @@ export async function commitEvidence(
           name: e.fileName,
           path: e.path,
           url: evidenceUrl(repo, sha, e.path),
-          isImage: IMAGE_EXTENSIONS.has(extname(e.fileName).toLowerCase()),
+          isImage: isEvidenceImage(e.fileName),
           caption: e.caption,
         })),
       };

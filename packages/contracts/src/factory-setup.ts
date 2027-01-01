@@ -62,7 +62,7 @@ export const FactorySetupState = z.object({
    * Where the factory's work is kept: GitHub's issues and pull requests, or CodeDen itself for a
    * project without a GitHub repository. GitHub is recommended, never required.
    */
-  tracker: z.enum(["github", "local"]),
+  tracker: z.enum(["github", "local", "azure"]),
   /** The commands that check a change (`.codeden/project.json` `checks`). */
   checks: z.array(z.string()),
   mode: AutonomyMode,
