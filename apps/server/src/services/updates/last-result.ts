@@ -1,6 +1,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJsonFile, writeJsonFile } from "../../json-file";
+import { orWhileLocked } from "../../json-file-retry";
 import { appDir } from "./app-dir";
 
 /**
@@ -27,7 +28,8 @@ export function writeUpdateResult(home: string, result: Omit<UpdateResult, "at">
 /** Read and delete the last result, if any. */
 export function takeUpdateResult(home: string): UpdateResult | null {
   const file = resultFile(home);
-  const value = readJsonFile(file) as Partial<UpdateResult> | undefined;
+  // While it stays locked, the next start shows it.
+  const value = orWhileLocked(() => readJsonFile(file)) as Partial<UpdateResult> | undefined;
   if (!value) return null;
   rmSync(file, { force: true });
   if (typeof value.to !== "string" || typeof value.ok !== "boolean") return null;

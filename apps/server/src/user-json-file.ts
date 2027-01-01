@@ -1,7 +1,8 @@
-import { chmodSync, copyFileSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, copyFileSync } from "node:fs";
 import { INVALID_COPY_SUFFIX } from "@codeden/contracts";
 import type { z } from "zod";
 import { writeJsonFile } from "./json-file";
+import { readTextFile } from "./json-file-retry";
 
 /** A user file CodeDen could not use and replaced with defaults; the original is kept at `copy`. */
 export interface FileReset {
@@ -29,7 +30,7 @@ export interface LoadUserJsonOptions<T> {
  * not lose. A missing file gives the defaults. A file that is not valid JSON or fails the schema
  * is copied to `<file>.invalid-<timestamp>` before the defaults are written over it, so whatever
  * CodeDen saves next never overwrites the only copy, and the reset is returned so the caller can
- * tell the user.
+ * tell the user. A file that stays locked throws `UnreadableFileError` and is left as it is.
  */
 export function loadUserJsonFile<S extends z.ZodType>(
   file: string,
@@ -37,10 +38,11 @@ export function loadUserJsonFile<S extends z.ZodType>(
   opts: LoadUserJsonOptions<z.output<S>> = {},
 ): { value: z.output<S>; reset: FileReset | null } {
   const defaults = opts.defaults ?? (() => schema.parse({}) as z.output<S>);
-  if (!existsSync(file)) return { value: defaults(), reset: null };
+  const text = readTextFile(file);
+  if (text === undefined) return { value: defaults(), reset: null };
   let reason: string;
   try {
-    const parsed = schema.safeParse(JSON.parse(readFileSync(file, "utf8")));
+    const parsed = schema.safeParse(JSON.parse(text));
     if (parsed.success) return { value: parsed.data, reset: null };
     const issue = parsed.error.issues[0];
     const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";

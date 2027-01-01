@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { AppPointer, compareVersions, type InstalledVersion } from "@codeden/contracts";
 import { readJsonFile, writeJsonFile } from "../../json-file";
+import { orWhileLocked } from "../../json-file-retry";
 
 /**
  * Side-by-side CodeDen installs (§16): `<home>/app/<version>/node_modules/codeden` per version
@@ -56,7 +57,12 @@ export function installProblem(root: string, version: string): string | null {
   return null;
 }
 
+/** `null` also while `current.json` stays locked, as in the launcher; `pruneInstalled` waits. */
 export function readPointer(home: string): AppPointer | null {
+  return orWhileLocked(() => pinned(home)) ?? null;
+}
+
+function pinned(home: string): AppPointer | null {
   const parsed = AppPointer.safeParse(readJsonFile(pointerFile(home)));
   return parsed.success && isVersionName(parsed.data.version) ? parsed.data : null;
 }
@@ -96,15 +102,16 @@ export function listInstalled(home: string): InstalledVersion[] {
  * locks) are skipped and retried next time. Also clears abandoned staging folders.
  */
 export function pruneInstalled(home: string, keep: string[] = []): string[] {
-  const pointer = readPointer(home);
-  const kept = new Set([pointer?.version, pointer?.previous, ...keep].filter(Boolean));
   const removed: string[] = [];
   let names: string[] = [];
+  let pointer: AppPointer | null = null;
   try {
+    pointer = pinned(home); // Throws while `current.json` stays locked: prune next time.
     names = readdirSync(appDir(home));
   } catch {
     return removed;
   }
+  const kept = new Set([pointer?.version, pointer?.previous, ...keep].filter(Boolean));
   for (const name of names) {
     const stale = name.startsWith(".staging-") && !isLiveStaging(name);
     if (!stale && (!isVersionName(name) || kept.has(name))) continue;
