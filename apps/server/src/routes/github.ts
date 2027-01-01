@@ -65,9 +65,9 @@ export function projectGithubRoutes(s: AppServices) {
         201,
       ),
     )
-    .post("/:id/github/issues/:number/state", jsonBody(SetIssueStateRequest), (c) =>
+    .post("/:id/github/issues/:number/state", jsonBody(SetIssueStateRequest), async (c) =>
       c.json(
-        s.github.setIssueState(
+        await s.github.setIssueState(
           c.req.param("id"),
           issueNumber(c.req.param("number")),
           c.req.valid("json"),

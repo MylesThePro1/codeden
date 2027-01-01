@@ -79,7 +79,7 @@ const NOT_FAST_FORWARD = /\((non-fast-forward|fetch first)\)|updates were reject
  * is rejected as not a fast-forward, as after a rebase, push again with a lease: that rewrites
  * only the session's own work, and refuses if someone else pushed there since.
  */
-async function pushBranch(
+export async function pushBranch(
   runner: RunnerPort,
   session: Session,
   cwd: string,

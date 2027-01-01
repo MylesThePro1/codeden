@@ -15,6 +15,7 @@ import { readProjectConfig } from "../projects/project-config";
 import type { ProjectRedetector } from "../projects/redetector";
 import type { FactoryService } from "./factory-service";
 import { type GitFacts, isCommitted, readGit, uncommittedFiles } from "./setup-git";
+import { trackerKindOf } from "./tracker-kind";
 
 /** Where a project stands on its way to being a factory (`setup-guide.ts`). */
 
@@ -86,7 +87,7 @@ export async function readState(
       signInCommand: github.connected ? null : deps.signInCommand(),
     },
     vision: { exists: vision.exists, path: vision.path, committed },
-    tracker: project.kind === "local" ? "local" : "github",
+    tracker: trackerKindOf(project),
     checks: checksOf(readProjectConfig(project.path)).map(checkLabel),
     mode: project.autonomyMode,
     dailyBudget: project.factoryLimits.dailyBudget,

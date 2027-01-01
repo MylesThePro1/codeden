@@ -1418,7 +1418,7 @@ export const FactoryStatus = z.object({
    * Where its work is kept: GitHub, or CodeDen for a project without a GitHub repository (with the
    * commands that check its changes there).
    */
-  tracker: z.enum(["github", "local"]).default("github"),
+  tracker: z.enum(["github", "local", "azure"]).default("github"),
   localChecks: z.array(z.string()).default([]),
   /** The move of its local work to a GitHub repository that was connected since; else null. */
   moving: GithubMove.nullable().default(null),
