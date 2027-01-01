@@ -812,6 +812,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     projects,
     sessions,
     providersOf: (sessionId) => runners.forSession(sessionId).providers(),
+    defaultAutonomy: () => opts.settings.get().autonomy.default,
     ...opts.delegate,
     log: opts.log,
   });

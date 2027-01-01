@@ -180,9 +180,12 @@ switch should land here when the clamp does.
 - **Child-session inheritance.** Provider-internal subagents (Claude Task, Codex spawned
   threads, OpenCode child sessions) go through the parent's policy, so they inherit it.
   CodeDen `delegate_task` children are capped at the parent's level by `minAutonomy`
-  (`packages/contracts/src/delegate.ts:92`, `apps/server/src/services/delegate/delegate-service.ts:211-213`):
+  (`packages/contracts/src/delegate.ts`, `apps/server/src/services/delegate/delegate-service.ts`):
   a child of a Full parent stays Full even in a listed project, and only a child of an
-  Unrestricted parent may be Unrestricted. Forks and hand-offs copy the source's level
+  Unrestricted parent may be Unrestricted. Since #699, when the effective default (project
+  autonomy or settings `autonomy.default`) is Unrestricted, a non-read-only child runs
+  Unrestricted regardless of the parent's stored level; read-only presets (`architect`,
+  `review`) and an explicit `read_only` stay read-only and never ask for approval. Forks and hand-offs copy the source's level
   (`apps/server/src/services/sessions/fork.ts:222`,
   `apps/server/src/services/sessions/handoff.ts:176`), so they pass through the helper like any
   other creation.

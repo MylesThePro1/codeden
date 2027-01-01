@@ -68,8 +68,11 @@ export const DelegateTaskRequest = z.object({
       "Large-context mode. Leave it off for almost all work: the session then compacts at its role's token cap, which keeps turns fast and focused. Turn it on only when the work genuinely has to hold a very large amount at once that summaries would lose: a whole-repository audit or security sweep, a migration or refactor that must see most of a codebase together, or analysis of huge logs or transcripts. Say why in the purpose.",
     ),
   /**
-   * The child's permission level. The effective level is the lower of this, the parent's and
-   * any preset's cap: a delegate child never holds more permission than its parent.
+   * The child's permission level. Normally the effective level is the lower of this, the
+   * parent's and any preset's cap: a delegate child never holds more permission than its
+   * parent. When the user's default is Unrestricted, a non-read-only child runs Unrestricted
+   * instead (#699), and a read-only child (preset `architect`/`review`, or
+   * `read_only` named here) stays read-only.
    */
   autonomy: AutonomyLevel.optional(),
   /** `none` (the parent's folder; the default) or `copy` (the child's own worktree). */
@@ -106,7 +109,7 @@ const AUTONOMY_ORDER: readonly AutonomyLevel[] = [
   "unrestricted",
 ];
 
-/** The lower of two permission levels: a delegate child never exceeds its parent. */
+/** The lower of two permission levels (a delegate child never exceeds its parent unless the default is Unrestricted). */
 export function minAutonomy(a: AutonomyLevel, b: AutonomyLevel): AutonomyLevel {
   return AUTONOMY_ORDER.indexOf(a) <= AUTONOMY_ORDER.indexOf(b) ? a : b;
 }
