@@ -385,6 +385,12 @@ export const ProjectConfigFile = z.object({
    * `browser_run_app_test` run. Read from the project's own folder, never a worktree.
    */
   appTest: AppTestDefinition.optional(),
+  /**
+   * Verify a session's done claim when it calls `finish` (the done gate, §10.1): open linked
+   * PR, non-empty diff, issue-named paths touched, and test evidence when required. Default on
+   * for eligible sessions; set false to turn it off for this project.
+   */
+  doneGate: z.boolean().default(true),
 });
 export type ProjectConfigFile = z.infer<typeof ProjectConfigFile>;
 
