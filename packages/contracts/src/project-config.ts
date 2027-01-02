@@ -354,6 +354,13 @@ export const ProjectConfigFile = z.object({
    * builds, and it is never shared across projects.
    */
   sharedCargoTarget: z.boolean().default(false),
+
+  /**
+   * Share Turbo cache directory across the project's sessions (under the runner's home),
+   * so the same build artifacts are reused. TURBO_CACHE_DIR is set to a shared folder.
+   * When false, no TURBO_CACHE_DIR is set.
+   */
+  sharedTurbo: z.boolean().default(false),
   /**
    * Turn on Gradle's build cache (content-addressed, under the user's Gradle home) for the
    * project's checks and setup. Opt-in; a project that turns caching off itself wins.
@@ -435,7 +442,7 @@ export const PROJECT_CONFIG_FORMAT = `\`.codeden/project.json\` at the repositor
 - \`defaultProvider\`: the provider new sessions use unless one is picked: \`"claude"\`, \`"codex"\`, \`"opencode"\`, \`"cursor"\`, \`"antigravity"\`, \`"fx"\`, \`"kiro"\` or \`"pi"\`.
 - \`checks\`: an array of at most ${MAX_PROJECT_CHECKS} checks that pass when they succeed, such as \`pnpm typecheck\` and \`pnpm test\`, each a string, \`{ "command": "pnpm test", "timeoutSec": 900 }\` (${CHECK_DEFAULT_TIMEOUT_SEC} s by default, at most ${CHECK_MAX_TIMEOUT_SEC}), or a Minecraft smoke check \`{ "minecraft": { "preset": "paper", "jar": "server/paper.jar", "eula": true, "plugins": ["build/libs/MyPlugin.jar"], "expectLog": ["MyPlugin enabled"], "forbidLog": ["failed to enable"] }, "timeoutSec": 600 }\`: CodeDen copies the jar (and plugins/mods) into an isolated run dir under the session folder's \`run/\`, writes offline loopback properties on a free port (or \`port\`) with a heap cap (\`heapMb\`, default ${MINECRAFT_HEAP_DEFAULT_MB}), boots it with no shell, waits for \`readyText\` (default "Done ("), sends any \`commands\` then \`stopCommand\` (default "stop") to its stdin and passes only when its stop line (\`stopText\`, default "Stopping") appears, it exits within \`stopTimeoutSec\` (default ${MINECRAFT_STOP_TIMEOUT_DEFAULT_SEC} s), every \`expectLog\` text appeared and no \`forbidLog\` text did; otherwise the server's process tree is killed, never left running. \`eula: true\` is required — the owner's acceptance recorded in version control; without it nothing launches. Its redacted log (bounded) goes to \`logFile\` inside the run dir (default \`${MINECRAFT_SMOKE_LOG_DEFAULT}\`). A game check \`{ "game": { "engine": "godot", "action": "export-release", "preset": "Windows Desktop", "output": "build/game.exe" }, "timeoutSec": 900 }\` runs the engine headless as an argv, never a shell (Godot import/check/script/export, Unity batchmode build/test, Unreal BuildCookRun, Blender --background --python), and is refused with a named reason when the engine or tool is not on the machine: CodeDen never installs engines or manages their licences (docs/game-toolchain.md). Sessions that keep going until checks pass run them after each turn.
 - \`maxConcurrentBuilds\`: how many checks run at once across the project's sessions (1 by default, at most 20). The others wait in line, and a machine-wide build-lane limit applies on top.
-- \`sharedCargoTarget\`: \`true\` shares one Cargo target directory across the project's worktrees, so dependencies aren't rebuilt in each (false by default).
+- \`sharedCargoTarget\`: \`true\` shares one Cargo target directory across the project's worktrees, so dependencies aren't rebuilt in each (false by default).- `sharedTurbo`: `true` shares one Turbo cache directory across the project's sessions, so TURBO_CACHE_DIR is set to a shared folder (false by default).\n
 - \`gradleBuildCache\`: \`true\` turns on Gradle's build cache for the project's checks and setup (false by default).
 - \`sccache\`: \`true\` uses \`sccache\` as the Rust compiler wrapper when it is installed (false by default).
 - \`repoMap\`: \`true\` adds a bounded outline of the checkout's source files and top-level symbols to an agent session's prompt (off by default: it costs time at session start).
