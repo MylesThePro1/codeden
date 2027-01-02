@@ -34,6 +34,8 @@ export const BuildCacheEnv = z.object({
   gradle: z.boolean().optional(),
   /** Use `sccache` as `RUSTC_WRAPPER` when it is installed. */
   sccache: z.boolean().optional(),
+  /** Share one UV cache across the project's worktrees, never across projects. */
+  sharedUvCache: z.boolean().optional(),
 });
 export type BuildCacheEnv = z.infer<typeof BuildCacheEnv>;
 
