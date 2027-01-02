@@ -89,6 +89,14 @@ function databaseFileBytes(file: string): number {
   return total;
 }
 
+/**
+ * Bytes of the database file alone. VACUUM writes its rewrite into the WAL first, so the file
+ * plus its WAL says nothing about the result until the WAL is checkpointed on close.
+ */
+function mainFileBytes(file: string): number {
+  return existsSync(file) ? statSync(file).size : 0;
+}
+
 function parseDays(raw: string | undefined): { ok: true; days?: number } | { ok: false } {
   if (raw === undefined) return { ok: true };
   const days = Number(raw);
@@ -280,7 +288,7 @@ export async function dbCommand(
       return 0;
     }
 
-    const fileBytesBefore = databaseFileBytes(paths.db);
+    const fileBytesBefore = mainFileBytes(paths.db);
     let backup: Attachment | null = null;
     let backupSkipped = false;
     let vacuum: VacuumResult | null = null;
@@ -320,18 +328,18 @@ export async function dbCommand(
     const pruned = pruneEvents(db, { before: pruneBefore, includeChatHistory, dryRun });
 
     if (!dryRun && !options.noVacuum) {
-      const before = databaseFileBytes(paths.db);
+      const before = mainFileBytes(paths.db);
       const started = Date.now();
       client.exec("VACUUM;");
       vacuum = {
         fileBytesBefore: before,
-        fileBytesAfter: databaseFileBytes(paths.db),
+        fileBytesAfter: mainFileBytes(paths.db),
         durationMs: Date.now() - started,
       };
     } else {
       vacuumSkipped = true;
     }
-    const fileBytesAfter = databaseFileBytes(paths.db);
+    const fileBytesAfter = mainFileBytes(paths.db);
 
     if (options.json) {
       console.log(
