@@ -10,6 +10,11 @@ Usage:
   codeden serve          Run a foreground server without a browser or sign-in URL in logs
   codeden status         Check the server for this home and report uptime and version
   codeden doctor         Check the installation (--install: add Claude Code support now)
+  codeden db stats       Show the database size, tables and events by type (--json for JSON)
+  codeden db maintain    Compact and prune old events, then vacuum the database (offline)
+                         [--dry-run] [--include-chat-history] [--compact-days <n>]
+                         [--prune-days <n>] [--no-vacuum] [--no-backup] [--backup <file>]
+                         [--json]
   codeden update         Install the latest version and switch to it (--rollback: go back)
   codeden stop           Stop the server and the runner
   codeden password       Set the network access password (--generate: make one up)
@@ -24,6 +29,15 @@ Options:
   --port <n>     Port to listen on (default ${DEFAULT_PORT})
   --home <dir>   Data directory (default ~/.codeden, or CODEDEN_HOME)
   --no-open      Do not open the browser
+  --json             Print the db command result as JSON
+  --dry-run          db maintain: report what would change without writing
+  --include-chat-history
+                     db maintain: also compact and prune chat events (default: kept)
+  --compact-days <n> db maintain: compact redundant events older than n days (default 7)
+  --prune-days <n>   db maintain: delete compacted events older than n days (default 90)
+  --no-vacuum        db maintain: skip the final VACUUM
+  --no-backup        db maintain: skip the backup
+  --backup <file>    db maintain: back up to this file instead of <home>/backups/...
   -v, --version  Print the version
   -h, --help     Show this help
 `;
@@ -42,6 +56,14 @@ export function parseCli(args: string[]) {
       generate: { type: "boolean", default: false },
       "loopback-only": { type: "boolean", default: false },
       "ssh-host": { type: "string" },
+      json: { type: "boolean", default: false },
+      "dry-run": { type: "boolean", default: false },
+      "no-vacuum": { type: "boolean", default: false },
+      "no-backup": { type: "boolean", default: false },
+      "include-chat-history": { type: "boolean", default: false },
+      "compact-days": { type: "string" },
+      "prune-days": { type: "string" },
+      backup: { type: "string" },
       version: { type: "boolean", short: "v", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
