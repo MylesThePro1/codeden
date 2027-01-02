@@ -49,6 +49,30 @@ export const WorkScope = z.object({
 });
 export type WorkScope = z.infer<typeof WorkScope>;
 
+/**
+ * A session's claim on paths it intends to work on, so other sessions in the same project can
+ * avoid colliding with it. Derived from the session's work (issue/scope paths) at start and from
+ * explicit `claim_paths` calls mid-work. Kept in memory and recorded in the event log; never
+ * persisted as its own table. A claim is live only while its holder session is live.
+ */
+export const PathClaim = z.object({
+  sessionId: Id,
+  projectId: Id,
+  /** Normalized, repo-relative paths (files or directories) the session is working on. */
+  paths: z.array(z.string().min(1)).min(1),
+  /** When this claim was last set. */
+  at: Timestamp,
+});
+export type PathClaim = z.infer<typeof PathClaim>;
+
+/** A live session whose claimed paths overlap a starting session's paths. */
+export const PathOverlap = z.object({
+  sessionId: Id,
+  /** The overlapping paths (normalized), named from the starting session's perspective. */
+  paths: z.array(z.string().min(1)).min(1),
+});
+export type PathOverlap = z.infer<typeof PathOverlap>;
+
 /** The latest `report_progress` call. */
 export const WorkProgress = z.object({
   text: z.string(),
@@ -90,6 +114,8 @@ export const StartWorkResult = z.discriminatedUnion("status", [
     status: z.literal("started"),
     sessionId: Id,
     automationRunId: Id.optional(),
+    /** Live sessions holding claimed paths this session overlaps (advisory). */
+    pathOverlaps: z.array(PathOverlap).optional(),
   }),
   z.object({
     status: z.literal("conflict"),

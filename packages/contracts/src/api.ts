@@ -33,7 +33,13 @@ import {
   RuntimeResponse,
 } from "./provider";
 import { SecretKey } from "./secret-keys";
-import { ConflictDecision, StartedBy, StartWorkResult, WorkKey } from "./work";
+import {
+  ConflictDecision,
+  PathOverlap,
+  StartedBy,
+  StartWorkResult,
+  WorkKey,
+} from "./work";
 import { SetupStep } from "./workbench";
 import { ClientSubscribe, ClientToServerMessage, ServerToClientMessage } from "./ws";
 
@@ -299,6 +305,8 @@ export const StartSessionResponse = z.discriminatedUnion("status", [
     sessionId: Id,
     /** Work this session waits for. */
     behind: z.array(Id),
+    /** Live sessions holding claimed paths this session overlaps (advisory). */
+    pathOverlaps: z.array(PathOverlap).optional(),
   }),
   z.object({ status: z.literal("skipped") }),
   z.object({ status: z.literal("joined"), sessionId: Id }),
