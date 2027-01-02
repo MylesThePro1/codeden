@@ -1,4 +1,4 @@
-import { and, eq, inArray, lt, lte, sql } from "drizzle-orm";
+import { and, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import type { Db } from "../../db/client";
 import { events } from "../../db/schema";
 import { CHAT_EVENT_TYPES, REDUNDANT_EVENT_TYPES } from "./event-tiers";
@@ -75,6 +75,9 @@ export function compactEvents(db: Db, opts: CompactOptions): StorageChangeReport
     for (const row of compactPreview(db, types, opts.before)) addCompactedTotals(report, row);
     return finish(report, started);
   }
+  // The cursor moves the scan forward instead of starting over for every batch, and the whole
+  // batch is rewritten by one statement: `length(payload)` is read before its row changes.
+  let after = 0;
   for (;;) {
     const rows = db.transaction((tx) => {
       const batch = tx
@@ -84,19 +87,25 @@ export function compactEvents(db: Db, opts: CompactOptions): StorageChangeReport
           bytes: sql<number>`length(${events.payload})`,
         })
         .from(events)
-        .where(compactable(types, opts.before))
+        .where(and(gt(events.seq, after), compactable(types, opts.before)))
         .orderBy(events.seq)
         .limit(MAINTENANCE_BATCH)
         .all();
-      for (const row of batch) {
-        tx.update(events)
-          .set({ payload: stub(row.bytes) })
-          .where(eq(events.seq, row.seq))
-          .run();
-      }
+      const last = batch.at(-1);
+      if (!last) return batch;
+      tx.update(events)
+        .set({
+          payload: sql`json_object('compacted', json('true'), 'bytes', length(${events.payload}))`,
+        })
+        .where(
+          and(gt(events.seq, after), lte(events.seq, last.seq), compactable(types, opts.before)),
+        )
+        .run();
       return batch;
     });
-    if (rows.length === 0) break;
+    const last = rows.at(-1);
+    if (!last) break;
+    after = last.seq;
     for (const row of rows) addCompactedRow(report, row);
   }
   return finish(report, started);
@@ -116,6 +125,7 @@ export function pruneEvents(db: Db, opts: PruneOptions): StorageChangeReport {
     for (const row of prunePreview(db, types, opts.before)) addPrunedTotals(report, row);
     return finish(report, started);
   }
+  let after = 0;
   for (;;) {
     const batch = db.transaction((tx) => {
       const rows = tx
@@ -125,7 +135,7 @@ export function pruneEvents(db: Db, opts: PruneOptions): StorageChangeReport {
           bytes: sql<number>`length(${events.payload})`,
         })
         .from(events)
-        .where(and(inArray(events.type, types), lt(events.ts, opts.before)))
+        .where(and(gt(events.seq, after), pruneable(types, opts.before)))
         .orderBy(events.seq)
         .limit(MAINTENANCE_BATCH)
         .all();
@@ -133,13 +143,13 @@ export function pruneEvents(db: Db, opts: PruneOptions): StorageChangeReport {
       if (!last) return rows;
       // Ordered by seq, so every matching row up to the batch's last seq is in the batch.
       tx.delete(events)
-        .where(
-          and(inArray(events.type, types), lt(events.ts, opts.before), lte(events.seq, last.seq)),
-        )
+        .where(and(gt(events.seq, after), lte(events.seq, last.seq), pruneable(types, opts.before)))
         .run();
       return rows;
     });
-    if (batch.length === 0) break;
+    const last = batch.at(-1);
+    if (!last) break;
+    after = last.seq;
     for (const row of batch) addPrunedRow(report, row);
   }
   return finish(report, started);
@@ -159,6 +169,11 @@ function compactable(types: string[], before: string) {
     lt(events.ts, before),
     sql`json_extract(${events.payload}, '$.compacted') is null`,
   );
+}
+
+/** Old rows of the selected types, prunable whatever their payload. */
+function pruneable(types: string[], before: string) {
+  return and(inArray(events.type, types), lt(events.ts, before));
 }
 
 /** What compaction would touch, per type, without reading row by row. */
@@ -186,7 +201,7 @@ function prunePreview(db: Db, types: string[], before: string): TypeTotals[] {
       bytesAfter: sql<number>`0`,
     })
     .from(events)
-    .where(and(inArray(events.type, types), lt(events.ts, before)))
+    .where(pruneable(types, before))
     .groupBy(events.type)
     .all();
 }
