@@ -39,6 +39,8 @@ export interface DelegateServiceDeps {
   sessions: Pick<SessionService, "start" | "send">;
   /** Providers as the runner hosting `sessionId` loads them (for the data-use gate). */
   providersOf: (sessionId: string) => ProviderInfo[];
+  /** The user's default permission level (`settings.autonomy.default`). */
+  defaultAutonomy?: () => AutonomyLevel;
   /** Delegate children working per parent at once (default `DELEGATE_CAP_DEFAULT`). */
   cap?: number;
   /** Quiet thresholds for the stall signal (defaults 450 s / 1200 s). */
@@ -207,10 +209,23 @@ export class DelegateService {
     // service re-checks the model it finally picks.
     if (providerInfo) assertModelAllowed(project, providerInfo, model);
 
-    let autonomy = parent.autonomy;
-    if (input.autonomy) autonomy = minAutonomy(autonomy, input.autonomy);
+    // On an Unrestricted default, agent-started children run Unrestricted too, even when the
+    // parent started under a lower level (#699). Only deliberately read-only children stay
+    // read-only, and a read-only child never asks for approval.
+    const userDefault = project.autonomy ?? this.deps.defaultAutonomy?.();
     const presetCap = delegatePresetCap(input.preset);
-    if (presetCap) autonomy = minAutonomy(autonomy, presetCap);
+    const readOnly =
+      parent.autonomy === "read_only" ||
+      input.autonomy === "read_only" ||
+      presetCap === "read_only";
+    let autonomy: AutonomyLevel;
+    if (userDefault === "unrestricted" && !readOnly) {
+      autonomy = "unrestricted";
+    } else {
+      autonomy = parent.autonomy;
+      if (input.autonomy) autonomy = minAutonomy(autonomy, input.autonomy);
+      if (presetCap) autonomy = minAutonomy(autonomy, presetCap);
+    }
 
     const worktree = input.worktree ?? "none";
     const delegationId = randomUUID();
