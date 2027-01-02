@@ -19,6 +19,7 @@ import { Id, Timestamp } from "./common";
 import { Artifact } from "./entities/artifact";
 import { Automation, AutomationRun } from "./entities/automation";
 import { InboxItem } from "./entities/inbox";
+import { PathClaim, PathClaimEvent } from "./path-claim";
 import { Project } from "./entities/project";
 import { Session } from "./entities/session";
 import { FACTORY_EVENT_PAYLOADS } from "./factory-api";
@@ -187,6 +188,8 @@ export const EventEnvelope = z.discriminatedUnion("type", [
   ),
   /** The goal could not be verified (no usable verdict, or a data-policy refusal) (#85). */
   globalEvent("goal.failed", z.object({ sessionId: Id, goal: SessionGoal, reason: z.string() })),
+  /** A path claim held by a session on project paths. */
+  globalEvent("path.claim", PathClaimEvent),
   /**
    * A remote agent token took a state-changing action (#176): an approval or question
    * resolved, a message sent. `actor` is the token's label; the inbox item's own

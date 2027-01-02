@@ -20,6 +20,7 @@ export * from "./browser-api";
 export * from "./chat-bridge";
 export * from "./checks";
 export * from "./common";
+export * from "./path-claim";
 export * from "./content-security";
 export * from "./control";
 export * from "./decisions";

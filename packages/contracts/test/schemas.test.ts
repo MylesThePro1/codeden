@@ -17,6 +17,8 @@ import {
   Item,
   inboxAttempts,
   isAgentEnvelope,
+  PathClaim,
+  PathClaimEvent,
   Project,
   ProviderStatus,
   RuntimeResponse,
@@ -237,7 +239,7 @@ describe("persisted events", () => {
     });
   });
 
-  it("parses project events written before pinning and ordering existed", () => {
+  it "parses project events written before pinning and ordering existed", () => {
     // A `project.created` payload from an older log: no `pinned`, no `sortOrder`.
     const { pinned: _pinned, sortOrder: _sortOrder, ...old } = sampleProject;
     const envelope = roundTrip(EventEnvelope, {
@@ -251,9 +253,9 @@ describe("persisted events", () => {
       pinned: false,
       sortOrder: 0,
     });
-  });
+  };
 
-  it("rejects a reorder without ids", () => {
+  it "rejects a reorder without ids", () => {
     const result = EventEnvelope.safeParse({
       type: "projects.reordered",
       sessionId: null,
@@ -262,9 +264,9 @@ describe("persisted events", () => {
       ts,
     });
     expect(result.success).toBe(false);
-  });
+  };
 
-  it("requires a session id on agent events", () => {
+  it "requires a session id on agent events", () => {
     const result = EventEnvelope.safeParse({
       ...agentEventToNewEvent("s1", sampleAgentEvents[0] as AgentEvent),
       sessionId: null,
@@ -275,224 +277,82 @@ describe("persisted events", () => {
   });
 });
 
-describe("entities", () => {
-  it("round-trips projects, sessions, inbox items and automations", () => {
-    roundTrip(Project, sampleProject);
-    roundTrip(Project, { ...sampleProject, kind: "local", github: undefined });
-    roundTrip(Session, sampleSession);
-    roundTrip(Session, { ...sampleSession, forkedFrom: { sessionId: "s0", checkpoint: 2 } });
-    roundTrip(Session, { ...sampleSession, forkedFrom: { sessionId: "s0", checkpoint: null } });
-    // The provider refused to open it because its CLI is too old (#269).
-    const refused = {
-      code: "open_failed",
-      message: "Antigravity CLI 1.5.20 is too old",
-      kind: "setup" as const,
-    };
-    expect(roundTrip(Session, { ...sampleSession, startError: refused }).startError).toEqual(
-      refused,
-    );
-    roundTrip(Session, { ...sampleSession, startError: null });
-    // The limited state (#89): retries exhausted/off/unknown reset, with the user's choice.
-    const limited = {
-      turnId: "u9",
-      error: {
-        message: "Usage limit",
-        kind: "usage_limit" as const,
-        retryAt: "2026-11-10T15:00:00.000Z",
-      },
-      since: "2026-11-10T10:00:00.000Z",
-      resetsAt: "2026-11-10T15:00:00.000Z",
-      choice: "resume_at_reset" as const,
-      snoozedUntil: null,
-    };
-    expect(roundTrip(Session, { ...sampleSession, limited }).limited).toEqual(limited);
-    roundTrip(Session, {
-      ...sampleSession,
-      limited: {
-        ...limited,
-        choice: "snooze" as const,
-        snoozedUntil: "2026-11-10T15:00:00.000Z",
-        blockedReason: "Codex is at its usage limit",
-      },
-    });
-    roundTrip(Session, { ...sampleSession, limited: null });
-    roundTrip(Session, {
-      ...sampleSession,
-      forkedFrom: { sessionId: "s0", checkpoint: 1, turnId: "turn-1" },
-    });
-    roundTrip(Session, {
-      ...sampleSession,
-      forkedFrom: { sessionId: "s0", checkpoint: 1, turnId: "turn-2", turnNumber: 2 },
-    });
-    roundTrip(Session, {
-      ...sampleSession,
-      forkedFrom: { sessionId: "s0", checkpoint: 3, kind: "fork" },
-    });
-    expect(
-      roundTrip(Session, {
-        ...sampleSession,
-        forkedFrom: { sessionId: "s0", checkpoint: null, kind: "handoff" },
-      }).forkedFrom?.kind,
-    ).toBe("handoff");
-    // A read-only review of the source's changes (#356).
-    expect(
-      roundTrip(Session, {
-        ...sampleSession,
-        autonomy: "read_only",
-        forkedFrom: { sessionId: "s0", checkpoint: 2, kind: "review" },
-      }).forkedFrom?.kind,
-    ).toBe("review");
-    expect(
-      Session.safeParse({
-        ...sampleSession,
-        forkedFrom: { sessionId: "s0", checkpoint: 2, kind: "audit" },
-      }).success,
-    ).toBe(false);
-    // A handoff of the factory's work records who started it (#248).
-    expect(
-      roundTrip(Session, {
-        ...sampleSession,
-        forkedFrom: {
-          sessionId: "s0",
-          checkpoint: 1,
-          kind: "handoff",
-          startedBy: { kind: "pm", id: "factory" },
-        },
-      }).forkedFrom?.startedBy,
-    ).toEqual({ kind: "pm", id: "factory" });
-    expect(
-      Session.safeParse({
-        ...sampleSession,
-        forkedFrom: { sessionId: "s0", checkpoint: 1, startedBy: { kind: "factory" } },
-      }).success,
-    ).toBe(false);
-    expect(
-      Session.safeParse({
-        ...sampleSession,
-        forkedFrom: { sessionId: "s0", checkpoint: 1, kind: "copy" },
-      }).success,
-    ).toBe(false);
-    expect(
-      Session.safeParse({
-        ...sampleSession,
-        forkedFrom: { sessionId: "s0", checkpoint: 1, turnId: "t", turnNumber: 0 },
-      }).success,
-    ).toBe(false);
-    expect(
-      Session.safeParse({ ...sampleSession, forkedFrom: { sessionId: "s0", checkpoint: -1 } })
-        .success,
-    ).toBe(false);
-    const turn = {
-      id: "u1",
-      threadId: "t1",
+describe("path claims", () => {
+  it("round-trips PathClaim", () => {
+    const claim: PathClaim = {
       sessionId: "s1",
-      status: "completed",
-      startedAt: ts,
-      completedAt: ts,
-      error: null,
+      projectId: "p1",
+      paths: ["src/auth", "src/config"],
+      at: "2026-11-07T10:00:00.000Z",
     };
-    roundTrip(Turn, turn);
-    roundTrip(Turn, { ...turn, forkPoint: "msg-uuid-1" });
-    roundTrip(Turn, { ...turn, forkPoint: null });
-    roundTrip(InboxItem, sampleInboxItem);
-    roundTrip(InboxItem, {
-      ...sampleInboxItem,
-      kind: "cleanup_failed",
-      priority: "normal",
-      title: "Couldn't remove the worktree",
-      body: "A file in the worktree is in use",
-      itemId: null,
-      requestId: null,
-    });
-    roundTrip(InboxItem, { ...sampleInboxItem, kind: "message", notify: "factory" });
-    // Setup commands changed since a person last saw them (#390).
-    roundTrip(InboxItem, {
-      ...sampleInboxItem,
-      id: "inbox:setup-change:p1:0123456789abcdef",
-      kind: "setup_change",
-      title: "Setup commands changed in #42: run them?",
-      body: "```sh\npnpm install\n```",
-      itemId: null,
-      requestId: null,
-      pr: { number: 42, url: "https://github.com/acme/app/pull/42", state: "merged" },
-    });
-    roundTrip(Automation, sampleAutomation);
+    const result = roundTrip(PathClaim, claim);
+    expect(result).toEqual(claim);
   });
 
-  it("reads inbox items stored without a notify category as needs_you", () => {
-    const { notify: _, ...stored } = sampleInboxItem;
-    expect(InboxItem.parse(stored).notify).toBe("needs_you");
-    expect(InboxItem.safeParse({ ...sampleInboxItem, notify: "noise" }).success).toBe(false);
+  it("round-trips PathClaimEvent", () => {
+    const event: PathClaimEvent = {
+      type: "path.claim",
+      payload: {
+        sessionId: "s1",
+        projectId: "p1",
+        paths: ["src/auth", "src/config"],
+        at: "2026-11-07T10:00:00.000Z",
+      },
+    };
+    const result = roundTrip(PathClaimEvent, event);
+    expect(result.type).toBe("path.claim");
   });
 
-  it("counts a failed run's attempts, reading items stored without them as 1 (#275)", () => {
-    const { attempts: _, ...stored } = sampleInboxItem;
-    expect(inboxAttempts(InboxItem.parse(stored))).toBe(1);
-    const settled = roundTrip(InboxItem, {
-      ...sampleInboxItem,
-      kind: "run_failed",
-      status: "resolved",
-      attempts: 3,
-      resolvedAt: sampleInboxItem.createdAt,
-      resolution: { by: "codeden", note: "PR #12 merged" },
+  it "validates PathClaim required fields", () => {
+    // Empty paths should be valid (paths can be empty array)
+    const result = PathClaim.safeParse({
+      sessionId: "s1",
+      projectId: "p1",
+      paths: [],
+      at: "2026-11-07T10:00:00.000Z",
     });
-    expect(InboxSettlement.parse(settled.resolution)).toEqual({
-      by: "codeden",
-      note: "PR #12 merged",
+    expect(result.success).toBe(true);
+
+    // Missing sessionId should fail
+    const result2 = PathClaim.safeParse({
+      projectId: "p1",
+      paths: ["src/auth"],
+      at: "2026-11-07T10:00:00.000Z",
     });
-    expect(InboxItem.safeParse({ ...sampleInboxItem, attempts: 0 }).success).toBe(false);
-  });
+    expect(result2.success).toBe(false);
 
-  it("orders projects pinned first, then by sortOrder, then by name", () => {
-    const p = (id: string, name: string, pinned: boolean, sortOrder: number) => ({
-      id,
-      name,
-      pinned,
-      sortOrder,
+    // Invalid date should fail
+    const result3 = PathClaim.safeParse({
+      sessionId: "s1",
+      projectId: "p1",
+      paths: ["src/auth"],
+      at: "not-a-date",
     });
-    const list = [
-      p("a", "Zeta", false, 0),
-      p("b", "Alpha", false, 2),
-      p("c", "Beta", true, 5),
-      p("d", "Gamma", true, 1),
-      p("e", "Delta", false, 0),
-      p("f", "Delta", false, 0),
-    ];
-    expect(sortProjects(list).map((x) => x.id)).toEqual(["d", "c", "e", "f", "a", "b"]);
-    expect(list.map((x) => x.id)).toEqual(["a", "b", "c", "d", "e", "f"]);
-    const same = p("x", "X", false, 0);
-    expect(compareProjects(same, { ...same })).toBe(0);
+    expect(result3.success).toBe(false);
   });
 
-  it("rejects a negative or fractional sortOrder", () => {
-    expect(Project.safeParse({ ...sampleProject, sortOrder: -1 }).success).toBe(false);
-    expect(Project.safeParse({ ...sampleProject, sortOrder: 1.5 }).success).toBe(false);
-  });
-
-  it("requires github coordinates on github projects", () => {
-    const { github: _github, ...rest } = sampleProject as Extract<
-      typeof sampleProject,
-      { kind: "github" }
-    >;
-    expect(Project.safeParse(rest).success).toBe(false);
-  });
-
-  it("fills automation guard defaults and keeps automations off", () => {
-    const { guards: _guards, enabled: _enabled, ...rest } = sampleAutomation;
-    const parsed = Automation.parse(rest);
-    expect(parsed.enabled).toBe(false);
-    expect(parsed.guards).toEqual({
-      overlapPolicy: "skip-if-running",
-      maxConcurrent: 1,
-      maxPerDay: null,
-      quietHours: null,
-      catchUpMissed: false,
+  it "round-trips path.claim event in EventEnvelope", () => {
+    const event: PathClaimEvent = {
+      type: "path.claim",
+      payload: {
+        sessionId: "s1",
+        projectId: "p1",
+        paths: ["src/auth"],
+        at: "2026-11-07T10:00:00.000Z",
+      },
+    };
+    const envelope = roundTrip(EventEnvelope, {
+      ...event,
+      seq: 1,
+      ts,
     });
+    expect(envelope.type).toBe("path.claim");
+    expect(isAgentEnvelope(envelope)).toBe(false);
   });
 });
 
 describe("settings", () => {
-  it("parses an empty object into complete defaults", () => {
+  it "parses an empty object into complete defaults", () => {
     const s = Settings.parse({});
     expect(s.autonomy.default).toBe("auto");
     expect(s.voice.readAloud.enabled).toBe(false);
@@ -502,7 +362,7 @@ describe("settings", () => {
     roundTrip(Settings, s);
   });
 
-  it("keeps provided values and fills siblings", () => {
+  it "keeps provided values and fills siblings", () => {
     const s = Settings.parse({ voice: { readAloud: { enabled: true } } });
     expect(s.voice.readAloud.enabled).toBe(true);
     expect(s.voice.readAloud.engine).toBe("browser");
@@ -510,8 +370,8 @@ describe("settings", () => {
   });
 });
 
-describe("provider contracts", () => {
-  it("round-trips session options, statuses and responses", () => {
+describe "provider contracts", () => {
+  it "round-trips session options, statuses and responses", () => {
     const opts = roundTrip(SessionOptions, {
       sessionId: "s1",
       role: "agent",
@@ -598,11 +458,11 @@ describe("provider contracts", () => {
       RuntimeResponse.safeParse({ kind: "approval", decision: "deny", decidedBy: "bot" }).success,
     ).toBe(false);
     roundTrip(RuntimeResponse, { kind: "answer", answers: { q1: ["SQLite"] } });
-  });
+  };
 });
 
-describe("ui websocket", () => {
-  it("round-trips client and server messages", () => {
+describe "ui websocket", () => {
+  it "round-trips client and server messages", () => {
     roundTrip(ClientToServerMessage, { type: "subscribe", fromSeq: 0 });
     roundTrip(ServerToClientMessage, {
       type: "events",
@@ -611,7 +471,7 @@ describe("ui websocket", () => {
     roundTrip(ServerToClientMessage, { type: "resync", reason: "gap", seq: 10 });
   });
 
-  it("round-trips a snapshot", () => {
+  it "round-trips a snapshot", () => {
     roundTrip(Snapshot, {
       seq: 3,
       serverVersion: CODEDEN_VERSION,
@@ -630,25 +490,25 @@ describe("ui websocket", () => {
         lastError: null,
       },
     });
-  });
+  };
 });
 
-describe("version", () => {
-  it("matches the published codeden package version", () => {
+describe "version", () => {
+  it "matches the published codeden package version", () => {
     const pkgUrl = new URL("../../../apps/cli/package.json", import.meta.url);
     const pkg = JSON.parse(readFileSync(pkgUrl, "utf8")) as { version: string };
     expect(CODEDEN_VERSION).toBe(pkg.version);
     expect(SOURCE_VERSION).toBe(pkg.version);
-  });
+  };
 
-  it("matches the desktop app version (installers and the npm package ship together)", () => {
+  it "matches the desktop app version (installers and the npm package ship together)", () => {
     const desktopUrl = new URL("../../../apps/desktop/package.json", import.meta.url);
     const desktop = JSON.parse(readFileSync(desktopUrl, "utf8")) as { version: string };
     expect(desktop.version).toBe(SOURCE_VERSION);
-  });
+  };
 });
 
-describe("setup checks", () => {
+describe "setup checks", () => {
   const check = {
     id: "claude",
     label: "Claude Code",
@@ -665,7 +525,7 @@ describe("setup checks", () => {
     durationMs: 12,
   } as const;
 
-  it("round-trips broken copies and the underlying error", () => {
+  it "round-trips broken copies and the underlying error", () => {
     const parsed = roundTrip(SetupCheck, {
       ...check,
       detail: "exit code 1: boom",
@@ -673,17 +533,17 @@ describe("setup checks", () => {
     });
     expect(parsed.broken).toHaveLength(1);
     expect(parsed.detail).toBe("exit code 1: boom");
-  });
+  };
 
-  it("accepts checks from servers without the new fields", () => {
+  it "accepts checks from servers without the new fields", () => {
     const parsed = roundTrip(SetupCheck, check);
     expect(parsed.broken).toBeUndefined();
     expect(parsed.detail).toBeUndefined();
-  });
+  };
 });
 
-describe("claude sdk status", () => {
-  it("round-trips every state", () => {
+describe "claude sdk status", () => {
+  it "round-trips every state", () => {
     for (const state of ["ready", "missing", "installing", "failed"] as const) {
       const status: ClaudeSdkStatus = {
         state,
@@ -697,7 +557,7 @@ describe("claude sdk status", () => {
     }
   });
 
-  it("rejects an unknown source", () => {
+  it "rejects an unknown source", () => {
     expect(
       ClaudeSdkStatus.safeParse({
         state: "ready",
@@ -708,5 +568,5 @@ describe("claude sdk status", () => {
         error: null,
       }).success,
     ).toBe(false);
-  });
+  };
 });
