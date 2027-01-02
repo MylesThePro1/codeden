@@ -83,6 +83,24 @@ const UNKNOWN = "Runs a command that is only known when it runs";
  * earlier ordinary risk (`cat .env; …`) can't hide them.
  */
 export function classifyCommand(command: string, given: RiskContext): RiskAssessment {
+  // Check for whole-disk searches that should be refused regardless of autonomy level.
+  // Commands like `find /` search the entire filesystem and pose a risk on a single-user machine.
+  const wholeDiskMatch = isWholeDiskSearch(command);
+  if (wholeDiskMatch) {
+    return risky("other", `Whole-disk search refused: ${wholeDiskMatch[0]}`);
+  }
+
+  // Check for heavy build/test commands that should respect build lane limits.
+  // When all build lanes are taken, these commands will ask instead of running freely,
+  // preventing thrashing on machines at 100% CPU.
+  const heavyBuildMatch = isHeavyBuildCommand(command);
+  if (heavyBuildMatch) {
+    // Mark as risky so the permission hook can check build lane availability.
+    // The actual lane check happens in the provider's policy hook.
+    // Returning risky ensures the command goes through the approval process.
+    return risky("other", `Heavy build/test command detected: ${heavyBuildMatch[0]}`);
+  }
+
   // `CDPATH` sends a `cd` to a relative folder anywhere it lists, and `GIT_DIR`, `GIT_WORK_TREE`
   // or another `PATH` a `cd` to the repository's top folder elsewhere (#614). A function or an
   // alias may make `pwd`, `Get-Location` or `git` print any folder (#663).
@@ -399,4 +417,71 @@ function classifyActions(
     all.push(external);
   }
   return mostSevere(all);
+}
+
+/**
+ * Heavy build/test command patterns that should respect build lane limits.
+ * When all build lanes are taken, these commands ask instead of running freely.
+ */
+const HEAVY_BUILD_PATTERNS = [
+  // Bash/PowerShell build commands
+  /^\s*(make|cmake|meson|waf|scons)\b/i,
+  // npm/yarn/pnpm build
+  /^\s*(npm|yarn|pnpm)\s+run\s+build/i,
+  /^\s*(npm|yarn|pnpm)\s+run\s+build-dev/i,
+  // Maven/Gradle build
+  /^\s*mvn\s+compile/i,
+  /^\s*gradlew\s+build/i,
+  /^\s*gradle\s+build/i,
+  // Go build
+  /^\s*go\s+build/i,
+  /^\s*go\s+install/i,
+  // Rust build
+  /^\s*cargo\s+build/i,
+  /^\s*cargo\s+install/i,
+  // .NET build
+  /^\s*dotnet\s+build/i,
+  /^\s*dotnet\s+publish/i,
+  // Java build (ant)
+  /^\s*ant\s+build/i,
+  // General build patterns
+  /^\s*build\b/i,
+  /^\s*test\b/i,
+  /^\s*clean\b/i,
+];
+
+/** Patterns that indicate whole-disk or wide searches that should be refused. */
+const WHOLE_DISK_PATTERNS = [
+  // find / searches the entire filesystem
+  /^\s*find\s+\/(\s|$)/i,
+  // find -xdev limits to current filesystem
+  /^\s*find\s+-xdev\s*.*(\/|$)/i,
+  // df -h shows disk usage
+  /^\s*df\s+-h(\s|$)/i,
+  // du shows directory size
+  /^\s*du\s+-sh(\s|$)/i,
+];
+
+/**
+ * Check if a command is a heavy build/test command that should respect build lanes.
+ * Returns the pattern match if found, null otherwise.
+ */
+function isHeavyBuildCommand(command: string): RegExpMatchArray | null {
+  for (const pattern of HEAVY_BUILD_PATTERNS) {
+    const match = command.match(pattern);
+    if (match) return match;
+  }
+  return null;
+}
+
+/**
+ * Check if a command is a whole-disk or wide search that should be refused.
+ * Returns the pattern match if found, null otherwise.
+ */
+function isWholeDiskSearch(command: string): RegExpMatchArray | null {
+  for (const pattern of WHOLE_DISK_PATTERNS) {
+    const match = command.match(pattern);
+    if (match) return match;
+  }
+  return null;
 }

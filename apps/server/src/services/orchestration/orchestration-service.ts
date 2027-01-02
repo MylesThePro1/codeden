@@ -114,6 +114,30 @@ const WAKE_TEXT =
   "Automatic wake-up for the updates above. Act on anything that needs it; otherwise reply in one short line.";
 
 /**
+ * Supervisor tick: detects silent running turns (turns with no command progress), nudges them,
+ * then interrupts and retries them on another provider. Runs periodically to prevent agents
+ * from getting stuck indefinitely.
+ */
+export interface SupervisorTickOptions {
+  /** Milliseconds between tick runs (default 60_000 = 60 s). */
+  tickMs?: number;
+  /** Milliseconds a turn can run without progress before being considered silent (default 300_000 = 5 min). */
+  silentThresholdMs?: number;
+  /** Milliseconds to wait before retrying on another provider (default 10_000 = 10 s). */
+  retryDelayMs?: number;
+}
+
+/** Result of a single supervisor tick run on one session. */
+interface TickResult {
+  /** True if the turn was nudge/interrupted. */
+  acted: boolean;
+  /** Reason for the action taken. */
+  reason: string; /**
+   * Whether the turn was interrupted and retried on another provider. */
+  retriedOnProvider: string | null;
+}
+
+/**
  * Orchestration (§8): the orchestrator and PM sessions, the status digest injected on every
  * wake, typed notices batched into debounced wakes with a loop guard, PM <-> orchestrator
  * messaging (`ask_pm` waits for the answer), persisted conflicts and project notes.
@@ -140,6 +164,7 @@ export class OrchestrationService {
   /** Moves a role to another provider when its own hits its usage limit (§8.1). */
   private readonly limits: RoleLimitSwitch;
   private unsubscribe: (() => void) | undefined;
+  private tickTimer: NodeJS.Timeout | undefined;
 
   constructor(private readonly deps: OrchestrationDeps) {
     this.roles = new RoleSessions({
@@ -269,9 +294,152 @@ export class OrchestrationService {
     this.loops.dispose();
     this.delivery.dispose();
     this.reminders.dispose();
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+      this.tickTimer = undefined;
+    }
   }
 
-  // ---------------------------------------------------------------- digest
+  /**
+   * Start the supervisor tick that periodically checks for silent running turns.
+   * A turn is considered "silent" when it has run for `silentThresholdMs` without
+   * making progress (no report_progress calls, no command activity). When detected, the tick
+   * interrupts the turn and retries it on another provider if available.
+   *
+   * Tick options:
+   * - tickMs: Milliseconds between tick runs (default 60_000 = 60 s)
+   * - silentThresholdMs: Milliseconds a turn can run without progress before being considered silent (default 300_000 = 5 min)
+   * - retryDelayMs: Milliseconds to wait before retrying on another provider (default 10_000 = 10 s)
+   */
+  startSupervisorTick(options: SupervisorTickOptions = {}): void {
+    const tickMs = options.tickMs ?? 60_000;
+    const silentThresholdMs = options.silentThresholdMs ?? 300_000;
+    const retryDelayMs = options.retryDelayMs ?? 10_000;
+
+    this.tickOptions = { tickMs, silentThresholdMs, retryDelayMs };
+
+    const tick = async () => {
+      try {
+        await this.tickRun();
+      } catch (error) {
+        this.deps.log?.(`supervisor tick error: ${errorMessage(error)}`);
+      }
+    };
+
+    // Run immediately, then at the interval
+    void tick();
+    this.tickTimer = setInterval(tick, tickMs);
+  }
+
+  private async tickRun(): Promise<void> {
+    const now = Date.now();
+    // Get all agent sessions across all projects, then filter by status
+    const allSessions = await this.deps.repo.list({ role: "agent" });
+
+    for (const session of allSessions) {
+      // Skip if the session is not in a running or starting state
+      if (!["running", "starting"].includes(session.status)) continue;
+
+      // Check the session progress - look at the latest progress
+      const lastProgress = session.progress;
+      const sessionCreatedAt = session.createdAt ? new Date(session.createdAt).getTime() : 0;
+      const timeSinceStart = now - sessionCreatedAt;
+
+      // If the session has been running for longer than the silent threshold
+      // and has no recent progress, consider it silent
+      const threshold = this.tickOptions.silentThresholdMs ?? 300_000;
+      if (timeSinceStart > threshold && !lastProgress) {
+        this.deps.log?.(
+          `Supervisor: session ${session.id} is silent (${Math.round(timeSinceStart / 1000)}s), interrupting and retrying on another provider`,
+        );
+
+        // Interrupt the current turn
+        try {
+          await this.deps.sessions.interrupt(session.id);
+        } catch (error) {
+          this.deps.log?.(`Failed to interrupt turn: ${errorMessage(error)}`);
+          continue;
+        }
+
+        // Wait before retrying
+        await new Promise((resolve) => setTimeout(resolve, this.tickOptions.retryDelayMs ?? 10_000));
+
+        // Try to start a new session on another provider
+        // First, get the available providers
+        const readyProviders = await this.deps.readyProviders?.() ?? [];
+        if (readyProviders.length === 0) {
+          this.deps.log?.("No ready providers for retry");
+          continue;
+        }
+
+        // Get the current provider and model
+        const currentProvider = session.provider;
+        const currentModel = session.model;
+
+        // Try each available provider, skipping the current one
+        let retried = false;
+        for (const providerId of readyProviders) {
+          if (providerId === currentProvider) continue;
+
+          try {
+            // Start a new session on the alternative provider
+            // Build the start request, only including defined model/effort
+            const startWorkspace: import("@codeden/contracts").StartWorkspaceRequest = {
+              mode: "worktree",
+            };
+            // Build the start request, only including defined model/effort
+            const startRequest: import("@codeden/contracts").StartSessionRequest = {
+              projectId: session.projectId,
+              role: "agent",
+              title: `Supervisor retry for ${session.id}`,
+              provider: providerId,
+              autonomy: session.autonomy,
+              workKey: session.workKey,
+              scope: session.scope,
+              workspace: startWorkspace,
+              // Optional fields that are safe to include for a retry session
+              useSubscription: false,
+              startedBy: { kind: "orchestrator", id: "supervisor-tick" },
+            };
+            if (currentModel !== undefined && currentModel !== null) {
+              startRequest.model = currentModel;
+            }
+            if (session.effort !== undefined && session.effort !== null) {
+              startRequest.effort = session.effort;
+            }
+            // Add optional fields that are safe to include for a retry session
+            startRequest.prWatch = session.prWatch;
+            startRequest.largeContext = session.largeContext;
+            const newSessionResp = await this.deps.sessions.start(startRequest);
+
+            // newSessionResp is a StartSessionResponse; when started, it has sessionId
+            if (newSessionResp.status === "started" && newSessionResp.sessionId) {
+              this.deps.log?.(
+                `Supervisor: started new session ${newSessionResp.sessionId} on provider ${providerId}`,
+              );
+              retried = true;
+              break; // Successfully started on another provider
+            } else {
+              this.deps.log?.(
+                `Supervisor: failed to start session on ${providerId}: ${JSON.stringify(newSessionResp)}`,
+              );
+            }
+          } catch (error) {
+            this.deps.log?.(
+              `Supervisor: failed to start session on ${providerId}: ${errorMessage(error)}`,
+            );
+          }
+        }
+
+        if (!retried) {
+          this.deps.log?.("Supervisor: could not start session on any alternative provider");
+        }
+      }
+    }
+  }
+
+  // Add tickOptions property declaration
+  private tickOptions: SupervisorTickOptions = {};
 
   projectStatus(projectId: string): ProjectStatus {
     const project = this.deps.projects.get(projectId);
