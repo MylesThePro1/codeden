@@ -39,6 +39,8 @@ export interface NoticeLookup {
   turnKind?(sessionId: string, turnId: string): TurnKind | null | undefined;
   /** The MCP server whose form a transcript item is (an elicitation), if it is one. */
   mcpServer?(sessionId: string, itemId: string): string | undefined;
+  /** The PR the session shows was opened long before `at` (`isOldNews`). Absent: it wasn't. */
+  oldPr?(session: Session, at: string): boolean;
 }
 
 /** {@link NoticeLookup.mcpServer} over the session transcripts. */
@@ -190,7 +192,7 @@ export function deriveNotices(events: RawEventEnvelope[], lookup: NoticeLookup):
       )
         continue;
       out.push({
-        wake: wakesPm(session),
+        wake: wakesPm(session) && !lookup.oldPr?.(session, e.ts),
         notice: {
           id: prOpenedNoticeId(session.projectId, session.pr.number),
           type: "pr.opened",

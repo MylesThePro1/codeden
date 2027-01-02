@@ -24,6 +24,9 @@ CodeDen polls instead of using webhooks (a local app can't receive them):
 
 Sync produces events that the rest of CodeDen reacts to: `issue.opened`, `issue.labeled`, `issue.commented`, `issue.updated`, `pr.opened`, `pr.updated`, `pr.review_requested`, `pr.checks_passed`, `pr.checks_failed`, `pr.merged`, `pr.closed` and `review.submitted`. They feed [notices](orchestration.md#notices), [automation triggers](automations.md#triggers) and the [factory loop](software-factory.md). The very first import is silent, so connecting an existing repository doesn't flood your PM.
 
+- **A pull request an agent opens itself** (`gh pr create`, from any branch) is linked to its session too: it shows up in your inbox and on the session like one opened with `create_pull_request`. Only PRs in the project's own repository are linked, not those an agent opens on a fork or another repository.
+- **A session with several pull requests** gets an inbox item for each, and is marked done when none is open any more and one has merged. If the session works on an issue, that has to be one from its own branch or one that names the issue ("Fixes #12"), so a side fix doesn't end it.
+
 ## Where you see it
 
 - **Project → GitHub tab:** open issues and pull requests with their checks and review state.
@@ -43,7 +46,7 @@ Every session records its issue, branch, PR and commits.
 
 - **Branches** are `codeden/<slug>-<id>` by default, on a fresh worktree under `~/.codeden/wt/`.
 - **Pull requests** are opened by the agent with `create_pull_request`. In a session you started, the agent opens one when you ask: type it, or click **Open PR** in the git bar or the panel's **GitHub** tab. Sessions a PM, automation or the factory started open theirs when the work is done. `create_pull_request` refuses to run with uncommitted changes unless the agent passes a commit message, pushes the session branch, then creates the PR (or updates the open one for that branch). The body gets `Fixes #<issue>` when the session has an issue, plus a footer naming the CodeDen session.
-- **A PR belongs** to the session that opened it, or to the session whose branch is its head.
+- **A PR belongs** to the session that opened it, to the session whose branch is its head, or to the session whose own command opened it.
 - **Comments** CodeDen posts carry a hidden `<!-- codeden -->` marker (they're posted with your token). It's stripped again when comments are shown to agents or in the UI, and those comments never trigger automations.
 
 ## Reviewing and merging
@@ -52,7 +55,7 @@ When a session's PR is open, out of draft and its checks have passed (or it has 
 
 When a session's PR is merged, CodeDen:
 
-1. stops the session's provider if it's idle and marks the session **completed**;
+1. stops the session's provider and marks the session **completed**, unless it's still working, has queued messages or has another PR open;
 2. comments "Resolved by #N" on the linked issues.
 
 In **Manual** and **Assisted** projects, nothing is ever merged without you. Automatic merges only happen in the experimental [factory modes](software-factory.md) with auto-merge turned on, only for work from trusted authors, and only after every merge check passes.

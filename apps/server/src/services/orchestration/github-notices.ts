@@ -6,6 +6,7 @@ import type {
   RawEventEnvelope,
   Session,
 } from "@codeden/contracts";
+import { linkedLate } from "../github/pr-origin";
 import { isTrustedReviewEvent, type TrustedAuthors } from "../github/review-trust";
 import { type DerivedNotice, prOpenedNoticeId, wakesPm } from "./notices";
 
@@ -36,7 +37,7 @@ function failedChecks(pr: GithubPr): string[] {
  * Typed PM notices for GitHub sync events. A PR owned by a CodeDen session wakes the PM the way
  * that session's own notices do (`wakesPm`); for other PRs, opened PRs and reviews wake the PM
  * while check results and merges only show up in its next digest. New issues always wake it,
- * so it can triage them. Ids derive from the event source, so a repeated sync adds nothing.
+ * so it can triage them. A PR linked long after its session opened it (`linkedLate`) wakes nobody. Ids derive from the event source, so a repeated sync adds nothing.
  * A review from someone without write access (neither the account it was read with nor one of
  * the project's `trustedAuthors`) carries no body and doesn't wake the PM: on a public
  * repository anyone can review.
@@ -47,6 +48,7 @@ export function deriveGithubNotices(
   trustedAuthors?: TrustedAuthors,
 ): DerivedNotice[] {
   const out: DerivedNotice[] = [];
+  const late = linkedLate(events, session);
   for (const e of events) {
     if (!GITHUB_NOTICE_EVENTS.has(e.type)) continue;
     if (e.type === "issue.opened") {
@@ -75,7 +77,7 @@ export function deriveGithubNotices(
       viewer?: string | null;
     };
     const owner = pr.sessionId ? session(pr.sessionId) : undefined;
-    const ownerWakes = owner ? wakesPm(owner) : null;
+    const ownerWakes = owner ? wakesPm(owner) && !late.has(pr.id) : null;
     const common = { projectId: pr.projectId, target: "pm" as const, sessionId: pr.sessionId };
     const head = pr.headSha ?? pr.updatedAt;
     switch (e.type) {

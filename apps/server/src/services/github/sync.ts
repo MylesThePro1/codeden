@@ -12,7 +12,7 @@ import { errorMessage } from "../errors";
 import { type GithubClient, GithubNotConnectedError, GithubRateLimitError } from "./client";
 import { diffIssue, diffPr, type RestIssue, toGithubIssue } from "./diff";
 import { type ForgeSource, forgeFor } from "./forge";
-import { type GqlPullRequest, toGithubPr } from "./graphql";
+import { type FetchedPr, toGithubPr } from "./graphql";
 import { BODY_LIMIT, fillNewComments, unapplied } from "./issues";
 import {
   ACTIVE_INTERVAL_MS,
@@ -26,6 +26,7 @@ import {
   STAGGER_WINDOW_MS,
   SYNC_TICK_MS,
 } from "./pacing";
+import { openingSession, PrLookups } from "./pr-origin";
 import { branchesOf, type SessionLink, sessionLinks, sessionOfPr } from "./session-links";
 import type { GithubStore, SyncState } from "./store";
 
@@ -95,6 +96,7 @@ export class GithubSync {
   private timer: NodeJS.Timeout | undefined;
   private readonly schedules = new Map<string, Schedule>();
   private readonly running = new Map<string, Promise<void>>();
+  private readonly lookups = new PrLookups(() => this.now());
 
   constructor(private readonly deps: GithubSyncDeps) {}
 
@@ -277,7 +279,7 @@ export class GithubSync {
       listed.filter((i) => i.pull_request).map((i) => i.number),
     );
     const links = sessionLinks(this.deps.db, projectId);
-    const prs = prNodes.map(({ node }) => this.prOf(projectId, node, undefined, links));
+    const prs = prNodes.map((fetched) => this.prOf(projectId, fetched, undefined, links));
     // The import itself is silent, but a PR that already belongs to a session (one started
     // on its head branch before the import) gets a `pr.updated`, so the session's PR link
     // and its review inbox item follow as they would for a PR opened later.
@@ -293,6 +295,7 @@ export class GithubSync {
       { type: "github.synced", sessionId: null, payload: { projectId, issues, prs } },
       ...linked,
     ]);
+    this.lookups.take(prNodes);
     state.since = maxUpdated(listed, state.since);
     // On GitHub's clock when possible: items created after this are new, not imported.
     state.baselineAt = state.since ?? new Date(this.now()).toISOString();
@@ -357,8 +360,10 @@ export class GithubSync {
     for (const pr of open) {
       if (changedPrs.has(pr.number)) continue; // the listing changed it: always refresh
       const unsettled = pr.checks.state === "pending" || pr.mergeable === "unknown";
-      // An unlinked PR whose head branch a session now works on is linked on this poll.
-      const linkable = pr.sessionId === null && sessionBranches.has(pr.headBranch);
+      // An unlinked PR whose head branch a session now works on is linked on this poll, and so is
+      // one whose opening command is found.
+      const linkable =
+        pr.sessionId === null && (sessionBranches.has(pr.headBranch) || this.lookups.due(pr));
       const session = pr.sessionId ? sessions.get(pr.sessionId) : undefined;
       const tier: PrRefreshTier = linkable
         ? "linkable"
@@ -373,14 +378,15 @@ export class GithubSync {
             : "unlinked";
       if (refreshDue(projectId, tier, tick, pace)) refresh.add(pr.number);
     }
+    let fetched: FetchedPr[] = [];
     if (refresh.size > 0) {
-      const fetched = await forge.pullRequests(repo, [...refresh]);
+      fetched = await forge.pullRequests(repo, [...refresh]);
       // Read again: sessions may have started while the pull requests were fetched.
       const links = sessionLinks(this.deps.db, projectId);
-      for (const { node, viewer } of fetched) {
-        const prev = this.deps.store.pr(projectId, node.number);
-        const next = this.prOf(projectId, node, prev, links);
-        events.push(...diffPr(prev, next, { importedBefore: state.baselineAt, viewer }));
+      for (const pr of fetched) {
+        const prev = this.deps.store.pr(projectId, pr.node.number);
+        const next = this.prOf(projectId, pr, prev, links);
+        events.push(...diffPr(prev, next, { importedBefore: state.baselineAt, viewer: pr.viewer }));
       }
     }
     // Under quota pressure the comment bodies are shed first: as on a fill error, the event
@@ -399,6 +405,8 @@ export class GithubSync {
     // No await between the check and the append: a repository change can't slip in between.
     if (stale()) return;
     if (fresh.length > 0) this.deps.events.append(fresh);
+    // Counted once stored, so a poll that fails halfway looks again.
+    this.lookups.take(fetched);
     // A fill failure is counted and surfaced, never swallowed: the degraded events above
     // are already applied, but a rate limit found while filling must still arm the pause
     // (and keep this poll from counting as fully successful), and any other failure is
@@ -417,14 +425,21 @@ export class GithubSync {
     return GithubIssue.parse(issue);
   }
 
-  /** Map a PR and link it to its session: kept from before, or the session on its branch. */
+  /**
+   * Map a PR and link it to its session: kept from before, the session on its branch, or the one
+   * whose command opened it (`openingSession`, looked up a few times at most).
+   */
   private prOf(
     projectId: string,
-    node: GqlPullRequest,
+    fetched: FetchedPr,
     prev: GithubPr | undefined,
     links: readonly SessionLink[],
   ): GithubPr {
-    const sessionId = prev?.sessionId || sessionOfPr(links, node.headRefName, node.number);
+    const { node } = fetched;
+    let sessionId = prev?.sessionId || sessionOfPr(links, node.headRefName, node.number);
+    if (!sessionId && this.lookups.due(node)) {
+      sessionId = openingSession(this.deps.store, projectId, fetched);
+    }
     return GithubPr.parse(toGithubPr(projectId, node, sessionId));
   }
 

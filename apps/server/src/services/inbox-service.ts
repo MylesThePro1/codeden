@@ -96,9 +96,12 @@ export class InboxService {
     return row ? rowToInbox(row) : undefined;
   }
 
-  /** Create an item, or replace the one with the same id. */
-  put(item: InboxItem): InboxItem {
-    const type = this.find(item.id) ? "inbox.updated" : "inbox.created";
+  /**
+   * Create an item, or replace the one with the same id. Only `inbox.created` notifies (toasts,
+   * the desktop, the phone), so a `quiet` item lands in the inbox and nothing more.
+   */
+  put(item: InboxItem, opts: { quiet?: boolean } = {}): InboxItem {
+    const type = opts.quiet || this.find(item.id) ? "inbox.updated" : "inbox.created";
     this.store.append([{ type, sessionId: item.sessionId, payload: { item } }]);
     return item;
   }

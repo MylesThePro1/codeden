@@ -18,7 +18,7 @@ fragment PrFields on PullRequest {
   number title url state isDraft merged mergedAt closedAt createdAt updatedAt body
   headRefName baseRefName headRefOid mergeable reviewDecision
   author { login }
-  closingIssuesReferences(first: 10) { nodes { number } }
+  closingIssuesReferences(first: 10) { nodes { number url } }
   commits(last: 50) { nodes { commit { oid messageHeadline } } }
   head: commits(last: 1) {
     nodes { commit { statusCheckRollup { state contexts(first: 100) { nodes {
@@ -76,7 +76,7 @@ export interface GqlPullRequest {
   mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   reviewDecision: "APPROVED" | "CHANGES_REQUESTED" | "REVIEW_REQUIRED" | null;
   author: { login: string } | null;
-  closingIssuesReferences: { nodes: Array<{ number: number } | null> } | null;
+  closingIssuesReferences: { nodes: Array<{ number: number; url?: string } | null> } | null;
   commits: { nodes: Array<{ commit: { oid: string; messageHeadline: string } } | null> };
   head: {
     nodes: Array<{
@@ -241,6 +241,12 @@ export function closingIssueNumbers(body: string): number[] {
   return [...out];
 }
 
+/** Whether two issue or PR addresses are in the same repository. */
+export function sameRepo(a: string, b: string): boolean {
+  const repo = (url: string) => url.toLowerCase().replace(/\/(issues|pulls?)\/\d+$/, "");
+  return repo(a) === repo(b);
+}
+
 /** Logins and team slugs a PR's review is requested from, sorted and de-duplicated. */
 function requestedReviewers(node: GqlPullRequest): string[] {
   const out = new Set<string>();
@@ -266,7 +272,10 @@ export function toGithubPr(
         ? "draft"
         : "open";
   const linked = new Set<number>(closingIssueNumbers(node.body ?? ""));
-  for (const ref of node.closingIssuesReferences?.nodes ?? []) if (ref) linked.add(ref.number);
+  for (const ref of node.closingIssuesReferences?.nodes ?? []) {
+    // One in another repository isn't this project's issue of that number.
+    if (ref && (!ref.url || sameRepo(ref.url, node.url))) linked.add(ref.number);
+  }
   const decision: ReviewDecision =
     node.reviewDecision === "APPROVED"
       ? "approved"

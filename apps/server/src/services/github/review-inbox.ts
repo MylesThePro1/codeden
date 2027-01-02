@@ -2,6 +2,7 @@ import type { GithubPr, InboxItem, RawEventEnvelope } from "@codeden/contracts";
 import { isFactorySession } from "../factory/starter";
 import type { InboxService } from "../inbox-service";
 import type { SessionRepo } from "../sessions/repo";
+import { linkedLate } from "./pr-origin";
 
 /** The `pr_review` inbox item id of a PR (one per PR). */
 export function prReviewInboxId(projectId: string, number: number): string {
@@ -16,7 +17,8 @@ export function readyForReview(pr: GithubPr): boolean {
 /**
  * The user's PR review queue (§11.1): when a PR owned by a CodeDen session is ready for review,
  * a `pr_review` inbox item asks the user to look at it. The item is raised once per PR and is
- * resolved on its own when the PR is merged or closed. A factory session's PR is the factory's
+ * resolved on its own when the PR is merged or closed. One for a PR linked long after it was
+ * opened (`linkedLate`) doesn't notify. A factory session's PR is the factory's
  * to review and merge (it raises its own item when a person has to), so it notifies as factory
  * activity.
  */
@@ -24,16 +26,16 @@ export class PrReviewInbox {
   constructor(private readonly deps: { inbox: InboxService; repo: SessionRepo }) {}
 
   onEvents(events: RawEventEnvelope[]): void {
+    const late = linkedLate(events, (id) => this.deps.repo.find(id)?.session);
     for (const e of events) {
       if (!e.type.startsWith("pr.")) continue;
       const { pr } = e.payload as { pr: GithubPr };
-      if (!pr.sessionId) continue;
-      this.apply(pr);
+      if (pr.sessionId) this.apply(pr, late.has(pr.id));
     }
   }
 
-  /** Raise, keep or resolve the PR's review item for its latest state. */
-  apply(pr: GithubPr): void {
+  /** Raise (`quiet`: without notifying), keep or resolve the PR's review item. */
+  apply(pr: GithubPr, quiet = false): void {
     const id = prReviewInboxId(pr.projectId, pr.number);
     const existing = this.deps.inbox.find(id);
     if (pr.state === "merged" || pr.state === "closed") {
@@ -66,6 +68,6 @@ export class PrReviewInbox {
       resolvedAt: null,
       resolution: null,
     };
-    this.deps.inbox.put(item);
+    this.deps.inbox.put(item, { quiet });
   }
 }

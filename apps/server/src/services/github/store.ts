@@ -4,9 +4,12 @@ import {
   count,
   desc,
   eq,
+  gte,
   inArray,
   isNotNull,
+  isNull,
   lt,
+  lte,
   min,
   or,
   type SQLWrapper,
@@ -15,7 +18,16 @@ import {
 import { retryOnDatabaseBusy } from "../../db/busy";
 import type { Db } from "../../db/client";
 import { rowToSession } from "../../db/rows";
-import { githubIssues, githubPrs, githubSyncState, sessions } from "../../db/schema";
+import {
+  githubIssues,
+  githubPrs,
+  githubSyncState,
+  items,
+  queuedMessages,
+  sessions,
+  turns,
+} from "../../db/schema";
+import type { RanCommand } from "./pr-origin";
 import { rowToIssue, rowToPr } from "./rows";
 
 export type IssueStateFilter = "open" | "closed" | "all";
@@ -354,6 +366,72 @@ export class GithubStore {
       .where(eq(sessions.projectId, projectId))
       .all()
       .map(rowToSession);
+  }
+
+  /** A session's PRs in the project, in any state, newest first. */
+  prsOf(projectId: string, sessionId: string): GithubPr[] {
+    return this.db
+      .select()
+      .from(githubPrs)
+      .where(and(eq(githubPrs.sessionId, sessionId), eq(githubPrs.projectId, projectId)))
+      .orderBy(desc(githubPrs.number))
+      .all()
+      .map(rowToPr);
+  }
+
+  /** Whether messages wait for the session's turn to end. */
+  hasQueuedMessages(sessionId: string): boolean {
+    const row = this.db
+      .select({ id: queuedMessages.id })
+      .from(queuedMessages)
+      .where(eq(queuedMessages.sessionId, sessionId))
+      .get();
+    return row !== undefined;
+  }
+
+  /**
+   * The shell commands of these sessions (their subagents included) that were running at some
+   * point between two instants. One that never ended ran as long as its turn: after a crash the
+   * turn is closed, its commands aren't. Only sessions with a turn running then are read, not
+   * every item.
+   */
+  commandsDuring(sessionIds: string[], from: string, to: string): RanCommand[] {
+    const active = this.db
+      .selectDistinct({ id: turns.sessionId })
+      .from(turns)
+      .where(
+        and(
+          inArray(turns.sessionId, sessionIds),
+          lte(turns.startedAt, to),
+          or(isNull(turns.completedAt), gte(turns.completedAt, from)),
+        ),
+      )
+      .all();
+    return this.db
+      .select({ sessionId: items.sessionId, item: items.data })
+      .from(items)
+      .leftJoin(turns, and(eq(turns.sessionId, items.sessionId), eq(turns.id, items.turnId)))
+      .where(
+        and(
+          inArray(
+            items.sessionId,
+            active.map((s) => s.id),
+          ),
+          eq(items.kind, "tool_call"),
+          lte(items.createdAt, to),
+          or(
+            gte(items.updatedAt, from),
+            and(
+              eq(items.status, "in_progress"),
+              or(isNull(turns.completedAt), gte(turns.completedAt, from)),
+            ),
+          ),
+        ),
+      )
+      .all()
+      .flatMap(({ sessionId, item }) =>
+        item.kind === "tool_call" && item.toolKind === "command" ? [{ sessionId, item }] : [],
+      );
   }
 
   syncState(projectId: string): SyncState {

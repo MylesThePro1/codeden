@@ -22,7 +22,9 @@ import type { ArtifactService } from "../artifacts";
 import { isValidTimezone, machineTimezone } from "../automations/cron";
 import { isSettingUp } from "../den/setting-up";
 import { errorMessage } from "../errors";
+import { isOldNews } from "../github/pr-origin";
 import type { TrustedAuthors } from "../github/review-trust";
+import { GithubStore } from "../github/store";
 import type { InboxService } from "../inbox-service";
 import type { ProjectService } from "../projects/project-service";
 import type { RunnerPort } from "../runner-port";
@@ -510,6 +512,13 @@ export class OrchestrationService {
               finalAssistantMessage(this.deps.db, sessionId, turnId),
             turnKind: (sessionId, turnId) => this.deps.repo.turn(sessionId, turnId)?.kind,
             mcpServer: (sessionId, itemId) => formServerOf(this.deps.repo, sessionId, itemId),
+            oldPr: (s, at) => {
+              const pr =
+                s.projectId && s.pr
+                  ? new GithubStore(this.deps.db).pr(s.projectId, s.pr.number)
+                  : undefined;
+              return pr !== undefined && isOldNews(pr, s, at);
+            },
           }),
           ...deriveGithubNotices(events, session, this.deps.trustedAuthors),
         ];

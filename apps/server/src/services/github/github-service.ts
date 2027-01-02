@@ -225,6 +225,7 @@ export class GithubService {
     });
     this.followUp = new PrFollowUp({
       client: this.client,
+      data: this.data,
       repo: deps.repo,
       runner: deps.runner,
       runners: deps.runners,

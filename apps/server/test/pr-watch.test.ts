@@ -555,6 +555,31 @@ describe("per-session PR watch (#93)", () => {
     }
   });
 
+  it("doesn't send the state a PR linked long after it was opened was already in", async () => {
+    const feedback = new PrFeedbackService({
+      store: env.store,
+      repo: env.repo,
+      settings: () => defaultSettings(),
+      send: async (sessionId, input) => {
+        feedbackSent.push({ sessionId, input });
+      },
+      trustedAuthors: () => [],
+    });
+    feedback.start();
+    try {
+      env.gh.addPr("codeden/task-1", { createdAt: "2026-11-07T11:00:00Z" });
+      await sync();
+      env.addSession({ branch: "codeden/task-1", createdAt: "2026-11-07T10:00:00Z" });
+      failChecks("sha-2");
+      await sync();
+      await feedback.idle();
+      expect(env.events.map((e) => e.type)).toContain("pr.checks_failed");
+      expect(feedbackSent).toEqual([]);
+    } finally {
+      feedback.stop();
+    }
+  });
+
   it("keeps handling later events after one event throws", async () => {
     service.stop();
     const logs: string[] = [];
