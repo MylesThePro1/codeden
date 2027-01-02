@@ -59,7 +59,7 @@ export function namedPaths(text: string): string[] {
 export function extractPaths(text: string): string[] {
   const found = new Set<string>();
   for (const match of text.replace(URL, " ").matchAll(PATH)) {
-    let path = match[0]
+    const path = match[0]
       .replace(/^(\.{1,2}\/)+/, "")
       .replace(/\.+$/, "")
       .replace(/\/+$/, "");

@@ -19,6 +19,7 @@ import {
 } from "./input";
 import { MemoryFlushSettings } from "./memory";
 import { TaskRoutingSettings } from "./model-providers";
+import { PhoneNotificationSettings } from "./phone-notifications";
 import { RouterConfig } from "./routers";
 import { SavedTranscriptSearches } from "./search";
 import { AppearanceSettings } from "./theme";
@@ -434,6 +435,12 @@ export const Settings = z.object({
           automation: z.boolean().default(true),
         })
         .prefault({}),
+      /**
+       * Phone notifications through ntfy or Gotify (§11.1), off by default: an inbox item's
+       * project and kind, posted to the user's own server. The topic is shared with anyone who
+       * has it, and a public server (ntfy.sh) is refused so it can't be misused by accident.
+       */
+      phone: PhoneNotificationSettings.prefault({}),
     })
     .prefault({}),
   /** Global factory controls (§10.1). */

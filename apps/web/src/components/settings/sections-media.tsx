@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { chime } from "@/lib/attention/chime";
 import { platform } from "@/lib/platform";
 import { ChatBridgeSettings } from "./chat-bridge";
+import { PhoneNotificationSection } from "./phone-notifications";
 import { RowSwitch, SettingRow, SettingsSection, useSettings } from "./settings-ui";
 
 /** The inbox categories (`InboxItem.notify`) and what each covers. */
@@ -146,6 +147,7 @@ export function NotificationSettings() {
         </SettingRow>
       </SettingsSection>
       <ChatBridgeSettings />
+      <PhoneNotificationSection />
     </>
   );
 }

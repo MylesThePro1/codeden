@@ -128,6 +128,7 @@ import type {
   VoiceApi,
 } from "./feature-apis";
 import type { AuthApi, NetworkApi } from "./network-api";
+import type { PhoneNotificationsApi } from "./phone-notifications-api";
 import type { QueueApi } from "./queue-api";
 import type { RemoteAgentsApi } from "./remote-agents-api";
 import type { TutorialApi } from "./tutorial-api";
@@ -422,6 +423,8 @@ export interface CodeDenClient {
   readonly network: NetworkApi;
   /** Chat bridge (#272): inbox notices to Discord, Slack or Telegram. */
   readonly chatBridge: ChatBridgeApi;
+  /** Phone notifications (§11.1): inbox notices to the user's ntfy or Gotify. */
+  readonly phoneNotifications: PhoneNotificationsApi;
   /** Loopback-managed scoped tokens for external MCP clients (#668). */
   readonly remoteAgents: RemoteAgentsApi;
   /** Sign-in for remote devices (§15.1). */

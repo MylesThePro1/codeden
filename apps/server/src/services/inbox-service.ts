@@ -51,6 +51,10 @@ export class InboxService {
     },
   ) {}
 
+  /** Called for an item put back in the open (a re-opened PR, a retry). Only the phone uses it:
+   * the event the put appends already notifies everything on this machine. */
+  onReopened?: (item: InboxItem) => void;
+
   list(query: ListInboxQuery = {}): InboxItem[] {
     return this.newest(matching(query), 1000);
   }
@@ -101,8 +105,12 @@ export class InboxService {
    * the desktop, the phone), so a `quiet` item lands in the inbox and nothing more.
    */
   put(item: InboxItem, opts: { quiet?: boolean } = {}): InboxItem {
-    const type = opts.quiet || this.find(item.id) ? "inbox.updated" : "inbox.created";
+    const existing = this.find(item.id);
+    const type = opts.quiet || existing ? "inbox.updated" : "inbox.created";
     this.store.append([{ type, sessionId: item.sessionId, payload: { item } }]);
+    if (!opts.quiet && existing && existing.status !== "open" && item.status === "open") {
+      this.onReopened?.(item);
+    }
     return item;
   }
 

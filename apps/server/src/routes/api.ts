@@ -46,6 +46,7 @@ import { memoryRoutes } from "./memory";
 import { modelProviderRoutes } from "./model-providers";
 import { authRoutes, type NetworkRouteContext, networkRoutes } from "./network";
 import { conflictRoutes, orchestrationRoutes } from "./orchestration";
+import { phoneNotificationRoutes } from "./phone-notifications";
 import { projectRoutes } from "./projects";
 import { remoteAgentRoutes } from "./remote-agents";
 import { remoteImageRoutes } from "./remote-image";
@@ -156,6 +157,7 @@ export function createApi(ctx: ApiContext) {
       .route("/utility", utilityRoutes(s))
       .route("/inbox", inboxRoutes(s))
       .route("/chat-bridge", chatBridgeRoutes(s.chatBridge))
+      .route("/notifications", phoneNotificationRoutes(s))
       .route("/control", controlRoutes(s))
       .route("/memory", memoryRoutes(s))
       .route("/orchestration", orchestrationRoutes(s))

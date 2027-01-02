@@ -79,6 +79,7 @@ import {
 } from "./orchestration/orchestration-service";
 import type { AutomationPort, GithubPort } from "./orchestration/ports";
 import { PathClaims } from "./path-claims";
+import { PhoneNotifications } from "./phone-notifications";
 import { Checkout } from "./preview/checkout";
 import { FactoryPreviews } from "./preview/preview";
 import { readProjectConfig } from "./projects/project-config";
@@ -300,6 +301,8 @@ export interface AppServices {
   inbox: InboxService;
   /** Posts inbox items that wait on a person to the owner's chat webhook or bot (#272). */
   chatBridge: ChatBridgeService;
+  /** Phone notifications over the user's ntfy or Gotify server (§11.1), opt-in. */
+  phone: PhoneNotifications;
   /** Staged/durable project memory and its pre-compaction flush (#84). */
   memory: MemoryService;
   /** Settles failed runs whose work moved on (§11.1), at startup and as work changes. */
@@ -1328,6 +1331,15 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     inbox,
     chatBridge,
+    phone: new PhoneNotifications({
+      store: opts.store,
+      settings: opts.settings,
+      secrets: opts.secrets,
+      inbox,
+      projects,
+      fetch: opts.updates?.fetch,
+      log: opts.log,
+    }),
     memory,
     inboxSettler: new RunFailedSettler({
       store: opts.store,

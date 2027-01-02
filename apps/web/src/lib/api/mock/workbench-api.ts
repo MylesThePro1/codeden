@@ -20,6 +20,7 @@ import {
 import { mockChatBridgeApi } from "../chat-bridge-api";
 import type { CodeDenClient } from "../client";
 import { mockAuthApi, mockNetworkApi } from "../network-api";
+import { mockPhoneNotificationsApi } from "../phone-notifications-api";
 import { mockRemoteAgentsApi } from "../remote-agents-api";
 import { mockUpdatesApi } from "../updates-api";
 import { mockTerminal } from "./channels";
@@ -90,6 +91,7 @@ type WorkbenchApi = Pick<
   | "updates"
   | "network"
   | "chatBridge"
+  | "phoneNotifications"
   | "remoteAgents"
   | "auth"
   | "loginCommand"
@@ -805,6 +807,7 @@ export function workbenchApi(world: MockWorld): WorkbenchApi {
     updates: mockUpdatesApi(),
     network: mockNetworkApi(),
     chatBridge: mockChatBridgeApi(),
+    phoneNotifications: mockPhoneNotificationsApi(),
     remoteAgents: mockRemoteAgentsApi(),
     auth: mockAuthApi(),
     loginCommand: (tool) => {

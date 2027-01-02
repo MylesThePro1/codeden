@@ -95,6 +95,7 @@ import {
 } from "./http-features";
 import { httpGithubApi, httpOrchestrationApi, httpSessionConflictApi } from "./http-orchestration";
 import { httpAuthApi, httpNetworkApi } from "./network-api";
+import { httpPhoneNotificationsApi } from "./phone-notifications-api";
 import { httpQueueApi } from "./queue-api";
 import { RealtimeSocket } from "./realtime-socket";
 import { httpRemoteAgentsApi } from "./remote-agents-api";
@@ -326,6 +327,7 @@ export function createHttpClient(origin: string, opts: HttpClientOptions = {}): 
     routers: httpRoutersApi(http),
     network: httpNetworkApi(http),
     chatBridge: httpChatBridgeApi(http),
+    phoneNotifications: httpPhoneNotificationsApi(http),
     remoteAgents: httpRemoteAgentsApi(http),
     auth: httpAuthApi(origin),
 

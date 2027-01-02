@@ -21,6 +21,10 @@ export const SecretKey = z.enum([
   "gitea.token",
   /** Capy API token (capy_...), created in Capy settings; sent as a bearer token, never logged. */
   "capy.apiKey",
+  /** ntfy access token for phone notifications (§11.1), optional, for a protected topic. */
+  "ntfy.token",
+  /** Gotify application token for phone notifications (§11.1), sent only to the configured server. */
+  "gotify.token",
 ]);
 export type SecretKey = z.infer<typeof SecretKey>;
 

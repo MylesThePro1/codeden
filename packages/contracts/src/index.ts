@@ -86,6 +86,7 @@ export * from "./node-runtime";
 export * from "./orchestration";
 export * from "./orchestration-api";
 export * from "./path-names";
+export * from "./phone-notifications";
 export * from "./plugin";
 export * from "./project-config";
 export * from "./project-groups";

@@ -406,6 +406,8 @@ async function startOwnedServer(
   services.inboxSettler.start();
   // Posts what waits on a person to the owner's chat bridge, when one is on (#272).
   services.chatBridge.start();
+  // Phone notifications for what waits on a person, when switched on (§11.1).
+  services.phone.start();
   const stopUpdateEvents = services.updates.onChange((status) => hub.broadcastUpdate(status));
   // Every window hears when an agent starts using a session's browser, to show the panel.
   const stopBrowserEvents = services.browser.agentActivity.onChange((sessionId, acting) =>
@@ -614,6 +616,7 @@ async function startOwnedServer(
       services.delegate.stop();
       services.inboxSettler.stop();
       services.chatBridge.stop();
+      services.phone.stop();
       services.updates.stop();
       await searchBackfill.stop();
       await services.localStt.stop();
