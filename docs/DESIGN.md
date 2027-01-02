@@ -175,7 +175,7 @@ The published `codeden` npm package bundles the server, runner and CLI with tsdo
   - `agent-config/disabled-hooks.json`: hooks switched off on the Agents page, until they are enabled again (§12.4).
   - `logs/`
 - **Secrets** (an optional ElevenLabs key, API keys if a user chooses that mode) live in the **OS keychain** through `@napi-rs/keyring`, never in files. GitHub and provider credentials are inherited at runtime, not stored (§14).
-- **Event log.** Append-only `events` table (`seq`, `session_id`, `type`, `payload`, `ts`). **It's never pruned**: it's the audit trail and the replay source.
+- **Event log.** Append-only `events` table (`seq`, `session_id`, `type`, `payload`, `ts`). It's the audit trail and the replay source; old redundant payloads are compacted and pruned, and chat history only when you opt in ([storage.md](storage.md)).
 - **Projections.** `projects`, `sessions`, `threads`, `turns`, `items`, `inbox_items`, `automations`, `automation_runs`, `github_issues`, `github_prs`, `tech_debt_findings`, `artifacts`, `item_search`. They're written in the same transaction as the event that produces them, so they can be rebuilt from the log.
 - **Transcript search.**
   - **What's indexed.** `item_search` holds each item's searchable text: prompts, replies and plans, command lines, file paths read or edited, search and web queries, subagent tasks and results, questions and answers, approvals, notices and errors. Reasoning, tool output, diffs and todo lists are left out, and an item contributes at most 16,000 characters.
