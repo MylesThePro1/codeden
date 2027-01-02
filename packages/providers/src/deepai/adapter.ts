@@ -40,6 +40,20 @@ export interface DeepaiAdapterOptions {
 }
 
 /**
+ * The CLI is DeepAI Code's desktop app, on Windows a GUI app: a ConPTY gives such a process
+ * neither the prompt on stdin nor the streamed lines on stdout, so a turn there would print
+ * nothing and end with no result. On Windows the CLI therefore always runs on pipes, where a
+ * stop ends its process tree; elsewhere a terminal is used when one can be opened, so a stop
+ * can send the Ctrl+C the client answers by interrupting the agent behind it.
+ */
+export function sessionTerminal(
+  platform: NodeJS.Platform,
+  pty?: () => PtyModule | null,
+): (() => PtyModule | null) | undefined {
+  return platform === "win32" ? undefined : pty;
+}
+
+/**
  * DeepAI Code through its own CLI (`deepai chat --print`), on the account signed in in its app.
  * Only the models that take none of the account's daily credits are offered.
  */
@@ -100,7 +114,13 @@ export class DeepaiAdapter implements ProviderAdapter {
   async openSession(opts: SessionOptions, processes?: AgentProcesses): Promise<ProviderSession> {
     const cli = this.cli();
     if (!cli) throw new ProviderSessionError("not_installed", "DeepAI Code is not installed");
-    return new DeepaiSession(opts, cli, this.home, processes, this.options.pty);
+    return new DeepaiSession(
+      opts,
+      cli,
+      this.home,
+      processes,
+      sessionTerminal(process.platform, this.options.pty),
+    );
   }
 
   private async load() {
