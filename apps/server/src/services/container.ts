@@ -103,6 +103,7 @@ import { BuildLanes, DEFAULT_BUILD_LIMIT, resolveBuildLanes } from "./sessions/b
 import { ChecksLoop } from "./sessions/checks-loop";
 import { CirclesGuard } from "./sessions/circles-guard";
 import { crowdedMeter } from "./sessions/crowded";
+import { DoneGateLoop } from "./sessions/done-gate-loop";
 import { GeneratedImages } from "./sessions/generated-images";
 import { GoalLoop } from "./sessions/goal-loop";
 import { HeldPathGuard } from "./sessions/held-path-guard";
@@ -388,6 +389,8 @@ export interface AppServices {
   hooksLoop: HooksLoop;
   /** Verified Goal mode (#85): verifies a session goal against evidence after each turn. */
   goalLoop: GoalLoop;
+  /** The done gate (#577, #578): verifies a session's done claim on finish and on PR opened. */
+  doneGate: DoneGateLoop;
   /** Repeating prompts (`/loop`). */
   loops: SessionLoops;
   /** Background commands (#86): starts, caps, completion cards and wake messages (§7.1). */
@@ -910,6 +913,22 @@ export function createServices(opts: ServicesOptions): AppServices {
     }),
     gitea,
     ...opts.github,
+    log: opts.log,
+  });
+  const doneGate = new DoneGateLoop({
+    store: opts.store,
+    repo: sessionRepo,
+    project: (id) => {
+      try {
+        return projects.get(id);
+      } catch {
+        return undefined;
+      }
+    },
+    issue: (projectId, number) => github.data.issue(projectId, number),
+    pr: (projectId, number) => github.data.pr(projectId, number),
+    runnerOf: (id) => runners.forSession(id),
+    send: (id, input) => sessions.send(id, { input, whenBusy: "queue" }, "codeden"),
     log: opts.log,
   });
   // The tech-debt view reads the same GitHub projections the work queue does; the ledger
@@ -1471,6 +1490,7 @@ export function createServices(opts: ServicesOptions): AppServices {
     buildLanes,
     hooksLoop,
     goalLoop,
+    doneGate,
     loops,
     backgrounds,
     delegate,

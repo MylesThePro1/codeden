@@ -14,6 +14,7 @@ import {
   diff as gitDiff,
   log as gitLog,
   status as gitStatus,
+  mergeBase,
   mergeConflicts,
   parseMergeTreeConflicts,
 } from "../src/git/ops";
@@ -340,6 +341,37 @@ describe("git.diff and git.status", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("git.mergeBase (#578)", () => {
+  it("returns where a branch left its base, not the base branch's newer tip", async () => {
+    const dir = repo({ "app.ts": "base\n" });
+    const base = sh(dir, "rev-parse", "HEAD").trim();
+    sh(dir, "switch", "-qc", "feature");
+    write(dir, "app.ts", "feature\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "feature");
+    sh(dir, "switch", "-q", "main");
+    write(dir, "other.ts", "main only\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "main moved on");
+    sh(dir, "switch", "-q", "feature");
+
+    const out = await mergeBase({ name: "git.mergeBase", cwd: dir, a: "main", b: "HEAD" });
+    expect(out.sha).toBe(base);
+  });
+
+  it("returns null when an unrelated branch shares no history", async () => {
+    const dir = repo({ "app.ts": "base\n" });
+    sh(dir, "checkout", "-q", "--orphan", "lonely");
+    sh(dir, "rm", "-q", "-rf", ".");
+    write(dir, "lonely.ts", "alone\n");
+    sh(dir, "add", "-A");
+    sh(dir, "commit", "-q", "-m", "lonely");
+
+    const out = await mergeBase({ name: "git.mergeBase", cwd: dir, a: "main", b: "lonely" });
+    expect(out.sha).toBeNull();
   });
 });
 

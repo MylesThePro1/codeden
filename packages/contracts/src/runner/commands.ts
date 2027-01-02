@@ -575,6 +575,17 @@ export const RunnerCommand = z.discriminatedUnion("name", [
     fromRef: z.string(),
     toRef: z.string().optional(),
   }),
+  /**
+   * The commit two refs last shared, or null when they share no history. The done gate (#578)
+   * diffs a session's branch from it, so changes that only landed on the base branch since the
+   * branch left it are not counted as the session's.
+   */
+  z.object({
+    name: z.literal("git.mergeBase"),
+    cwd: z.string(),
+    a: z.string().min(1),
+    b: z.string().min(1),
+  }),
   z.object({
     name: z.literal("git.branches"),
     cwd: z.string(),
@@ -873,6 +884,8 @@ export const RunnerCommandResults = {
   }),
   "git.unpushed": UnpushedWork,
   "git.diff": z.object({ diff: z.string(), files: z.array(DiffFileStat).optional() }),
+  /** `sha` is the merge base commit, or null when the two refs share no history. */
+  "git.mergeBase": z.object({ sha: z.string().nullable() }),
   "git.branches": z.object({
     current: z.string().nullable(),
     defaultBranch: z.string().nullable(),

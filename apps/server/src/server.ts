@@ -397,6 +397,7 @@ async function startOwnedServer(
   services.heldPathGuard.start();
   services.hooksLoop.start();
   services.goalLoop.start();
+  services.doneGate.start();
   // After the checks loop: its deferred turn handling registers a check run first, so an
   // auto-compaction judged right after a turn defers to it instead of racing it.
   services.autoCompact.start();
@@ -609,6 +610,7 @@ async function startOwnedServer(
       services.heldPathGuard.stop();
       services.hooksLoop.stop();
       services.goalLoop.stop();
+      services.doneGate.stop();
       services.autoCompact.stop();
       services.backgrounds.stop();
       services.delegate.stop();

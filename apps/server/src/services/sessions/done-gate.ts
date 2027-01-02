@@ -1,5 +1,7 @@
+import { basename } from "node:path";
 import { doneGateEligible, type Session } from "@codeden/contracts";
 import { readProjectConfig } from "../projects/project-config";
+import { pathsOverlap } from "./conflicts";
 
 /**
  * Whether the done gate applies to `session` in the project at `projectPath` (#576):
@@ -11,4 +13,49 @@ import { readProjectConfig } from "../projects/project-config";
 export function doneGateApplies(session: Session, projectPath: string | null | undefined): boolean {
   if (!projectPath) return false;
   return doneGateEligible(session, readProjectConfig(projectPath));
+}
+
+/** Whether a changed path touches a path the issue named: the same path, inside a named folder, or a bare file name. */
+export function touchesNamedPath(changed: string, named: string): boolean {
+  if (pathsOverlap(changed, named)) return true;
+  return !named.includes("/") && basename(changed) === named;
+}
+
+/** Everything the gate checks a session's done claim against (#577). */
+export interface DoneGateEvidence {
+  /** The session's pull request; null when it has none. */
+  pr: { state: string } | null;
+  /** Paths the session's branch changes against its base branch. */
+  changedPaths: readonly string[];
+  /** Paths the linked issue names; empty when it names none. */
+  issuePaths: readonly string[];
+  /** Test evidence: what the agent reported running, or the project checks' green run. */
+  tests: string | null;
+}
+
+/**
+ * What the evidence is missing, in the order the gate reports it; empty when the done claim
+ * stands (#577): an open pull request, a diff that is not empty, a diff touching a path the
+ * issue names when it names any, and test evidence.
+ */
+export function missingDoneGateEvidence(evidence: DoneGateEvidence): string[] {
+  const missing: string[] = [];
+  if (evidence.pr?.state !== "open") missing.push("no pull request is open yet");
+  if (evidence.changedPaths.length === 0) missing.push("no changes");
+  else if (
+    evidence.issuePaths.length > 0 &&
+    !evidence.changedPaths.some((changed) =>
+      evidence.issuePaths.some((named) => touchesNamedPath(changed, named)),
+    )
+  ) {
+    missing.push(
+      `the diff touches none of the paths the issue names: ${evidence.issuePaths.join(", ")}`,
+    );
+  }
+  if (!evidence.tests?.trim()) {
+    missing.push(
+      "no test evidence: run the tests and call finish with `tests`, or let the project checks pass",
+    );
+  }
+  return missing;
 }

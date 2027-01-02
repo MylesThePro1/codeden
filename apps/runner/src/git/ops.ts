@@ -303,3 +303,12 @@ export async function diff(
   const to = cmd.toRef ?? (await snapshotTree(cmd.cwd));
   return diffTrees(cmd.cwd, cmd.fromRef, to);
 }
+
+/** The commit two refs last shared, or null when they share no history. */
+export async function mergeBase(
+  cmd: RunnerCommandOf<"git.mergeBase">,
+): Promise<RunnerCommandResult<"git.mergeBase">> {
+  const out = await git(cmd.cwd, ["merge-base", cmd.a, cmd.b], { okCodes: [0, 1] });
+  const sha = out.stdout.toString("utf8").trim();
+  return { sha: sha || null };
+}
