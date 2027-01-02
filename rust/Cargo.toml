@@ -10,6 +10,7 @@ members = [
     "crates/codeden-server",
     "crates/codeden-providers",
     "crates/codeden-cli",
+    "crates/codeden-ui",
 ]
 
 [workspace.package]

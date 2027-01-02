@@ -8,6 +8,8 @@ Owner's order, in this sequence, and never out of it:
 
 This document is the plan. It is a document only: no TypeScript behaviour changes, no install, no server restart. Upstream and fork repositories are read for planning; nothing is commented on or opened against them.
 
+The finished app is **all native Rust**: server, runner, CLI, data layer and UI. There is no Electron, no system web view and no TypeScript left in it. This supersedes, for the Rust version only, the locked decisions in `docs/DESIGN.md` §3 that name TypeScript, React/Vite and Electron; those remain the source of truth for the current TypeScript app until the port lands.
+
 ## 0. Where verification matters
 
 Correctness rule: **formal verification where it matters, ordinary Rust everywhere else.** The pieces where a bug loses data, corrupts state or breaks the security boundary get a proof; the rest gets types, tests and review.
@@ -77,12 +79,13 @@ rust/
     codeden-runner/     # runner process, session host (Kani + Verus)
     codeden-server/     # Hono -> axum, orchestration, MCP
     codeden-providers/   # provider adapter trait + impls
+    codeden-ui/         # native Rust UI (Slint/iced/egui), no web view
     codeden-cli/        # CLI entry
   scripts/
     verify.sh
 ```
 
-External processes are not rewritten: agent CLIs (`claude`, `codex`, `opencode`, `agent`, `agy`, `kiro-cli`, `pi`) stay as the user's installed binaries; Chromium stays external over CDP; git stays external. Rust replaces Node, the server, the runner, the CLI and the data layer.
+External processes are not rewritten: agent CLIs (`claude`, `codex`, `opencode`, `agent`, `agy`, `kiro-cli`, `pi`) stay as the user's installed binaries; Chromium stays external over CDP; git stays external. Rust replaces Node, the server, the runner, the CLI, the data layer and the UI. The finished app is a single native Rust binary (or set of binaries) with a native UI; there is no Electron, no system web view and no TypeScript left in it.
 
 ## 3. Agent lifecycle: Kani targets
 
@@ -156,9 +159,9 @@ Each stage is a pull request-sized unit. Stage 1 and later create code only in `
 * **Stage 3 — Data layer.** SQLite + Drizzle-equivalent schema, append-only event log, projections, rebuild-from-log. proptest for I/O. Exit criterion: migration parity with the TS schema; rebuild test green.
 * **Stage 4 — Runner core.** Process host, session lifecycle state machine (Kani), journal (proptest), worktrees, checkpoints. Exit criterion: Kani harnesses green; integration smoke (Fake provider turn) green.
 * **Stage 5 — Providers.** Trait + Fake and Replay first; then Claude, Codex, OpenCode; then the ACP generic client (Cursor, Antigravity, Kiro) and Pi; then the rest. Each behind capabilities. Exit criterion: Fake-provider end-to-end turn, approval, queue and checkpoint tests green.
-* **Stage 6 — Server.** axum HTTP + WebSocket, orchestration, MCP, scheduler, GitHub sync, inbox, usage ledger, factory loop. Exit criterion: UI (still React) talks to Rust server over the same contracts; existing server tests ported for core flows.
-* **Stage 7 — CLI + packaging.** `codeden` binary bundling server + runner + web assets; desktop app points at it. Exit criterion: `npx`-equivalent install and start works on Windows/macOS/Linux.
-* **Stage 8 — UI decision.** Evaluate keeping React (served static by the Rust server) vs. a Rust frontend (Leptos/Yew). Default: keep React for v1 of the port to limit scope; revisit after stage 7.
+* **Stage 6 — Server.** axum HTTP + WebSocket, orchestration, MCP, scheduler, GitHub sync, inbox, usage ledger, factory loop. The HTTP/WebSocket surface serves the native Rust client (and remote runners), not a browser. Exit criterion: native client talks to Rust server over the same contracts; existing server tests ported for core flows.
+* **Stage 7 — CLI + packaging.** `codeden` binary bundling server + runner; the desktop app is the native Rust binary itself (no Electron, no installer wrapping a web app). Exit criterion: install and start works on Windows/macOS/Linux.
+* **Stage 8 — Native UI.** Build the whole UI in Rust using a native GUI toolkit (no web view): Slint is the leading candidate (native rendering, Windows/macOS/Linux, no browser engine to ship), with iced/egui as alternatives to evaluate against the app's needs (chat, diff viewer, terminal, browser panel). Port every screen from `apps/web` to native widgets. Exit criterion: feature parity with the TypeScript UI for the core flows, running as a native binary.
 * **Stage 9 — Verification hardening.** Expand Kani/Verus/proptest coverage to the full target lists in sections 3–5; document each proof's bounds.
 * **Stage 10 — Upstream/fork issues and PRs.** Take the open issues and PRs from upstream and the forks, now that the Rust version exists, and fix them there. Exit criterion: a tracked list (in this doc or a follow-up) maps each issue to its Rust fix commit.
 

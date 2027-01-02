@@ -1,0 +1,11 @@
+[package]
+name = "codeden-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+codeden-contracts = { path = "../codeden-contracts" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
