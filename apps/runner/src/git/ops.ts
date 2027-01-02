@@ -179,3 +179,44 @@ export async function diff(
   const to = cmd.toRef ?? (await snapshotTree(cmd.cwd));
   return diffTrees(cmd.cwd, cmd.fromRef, to);
 }
+
+/** Stash the current changes. */
+export async function stashPush(
+  cwd: string,
+  message?: string,
+): Promise<RunnerCommandResult<"git.stash">> {
+  const args = ["stash", "push", "--"];
+  if (message) args.push(`-m`, message);
+  const out = await git(cwd, args);
+  return { stdout: out.stdout, stderr: out.stderr, code: out.code };
+}
+
+/** Pop the most recent stash. */
+export async function stashPop(
+  cwd: string,
+  index?: string,
+): Promise<RunnerCommandResult<"git.stash">> {
+  const args = index ? ["stash", "pop", index] : ["stash", "pop"];
+  const out = await git(cwd, args);
+  return { stdout: out.stdout, stderr: out.stderr, code: out.code };
+}
+
+/** Apply a stash to the working tree. */
+export async function stashApply(
+  cwd: string,
+  index?: string,
+): Promise<RunnerCommandResult<"git.stash">> {
+  const args = index ? ["stash", "apply", index] : ["stash", "apply"];
+  const out = await git(cwd, args);
+  return { stdout: out.stdout, stderr: out.stderr, code: out.code };
+}
+
+/** Drop a stash. */
+export async function stashDrop(
+  cwd: string,
+  index?: string,
+): Promise<RunnerCommandResult<"git.stash">> {
+  const args = index ? ["stash", "drop", index] : ["stash", "drop"];
+  const out = await git(cwd, args);
+  return { stdout: out.stdout, stderr: out.stderr, code: out.code };
+}
