@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentEvent, type SessionOptions } from "@codeden/contracts";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { DeepaiAdapter } from "../src/deepai/adapter";
+import { DeepaiAdapter, sessionTerminal } from "../src/deepai/adapter";
 import { deepaiEnv } from "../src/deepai/cli";
+import type { PtyModule } from "../src/util/pty";
 
 let home: string;
 const input = (text: string) => ({ text, attachments: [] });
@@ -259,6 +260,25 @@ it("stops a running turn and never lets a read-only session write", async () => 
   // On pipes there is no terminal to Ctrl+C, so the client was ended without its agent answering.
   expect(session.interruptOutcome?.()).toMatchObject({ mayBeRunning: true });
   expect((await call()).args).toContain("plan");
+  await session.close();
+});
+
+it("keeps the CLI on pipes on Windows, where its GUI binary has no terminal to talk to", () => {
+  const pty = () => ({}) as PtyModule;
+  expect(sessionTerminal("win32", pty)).toBeUndefined();
+  expect(sessionTerminal("darwin", pty)).toBe(pty);
+  expect(sessionTerminal("win32", undefined)).toBeUndefined();
+});
+
+it("says how a CLI that stops without a result quit", async () => {
+  const session = await (await adapter([], "process.exit(3);")).openSession(options());
+  const events = session.events[Symbol.asyncIterator]();
+  await session.send(input("Hi"));
+  const seen = await untilEnd(events);
+  expect(seen.at(-1)).toMatchObject({
+    type: "turn.failed",
+    error: { message: "DeepAI Code stopped early (exit code 3)" },
+  });
   await session.close();
 });
 

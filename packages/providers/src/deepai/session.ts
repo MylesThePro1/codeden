@@ -49,6 +49,8 @@ interface Turn {
   term?: PtyProcess;
   /** Whether the CLI quit, one way or another. */
   exited: boolean;
+  /** How the CLI quit, when it did; a run that stops without a result says so in its error. */
+  exitCode?: number | null;
   stopped: boolean;
   ended: Promise<void>;
 }
@@ -121,8 +123,9 @@ export class DeepaiSession implements ProviderSession {
         cwd: this.opts.cwd,
         env: deepaiEnv(this.home, this.opts.env),
       });
-      turn.term.onExit(() => {
+      turn.term.onExit((event) => {
         turn.exited = true;
+        turn.exitCode = event.exitCode;
       });
     } else {
       turn.child = spawnResolved(this.cli.command, [...this.cli.prefix, ...this.args()], {
@@ -223,7 +226,10 @@ export class DeepaiSession implements ProviderSession {
       const child = turn.child;
       const exited = new Promise<string | null>((resolve) => {
         child.once("error", (error) => resolve(error.message));
-        child.once("close", () => resolve(null));
+        child.once("close", (code) => {
+          turn.exitCode = code;
+          resolve(null);
+        });
       });
       child.stderr?.on("data", (chunk: Buffer) => {
         stderr = (stderr + chunk.toString()).slice(-STDERR_LIMIT);
@@ -264,7 +270,7 @@ export class DeepaiSession implements ProviderSession {
     if (result?.status === "completed") {
       return { type: "turn.completed", ...at, stopReason: "end_turn" };
     }
-    const why = result?.error || spawnError || stderr.trim() || "DeepAI Code stopped early";
+    const why = result?.error || spawnError || stderr.trim() || stoppedEarly(turn.exitCode);
     return { type: "turn.failed", ...at, error: { message: why, ...deepaiFailure(why) } };
   }
 
@@ -377,6 +383,13 @@ function toolItem(
     };
   }
   return { ...base, toolKind: "other", title: line.subject || line.tool };
+}
+
+/** A CLI that quit without a result line at least says how it quit. */
+function stoppedEarly(exitCode: number | null | undefined): string {
+  return typeof exitCode === "number"
+    ? `DeepAI Code stopped early (exit code ${exitCode})`
+    : "DeepAI Code stopped early";
 }
 
 function tokenCount(value: number | undefined): number {
