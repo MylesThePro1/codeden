@@ -76,6 +76,32 @@ export function mergeStreamedDeltas(
 }
 
 /**
+ * Merge usage reports that arrived together: a `usage.updated` with a `turnId` reports that
+ * turn's usage so far, replacing its previous report, so within one batch only the last report
+ * per `(sessionId, turnId)` is kept, at its place in the batch. Reports without a `turnId` (the
+ * session's context size and rate limits, always the latest taken) and every other event are
+ * kept as they are, in order.
+ */
+export function mergeUsageReports(msgs: RunnerEventMessage[]): RunnerEventMessage[] {
+  const last = new Map<string, number>();
+  const keyOf = (msg: RunnerEventMessage): string | null => {
+    const { event } = msg;
+    if (event.kind !== "agent" || event.event.type !== "usage.updated") return null;
+    return event.event.turnId === undefined
+      ? null
+      : `${event.sessionId}\u0000${event.event.turnId}`;
+  };
+  msgs.forEach((msg, i) => {
+    const key = keyOf(msg);
+    if (key !== null) last.set(key, i);
+  });
+  return msgs.filter((msg, i) => {
+    const key = keyOf(msg);
+    return key === null || last.get(key) === i;
+  });
+}
+
+/**
  * `ingestRunnerEvent` for every event that arrived together (§4.2, §6): one transaction stores
  * them all, their projections and the runner's acked seq, so a burst of streamed deltas costs one
  * commit and one rewrite of each growing item instead of one per delta. Events at or below the
@@ -91,7 +117,7 @@ export function ingestRunnerEvents(
 ): BatchIngestResult {
   const ackSeq = msgs.reduce((m, msg) => Math.max(m, msg.seq), 0);
   const acked = lastAckedSeq(db, runnerId);
-  const fresh = mergeStreamedDeltas(msgs.filter((msg) => msg.seq > acked));
+  const fresh = mergeUsageReports(mergeStreamedDeltas(msgs.filter((msg) => msg.seq > acked)));
   const result: BatchIngestResult = { events: [], ackSeq, stored: [], refused: [] };
   if (fresh.length === 0) return result;
   const now = new Date().toISOString();

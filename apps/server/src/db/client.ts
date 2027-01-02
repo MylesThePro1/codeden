@@ -13,6 +13,11 @@ function createDrizzle(client: DatabaseSync) {
   return drizzle({ client });
 }
 
+/** A drizzle handle over an already-open client, without opening or migrating it. */
+export function drizzleDb(client: DatabaseSync): Db {
+  return createDrizzle(client);
+}
+
 /** Locate the drizzle migrations folder in dev (`apps/server/drizzle`) or a bundle (`dist/drizzle`). */
 export function findMigrationsDir(explicit?: string): string {
   const here = import.meta.dirname;

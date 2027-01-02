@@ -49,6 +49,7 @@ import { SearchBackfill } from "./services/search/backfill";
 import { createSecretStore, MemorySecretStore, type SecretStore } from "./services/secrets";
 import { sessionWorkdir } from "./services/sessions/workdir";
 import type { Locate } from "./services/setup/tool-lookup";
+import { StorageMaintenance } from "./services/storage/service";
 import type { UtilityService } from "./services/utility";
 import { SettingsStore } from "./settings-store";
 
@@ -231,8 +232,11 @@ async function startOwnedServer(
 ): Promise<RunningServer> {
   const log = opts.log ?? (() => {});
   const database = openDatabase(paths.db, opts.migrationsDir);
-  const store = new EventStore(database.db);
   const settings = new SettingsStore(paths.settings);
+  // Events larger than the payload bound are stored bounded; their projections keep the full data.
+  const store = new EventStore(database.db, {
+    maxPayloadBytes: settings.get().storage.maxEventPayloadBytes,
+  });
   if (settings.reset) reportFileReset(settings.reset, FILE_RESET_NOTICES.settings, { store, log });
   // Create a configured workspaces folder when it is a real folder (#172); a
   // linked one is refused at allocation and by doctor, not created through.
@@ -532,6 +536,9 @@ async function startOwnedServer(
   // Index transcript items the search index hasn't seen yet, a batch at a time (§6).
   const searchBackfill = new SearchBackfill(database.db, { log });
   searchBackfill.start();
+  // Compact and prune old event payloads the projections already hold (§6, docs/storage.md).
+  const storageMaintenance = new StorageMaintenance(database.db, () => settings.get(), { log });
+  storageMaintenance.start();
   if (network.enabled) {
     log(
       `network access on: ${network
@@ -616,6 +623,7 @@ async function startOwnedServer(
       services.chatBridge.stop();
       services.updates.stop();
       await searchBackfill.stop();
+      storageMaintenance.stop();
       await services.localStt.stop();
       await services.localTts.stop();
       await redetectorStopped;
