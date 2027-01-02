@@ -360,7 +360,21 @@ export const ProjectConfigFile = z.object({
    */
   gradleBuildCache: z.boolean().default(false),
   /** Use `sccache` as the Rust compiler wrapper when it is installed. */
+
   sccache: z.boolean().default(false),
+  /*
+   *
+   * Use `turbo` as the build cache when it is installed. */
+  turbo: z.boolean().default(false),
+  /*
+   *
+   * Use `uv` cache when it is installed. */
+  uvCache: z.boolean().default(false),
+  /*
+   *
+   * Use `go` module cache when it is installed. */
+  goCache: z.boolean().default(false),
+
   /**
    * Event-driven hooks (§9.1): commands run when a session's agent loop reaches an event.
    * Read by the server from the project's own folder (never a session's worktree), so an agent
