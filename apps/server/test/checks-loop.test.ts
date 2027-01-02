@@ -243,7 +243,21 @@ describe("keep going until checks pass (#371)", () => {
     expect(c.card(b2, b2Turn)?.data.globalWaiting).toBeUndefined();
   });
 
-  it("gives a check the shared build caches its project opted into", async () => {
+  it('gives a check the shared build caches its project opted into', async () => {
+    const project = c.env.githubProject;
+    mkdirSync(join(project.path, ".codeden"), { recursive: true });
+    writeFileSync(
+      join(project.path, ".codeden", "project.json"),
+      JSON.stringify({ sharedCargoTarget: true, gradleBuildCache: true, sharedGoCache: true }),
+    );
+    const id = c.newSession();
+    c.turn(id, user('x'));
+    await until(() => c.calls.some((r) => r.name === 'check.run'));
+    const run = c.calls.find((r) => r.name === 'check.run');
+    expect(run).toMatchObject({
+      buildCache: { projectId: project.id, cargo: true, gradle: true, goCache: true, goModCache: true },
+    });
+  });
     const project = c.env.githubProject;
     mkdirSync(join(project.path, ".codeden"), { recursive: true });
     writeFileSync(

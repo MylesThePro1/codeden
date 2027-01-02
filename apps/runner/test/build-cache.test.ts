@@ -43,6 +43,41 @@ describe("shared build cache environment (#100)", () => {
 
   it("uses sccache only when it is installed", () => {
     expect(buildCacheProcessEnv(cache({ sccache: true }), "C:/home", { PATH: "" })).toEqual({});
+
+    it("sets GOCACHE and GOMODCACHE when sharedGoCache is true", () => {
+      const home = mkdtempSync(join(tmpdir(), "codeden-go-"));
+      const env = buildCacheProcessEnv(cache({ goCache: true, goModCache: true, projectId: "p1" }), home, {});
+      expect(env).toEqual({
+        GOCACHE: home + "/cache/p1/go",
+        GOMODCACHE: home + "/cache/p1/modcache",
+      });
+      expect(existsSync(env.GOCACHE)).toBe(true);
+      expect(existsSync(env.GOMODCACHE)).toBe(true);
+    });
+
+    it("sets no Go cache env when sharedGoCache is false", () => {
+      const home = mkdtempSync(join(tmpdir(), "codeden-go-"));
+      const env = buildCacheProcessEnv(cache({ projectId: "p1" }), home, {});
+      expect(env).toEqual({});
+    });
+
+    it("two sessions for the same project hit the same cache directories", () => {
+      const home = mkdtempSync(join(tmpdir(), "codeden-go-"));
+      const cache1 = buildCacheProcessEnv(cache({ goCache: true, goModCache: true, projectId: "p1" }), home, {});
+      const cache2 = buildCacheProcessEnv(cache({ goCache: true, goModCache: true, projectId: "p1" }), home, {});
+      expect(cache1.GOCACHE).toEqual(cache2.GOCACHE);
+      expect(cache1.GOMODCACHE).toEqual(cache2.GOMODCACHE);
+    });
+
+    it("cache paths are not shared between two projects", () => {
+      const home = mkdtempSync(join(tmpdir(), "codeden-go-"));
+      const p1Env = buildCacheProcessEnv(cache({ goCache: true, goModCache: true, projectId: "p1" }), home, {});
+      const p2Env = buildCacheProcessEnv(cache({ goCache: true, goModCache: true, projectId: "p2" }), home, {});
+      expect(p1Env.GOCACHE).not.toEqual(p2Env.GOCACHE);
+      expect(p1Env.GOMODCACHE).not.toEqual(p2Env.GOMODCACHE);
+    });
+});
+    expect(buildCacheProcessEnv(cache({ sccache: true }), "C:/home", { PATH: "" })).toEqual({});
   });
 
   it.skipIf(!hasCargo)("a second worktree reuses the dependency built in the shared target", () => {

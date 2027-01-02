@@ -28,6 +28,12 @@ export function buildCacheProcessEnv(
   }
   // Only when it really is installed here: the wrapper would fail every Rust build otherwise.
   if (cache.sccache && onPath("sccache", env)) added.RUSTC_WRAPPER = "sccache";
+  if (cache.goCache) {
+    added.GOCACHE = join(home, "cache", cache.projectId, "go");
+  }
+  if (cache.goModCache) {
+    added.GOMODCACHE = join(home, "cache", cache.projectId, "modcache");
+  }
   return added;
 }
 

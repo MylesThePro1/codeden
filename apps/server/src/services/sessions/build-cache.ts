@@ -31,6 +31,7 @@ export function buildCacheEnv(
     ...(config.sharedCargoTarget ? { cargo: true } : {}),
     ...(config.gradleBuildCache && !gradleCacheDisabled(project.path) ? { gradle: true } : {}),
     ...(config.sccache ? { sccache: true } : {}),
+    ...(config.sharedGoCache ? { goCache: true, goModCache: true } : {}),
   };
   return Object.keys(cache).length > 1 ? cache : undefined;
 }

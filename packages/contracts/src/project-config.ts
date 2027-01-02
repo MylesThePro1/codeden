@@ -34,6 +34,9 @@ export const BuildCacheEnv = z.object({
   gradle: z.boolean().optional(),
   /** Use `sccache` as `RUSTC_WRAPPER` when it is installed. */
   sccache: z.boolean().optional(),
+  /** Set GOCACHE and GOMODCACHE to per-project shared folders when sharedGoCache is true. */
+  goCache: z.boolean().optional(),
+  goModCache: z.boolean().optional(),
 });
 export type BuildCacheEnv = z.infer<typeof BuildCacheEnv>;
 
@@ -354,6 +357,8 @@ export const ProjectConfigFile = z.object({
    * builds, and it is never shared across projects.
    */
   sharedCargoTarget: z.boolean().default(false),
+  /** Share one Cargo target directory across the project's worktrees, never across projects. */
+  sharedGoCache: z.boolean().default(false),
   /**
    * Turn on Gradle's build cache (content-addressed, under the user's Gradle home) for the
    * project's checks and setup. Opt-in; a project that turns caching off itself wins.
