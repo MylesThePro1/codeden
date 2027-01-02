@@ -13,6 +13,7 @@ import {
   startServer,
 } from "@codeden/server";
 import { DEFAULT_PORT, HELP, type ParsedCli } from "./args";
+import { dbCommand } from "./db-command";
 import { doctor } from "./doctor";
 import type { LaunchInfo } from "./launcher";
 import { networkCommand, passwordCommand } from "./network-command";
@@ -49,6 +50,18 @@ export async function runCommand(args: string[], parsed: ParsedCli): Promise<num
       values["ssh-host"] ??
       (positionals[1] && positionals[1] !== "ssh" ? positionals[1] : positionals[2]);
     return doctor(home, { install: values.install, launch, sshHost });
+  }
+  if (command === "db") {
+    return dbCommand(home, positionals[1], {
+      json: values.json,
+      dryRun: values["dry-run"],
+      noVacuum: values["no-vacuum"],
+      noBackup: values["no-backup"],
+      includeChatHistory: values["include-chat-history"],
+      compactDays: values["compact-days"],
+      pruneDays: values["prune-days"],
+      backup: values.backup,
+    });
   }
   if (command === "stop") return stop(home);
   if (command === "update") return updateCommand(home, { rollback: values.rollback, launch });

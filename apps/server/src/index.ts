@@ -1,4 +1,6 @@
 /** @codeden/server public API. */
+
+export { drizzleDb } from "./db/client";
 export type { NetworkAccess } from "./network/access";
 export { isLoopbackAddress, listAddresses } from "./network/addresses";
 export { generatePassphrase } from "./network/password";
@@ -30,6 +32,13 @@ export { FILE_RESET_NOTICES, fileResetMessage } from "./services/file-reset-noti
 export { GpuProbeService, gpuDoctorRow, probeGpu } from "./services/gpu";
 export { projectTypeChecksWarning } from "./services/projects/project-type";
 export { checkSetup } from "./services/setup/check-setup";
+export {
+  compactEvents,
+  pruneEvents,
+  type StorageChangeReport,
+} from "./services/storage/maintenance";
+export { maintainFromSettings, StorageMaintenance } from "./services/storage/service";
+export { type DatabaseStats, databaseStats } from "./services/storage/sizes";
 export {
   appDir,
   applyRollback,

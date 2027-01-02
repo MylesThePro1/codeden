@@ -3,6 +3,7 @@ import { and, asc, gt, inArray, isNull, max, or } from "drizzle-orm";
 import { retryOnDatabaseBusy } from "../db/busy";
 import type { Db } from "../db/client";
 import { events } from "../db/schema";
+import { boundPayload, DEFAULT_MAX_EVENT_PAYLOAD_BYTES } from "./payload-bound";
 import { DbProjectionReader, type Tx } from "./projection-db";
 import { applyProjection } from "./projector";
 import type { ProjectionReader } from "./reducer/types";
@@ -18,7 +19,14 @@ type Listener = (events: RawEventEnvelope[]) => void;
 export class EventStore {
   private readonly listeners = new Set<Listener>();
 
-  constructor(private readonly db: Db) {}
+  private readonly maxPayloadBytes: number;
+
+  constructor(
+    private readonly db: Db,
+    opts: { maxPayloadBytes?: number } = {},
+  ) {
+    this.maxPayloadBytes = opts.maxPayloadBytes ?? DEFAULT_MAX_EVENT_PAYLOAD_BYTES;
+  }
 
   /** Highest seq in the log (0 when empty). */
   headSeq(): number {
@@ -66,7 +74,8 @@ export class EventStore {
         const out: RawEventEnvelope[] = [];
         const reader = new DbProjectionReader(tx);
         for (const build of builds) {
-          for (const event of build(reader)) insertAndProject(tx, event, ts, out);
+          for (const event of build(reader))
+            insertAndProject(tx, event, ts, out, this.maxPayloadBytes);
         }
         extra?.(tx);
         return out;
@@ -104,7 +113,7 @@ export class EventStore {
     const stored = retryOnDatabaseBusy(() =>
       this.db.transaction((tx) => {
         const out: RawEventEnvelope[] = [];
-        for (const event of build(tx)) insertAndProject(tx, event, ts, out);
+        for (const event of build(tx)) insertAndProject(tx, event, ts, out, this.maxPayloadBytes);
         extra?.(tx);
         return out;
       }),
@@ -118,13 +127,31 @@ export class EventStore {
   }
 }
 
-function insertAndProject(tx: Tx, event: NewEvent, ts: string, out: RawEventEnvelope[]): void {
+/**
+ * Store one event and project it. The row keeps the payload bounded (`boundPayload`); the
+ * projection, the derived events and the returned envelope see the full payload, so what the
+ * server projects and sends to live listeners is unchanged by the limit.
+ */
+function insertAndProject(
+  tx: Tx,
+  event: NewEvent,
+  ts: string,
+  out: RawEventEnvelope[],
+  maxPayloadBytes: number,
+): void {
   const row = tx
     .insert(events)
-    .values({ sessionId: event.sessionId, type: event.type, payload: event.payload, ts })
+    .values({
+      sessionId: event.sessionId,
+      type: event.type,
+      payload: boundPayload(event.payload, maxPayloadBytes),
+      ts,
+    })
     .returning({ seq: events.seq })
     .get();
   const envelope = { ...event, seq: row.seq, ts } as EventEnvelope;
   out.push(envelope);
-  for (const derived of applyProjection(tx, envelope)) insertAndProject(tx, derived, ts, out);
+  for (const derived of applyProjection(tx, envelope)) {
+    insertAndProject(tx, derived, ts, out, maxPayloadBytes);
+  }
 }

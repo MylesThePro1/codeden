@@ -727,6 +727,38 @@ export const Settings = z.object({
     .prefault({}),
   /** The Den (§13): which view opens first, its world, and whether it has been introduced. */
   den: DenSettings.prefault({}),
+  /**
+   * Database upkeep: the event log (`codeden.db`) keeps most of the database, and the events the
+   * projections already hold (sessions, items, usage, the inbox) are history nothing reads back.
+   * The background upkeep compacts their payloads first and deletes them later; see docs/storage.md.
+   */
+  storage: z
+    .object({
+      /** Run the upkeep in the background when the server starts and once a day after. */
+      autoMaintain: z.boolean().default(true),
+      /** Days after which a redundant event's payload is compacted (replaced by a stub). */
+      compactAfterDays: z.int().min(1).max(3650).default(7),
+      /** Days after which a compacted event is deleted from the log. */
+      pruneAfterDays: z.int().min(1).max(3650).default(90),
+      /** Also prune the chat events (item, turn, session snapshots) older than pruneAfterDays. Off: kept. */
+      pruneChatHistory: z.boolean().default(false),
+      /** Largest payload (bytes of JSON) one event row may store; larger payloads are bounded. */
+      maxEventPayloadBytes: z
+        .int()
+        .min(4096)
+        .max(16 * 1024 * 1024)
+        .default(256 * 1024),
+    })
+    .superRefine((storage, ctx) => {
+      if (storage.pruneAfterDays <= storage.compactAfterDays) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["pruneAfterDays"],
+          message: "pruneAfterDays must be greater than compactAfterDays",
+        });
+      }
+    })
+    .prefault({}),
 });
 export type Settings = z.infer<typeof Settings>;
 /** Settings as accepted on input: any subset, defaults fill the rest. */

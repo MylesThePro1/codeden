@@ -542,3 +542,57 @@ describe("Settings.attachments", () => {
     }
   });
 });
+
+describe("Settings.storage", () => {
+  it("defaults to daily upkeep, compacting after 7 days and pruning after 90, chat history kept", () => {
+    expect(defaultSettings().storage).toEqual({
+      autoMaintain: true,
+      compactAfterDays: 7,
+      pruneAfterDays: 90,
+      pruneChatHistory: false,
+      maxEventPayloadBytes: 262_144,
+    });
+    // A settings file written before database upkeep existed still loads.
+    expect(Settings.parse({ worktrees: { cleanup: false } }).storage).toEqual(
+      defaultSettings().storage,
+    );
+  });
+
+  it("round-trips a partial patch", () => {
+    const parsed = Settings.parse({
+      storage: {
+        compactAfterDays: 14,
+        pruneAfterDays: 30,
+        pruneChatHistory: true,
+        maxEventPayloadBytes: 64 * 1024,
+      },
+    });
+    expect(parsed.storage).toEqual({
+      autoMaintain: true,
+      compactAfterDays: 14,
+      pruneAfterDays: 30,
+      pruneChatHistory: true,
+      maxEventPayloadBytes: 65_536,
+    });
+    expect(Settings.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+  });
+
+  it("compacts before it prunes, and rejects out-of-range values", () => {
+    for (const storage of [
+      { compactAfterDays: 10, pruneAfterDays: 10 },
+      { compactAfterDays: 30, pruneAfterDays: 10 },
+      { pruneAfterDays: 5 },
+    ]) {
+      const result = Settings.safeParse({ storage });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]?.path).toEqual(["storage", "pruneAfterDays"]);
+    }
+    for (const days of [0, 3651, 1.5, "7"]) {
+      expect(Settings.safeParse({ storage: { compactAfterDays: days } }).success).toBe(false);
+      expect(Settings.safeParse({ storage: { pruneAfterDays: days } }).success).toBe(false);
+    }
+    for (const maxEventPayloadBytes of [4095, 16 * 1024 * 1024 + 1, "large"]) {
+      expect(Settings.safeParse({ storage: { maxEventPayloadBytes } }).success).toBe(false);
+    }
+  });
+});
