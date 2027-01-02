@@ -1,0 +1,15 @@
+[package]
+name = "codeden-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "codeden"
+path = "src/main.rs"
+
+[dependencies]
+codeden-contracts = { path = "../codeden-contracts" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
