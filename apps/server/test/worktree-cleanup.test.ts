@@ -31,6 +31,8 @@ const archive = async (id: string, body: unknown = {}) => {
 const branches = () =>
   execFileSync("git", ["-C", h.repo, "branch", "--list", "codeden/*"], { encoding: "utf8" });
 const services = () => h.server.services;
+/** Restored through Git's checkout, which may write CRLF for LF text on Windows. */
+const restoredText = (file: string) => readFileSync(file, "utf8").replace(/\r\n/g, "\n");
 
 describe("worktree cleanup (§9)", () => {
   it("round-trips staged, unstaged and untracked changes after the branch disappears", async () => {
@@ -106,7 +108,7 @@ describe("worktree cleanup (§9)", () => {
     // The saved work is restorable, not merely referenced: the file comes back.
     const storage = services().worktreeCleanup.storage;
     expect((await storage.act({ sessionId: archived, action: "restore" })).ok).toBe(true);
-    expect(readFileSync(join(archivedTree, "notes.txt"), "utf8")).toBe("not committed\n");
+    expect(restoredText(join(archivedTree, "notes.txt"))).toBe("not committed\n");
     await archive(archived);
 
     // The sweep does the same for a dirty idle worktree: saves it first, then releases it.
@@ -159,7 +161,7 @@ describe("worktree cleanup (§9)", () => {
     // Restoring brings the saved ignored file back.
     const storage = services().worktreeCleanup.storage;
     expect((await storage.act({ sessionId: id, action: "restore" })).ok).toBe(true);
-    expect(readFileSync(join(path, ".env.production"), "utf8")).toBe("TOKEN=only-here\n");
+    expect(restoredText(join(path, ".env.production"))).toBe("TOKEN=only-here\n");
     await archive(id);
     rmSync(join(h.repo, ".env.local"));
   });
