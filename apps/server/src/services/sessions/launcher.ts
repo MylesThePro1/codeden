@@ -53,7 +53,7 @@ import { withHandoffBrief } from "./handoff";
 import { ownBranch } from "./own-branch";
 import { allowedLevel } from "./permissions";
 import type { SessionRepo } from "./repo";
-import { repoMapNote } from "./repo-map";
+import { buildRepoMap, repoMapNote } from "./repo-map";
 import { withSetupNote } from "./setup-failure";
 import { seenSetups, settleSetup } from "./setup-gate";
 import { StartAttempt, StartCancelledError, within } from "./start-attempt";
@@ -1359,10 +1359,20 @@ export class SessionLauncher {
     const skills = projectSkillsNote(session.cwd);
     // The repository map is opt-in per project: it costs time at every start (measured in
     // `docs/competitive-gaps.md` §13), so only a project that asked for it pays.
-    const map =
-      session.role === "agent" && project && readProjectConfig(project.path)?.repoMap
-        ? repoMapNote(session.cwd)
-        : null;
+    let map: string | null = null;
+    if (session.role === "agent" && project && readProjectConfig(project.path)?.repoMap) {
+      const built = buildRepoMap(session.cwd, undefined, { rank: true });
+      this.deps.log?.(
+        `session ${session.id}: repo map ${built.files} files, ${built.symbols} symbols, ${built.text.length} chars, ${built.durationMs} ms${built.truncated ? `, truncated by ${built.truncatedBy ?? "cap"}` : ""}`,
+      );
+      if (built.text) {
+        const more = built.truncated ? " (truncated)" : "";
+        map = [
+          `Repository map${more}: files with their top-level symbols. Read a file before you rely on its details; the map is an index, not the code.`,
+          built.text,
+        ].join("\n");
+      }
+    }
     const withMemory = [base, memory, skills, this.workflowNote(session, project), map]
       .filter(Boolean)
       .join("\n\n");
