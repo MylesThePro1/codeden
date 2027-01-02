@@ -3,6 +3,7 @@ import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
 import {
   asksAtEveryLevel,
   asksAtFull,
+  isUnresolved,
   refusesAtUnrestricted,
   touchesCodeden,
   unrestrictedRefusal,
@@ -10,6 +11,7 @@ import {
 import { isInNotes } from "../policy/paths";
 import { readOnlyCommandDenial } from "../policy/read-only";
 import type { RiskContext } from "../policy/risk";
+import { RunTimePaths } from "../policy/run-time-paths";
 import { str } from "../util/text";
 import {
   assessClaudeTool,
@@ -55,6 +57,7 @@ export class ClaudePolicy {
   private readonly sessionAllow = new Set<string>();
   /** `allow_session` decisions on calls that touched CodeDen's own credentials (`credentialKey`). */
   private readonly credentialAllow = new Set<string>();
+  private readonly runTimePaths = new RunTimePaths();
   /** Plan mode: edits outside Claude's notes and writing commands are refused. */
   private planning = false;
 
@@ -96,14 +99,23 @@ export class ClaudePolicy {
   }
 
   /**
-   * Why a call is refused outright (read-only sessions, plan mode), or undefined. `dir` is the
-   * shell's current directory, as for `gate`.
+   * Why a call is refused outright (read-only sessions, plan mode, and at Unrestricted the first
+   * time it changes a path only known when it runs), or undefined. `dir` is the shell's current
+   * directory, as for `gate`.
    */
   denial(toolName: string, input: Record<string, unknown>, dir?: string): string | undefined {
     const risk = this.assess(toolName, input, dir);
     // Unrestricted never asks, but these stay refusals (assessment.refusesAtUnrestricted).
-    if (this.autonomy === "unrestricted" && refusesAtUnrestricted(risk))
+    if (this.autonomy === "unrestricted" && refusesAtUnrestricted(risk)) {
+      // A path only known when the command runs gets one refusal that tells the agent to write
+      // the literal path (./run-time-paths); the same call again is approved and audited.
+      if (isUnresolved(risk)) {
+        if (this.sessionAllow.has(this.key(toolName, input))) return undefined;
+        const key = `${dir ?? this.ctx.cwd}\n${this.key(toolName, input)}`;
+        return this.runTimePaths.refusal("unrestricted", risk, key);
+      }
       return unrestrictedRefusal(risk);
+    }
     if (this.isReadOnly && touchesCodeden(risk)) {
       return this.readOnly
         ? "This session is read-only: CodeDen's own home and credential files are off limits. Act through CodeDen tools instead."

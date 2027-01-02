@@ -3,9 +3,10 @@ import { inWorktrees, looksCredential, outsideGuards } from "./codeden-home";
 import { binName, unwrap } from "./command-words";
 import { isSecretPath, isWin, isWritable, type PathContext, providerPath } from "./paths";
 import { SHELL_DRIVES } from "./ps-variables";
+import { unresolvedChange } from "./run-time-paths";
 import { findPaths, readFd, readFind, xargsCommand } from "./search-runs";
 import { type ShellDialect, type SimpleCommand, wordPaths } from "./shell";
-import { UNRESOLVED, unresolvedRisk, unresolvedTarget } from "./variables";
+import { UNRESOLVED, unresolvedTarget } from "./variables";
 
 /**
  * Deletes outside the worktree (§11.2). `rm`, `del`, `Remove-Item` and their kin ask when they
@@ -109,7 +110,7 @@ function deletesIn(
   reason: string,
   ctx: PathContext,
 ): RiskAssessment {
-  if (where === `, ${UNRESOLVED}`) return unresolvedRisk(reason);
+  if (where === `, ${UNRESOLVED}`) return unresolvedChange(target, ctx, reason);
   return { ...risky("outside_worktree", reason), ...outsideGuards(target, ctx) };
 }
 

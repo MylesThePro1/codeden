@@ -21,6 +21,11 @@ export type RiskAssessment =
        */
       always?: true;
       /**
+       * With `always`: it asks only because the path or folder it changes is known when the
+       * command runs, not because it names a guard (`./run-time-paths`).
+       */
+      unresolved?: true;
+      /**
        * A read in another session's worktree under `<home>/wt/` (#50, narrowed on #70 review:
        * the rest of CodeDen's home keeps asking): Full runs it without asking, Auto and below
        * still ask, and read-only sessions still refuse it (`codeden`). Ordinary work (writes,
@@ -65,6 +70,10 @@ export const allowsAtFull = (risk: RiskAssessment): boolean =>
 /** True for a verdict one of Full's explicit allow rules approves (`fullApproves`). */
 export const approvesAtFull = (risk: RiskAssessment): boolean =>
   risk.risky && risk.fullApproves === true;
+
+/** True for a verdict that asks only because the path is known when the command runs. */
+export const isUnresolved = (risk: RiskAssessment): boolean =>
+  risk.risky && risk.unresolved === true;
 
 /** True for a verdict on CodeDen's own credential files. */
 export const touchesCodeden = (risk: RiskAssessment): boolean =>
@@ -135,8 +144,8 @@ function severity(risk: RiskAssessment): number {
   if (!risk.risky) return 0;
   // What Full allows ranks above no risk at all, and below every risk that asks.
   if (risk.fullAllows === true || risk.fullApproves === true) return 0.5;
-  if (risk.codeden === true) return 4;
-  if (risk.always === true) return 3;
+  if (risk.codeden === true) return 5;
+  if (risk.always === true) return risk.unresolved ? 3 : 4;
   return risk.action === "outside_worktree" ? 2 : 1;
 }
 

@@ -50,6 +50,7 @@ import { programDenial } from "./read-only";
 import { registryChange, registryExports } from "./registry";
 import { pipesDownloadIntoInterpreter } from "./remote-scripts";
 import { codedenFolderRisk, folderRisk, runFolders } from "./run-folder";
+import { unresolvedChange } from "./run-time-paths";
 import { crontabChange } from "./schedules";
 import { secretArgument, toolOutputs } from "./secrets";
 import type { SimpleCommand } from "./shell";
@@ -305,7 +306,7 @@ function classifyActions(
   // A target a variable only names when the command runs counts as outside (`./variables`).
   const write = (target: string, where: RiskContext): RiskAssessment =>
     unresolvedTarget(cmd, target, where)
-      ? unresolvedRisk(`Writes ${target}, ${UNRESOLVED}`)
+      ? unresolvedChange(target, where)
       : classifyWrite(target, where);
   for (const target of cmd.writes) {
     if (!DISCARD.test(target)) found.push(write(target, ctx));
@@ -362,7 +363,7 @@ function classifyActions(
   // A copy's destination is judged as written: into temp, its targets are named after the
   // files copied, which stay in that folder whatever they are called.
   const dest = copies.words.find((word) => unresolvedTarget(cmd, word, ctx));
-  if (dest !== undefined) found.push(unresolvedRisk(`Writes ${dest}, ${UNRESOLVED}`));
+  if (dest !== undefined) found.push(unresolvedChange(dest, ctx));
   else for (const target of copies.targets) found.push(classifyWrite(target, ctx));
   for (const target of targets) found.push(write(target, ctx));
   for (const target of toolWrites(bin, args)) found.push(write(target, here));

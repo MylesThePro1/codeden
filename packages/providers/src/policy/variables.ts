@@ -305,5 +305,5 @@ export const UNRESOLVED = "a path only known when the command runs";
  * CLI's login, so every level asks, Unrestricted included (#695).
  */
 export function unresolvedRisk(reason: string): RiskAssessment {
-  return { risky: true, action: "outside_worktree", reason, always: true };
+  return { risky: true, action: "outside_worktree", reason, always: true, unresolved: true };
 }

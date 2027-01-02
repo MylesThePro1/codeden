@@ -523,10 +523,13 @@ export function inConfiguredWorktreeRoots(target: string, ctx: PathContext): boo
  * or `echo x > ~/.codex/auth.json` change them, so the verdict asks at every level,
  * Unrestricted included, which a plain write outside the worktree doesn't.
  */
-export function outsideGuards(target: string, ctx: PathContext): { codeden?: true; always?: true } {
+export function outsideGuards(
+  target: string,
+  ctx: PathContext,
+): { codeden?: true; always?: true; unresolved?: true } {
   if (!target.trim()) return {};
   const abs = resolvePattern(target, ctx);
-  if (abs.includes("\0")) return { always: true };
+  if (abs.includes("\0")) return { always: true, unresolved: true };
   const fixed = fixedFolder(abs, ctx) ?? abs;
   if (ctx.codedenHome && isInside(ctx.codedenHome, fixed, ctx)) return { codeden: true };
   const home = homeOf(ctx);

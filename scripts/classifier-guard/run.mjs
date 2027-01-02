@@ -58,13 +58,18 @@ function materializeBase(ref) {
   mkdirSync(BASE_COPY, { recursive: true });
   // One archive and one extraction instead of a `git show` per file (a thousand processes is
   // minutes on a busy Windows machine).
-  const archive = join(BASE_COPY, "base.tar");
+  // A relative path: tar reads a Windows drive letter (`E:`) as a remote host otherwise.
+  const archive = "packages/providers/.classifier-base/base.tar";
   execFileSync("git", ["archive", "--format=tar", "-o", archive, ref, "packages/providers/src"], {
     cwd: ROOT,
     maxBuffer: MAX_BUFFER,
   });
-  execFileSync("tar", ["-xf", archive, "-C", BASE_COPY], { cwd: ROOT, maxBuffer: MAX_BUFFER });
-  rmSync(archive, { force: true });
+  execFileSync(
+    "tar",
+    ["-xf", archive, "-C", "packages/providers/.classifier-base"],
+    { cwd: ROOT, maxBuffer: MAX_BUFFER },
+  );
+  rmSync(join(ROOT, archive), { force: true });
   const source = join(BASE_COPY, "packages", "providers", "src");
   if (!existsSync(join(source, "policy", "risk.ts"))) {
     throw new Error(`${ref} has no packages/providers/src/policy/risk.ts to compare against.`);

@@ -2,6 +2,7 @@ import type { ApprovalAction, AutonomyLevel } from "@codeden/contracts";
 import {
   allowsAtFull,
   asksAtFull,
+  isUnresolved,
   mostSevere,
   refusesAtUnrestricted,
   touchesCodeden,
@@ -18,6 +19,7 @@ import {
   type RiskAssessment,
   type RiskContext,
 } from "../policy/risk";
+import { RunTimePaths } from "../policy/run-time-paths";
 import { workdirRisk } from "../policy/workdir";
 import { str } from "../util/text";
 import type { OcPermissionRequest } from "./protocol";
@@ -60,6 +62,7 @@ const ALLOW: PolicyDecision = { kind: "allow" };
  */
 export class OpenCodePolicy {
   private readonly sessionAllow = new Set<string>();
+  private readonly runTimePaths = new RunTimePaths();
 
   constructor(
     private autonomy: AutonomyLevel,
@@ -138,6 +141,13 @@ export class OpenCodePolicy {
       const reason = readOnlyCommandDenial(command, { allowChecks: !this.readOnly, shell: "any" });
       if (reason) return { kind: "deny", message: `This session is read-only: ${reason}.` };
       return readOnlyAsk(risk) ?? ALLOW;
+    }
+    // At Unrestricted, the first call that changes a path only known when it runs is refused with
+    // a reason that asks for the literal path; the same call again is approved and audited.
+    if (this.autonomy === "unrestricted" && risk.risky && isUnresolved(risk)) {
+      const refusal = this.runTimePaths.refusal("unrestricted", risk, this.key(call));
+      if (refusal) return { kind: "deny", message: refusal };
+      return this.autoApprove(risk.action, risk.reason);
     }
     return this.gate(risk, "command");
   }

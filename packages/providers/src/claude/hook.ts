@@ -1,6 +1,10 @@
 import path from "node:path";
 import type { HookCallback } from "@anthropic-ai/claude-agent-sdk";
-import { type RiskAssessment, refusesAtUnrestricted } from "../policy/assessment";
+import {
+  type RiskAssessment,
+  isUnresolved,
+  refusesAtUnrestricted,
+} from "../policy/assessment";
 import { str } from "../util/text";
 import type { ClaudePolicy } from "./permissions";
 
@@ -62,7 +66,9 @@ export function policyHook(
     if (!gate.ask) {
       if (policy.level === "unrestricted" && onAutoApprove) {
         const risk = policy.riskOf(name, toolInput, shell.dir);
-        if (risk.risky && !refusesAtUnrestricted(risk)) {
+        // An unresolved path's second call is approved too (its first was refused with the
+        // literal-path reason), so it is audited like every other Unrestricted approval.
+        if (risk.risky && (!refusesAtUnrestricted(risk) || isUnresolved(risk))) {
           onAutoApprove({
             toolUseId: str(hookInput, "tool_use_id") ?? "",
             toolName: name,
